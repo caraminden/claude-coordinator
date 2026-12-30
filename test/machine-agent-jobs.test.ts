@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -692,7 +692,7 @@ test('idle caches go least recently used first, one with no record as the oldest
     const { dir, left } = withCaches(caches, used);
     const r = runner(block({ dir, max_disk_gb: kb(41) }));
     await r.ready;
-    return [r.makeRoom(need, { kind: 'a mine' }), left()];
+    return [r.makeRoom(need, { kind: { name: 'a mine', network: true } }), left()];
   };
   assert.deepEqual(await at(500), [true, ['a_mine', 'b_new', 'c_old', 'd_none']]);
   assert.deepEqual(await at(5000), [true, ['a_mine', 'b_new', 'c_old']]);
@@ -700,6 +700,34 @@ test('idle caches go least recently used first, one with no record as the oldest
   assert.deepEqual(await at(25_000), [true, ['a_mine']]);
   assert.deepEqual(await at(35_000), [true, []]);
   assert.deepEqual(await at(45_000), [false, ['a_mine', 'b_new', 'c_old', 'd_none']]);
+});
+
+test('a job with no network keeps the cache its kind filled: it is refused, and told why', async () => {
+  const { dir, left } = withCaches({ whisperx: 3_000_000 });
+  const r = runner(block({ dir, max_disk_gb: kb(3000) }));
+  const msg = start();
+  await r.handle(msg);
+  assert.match(lastState(msg.id)?.error ?? '', /own downloads hold 3 MB, kept because it has no network/);
+  assert.deepEqual(left(), ['whisperx']);
+});
+
+test('a cache that will not delete does not hide the next one', { skip: process.getuid?.() === 0 && 'root deletes anything' }, async () => {
+  const { dir, left } = withCaches({ stuck: 10_000, next: 10_000 }, { stuck: 1, next: 2 });
+  const locked = join(dir, 'cache', 'stuck', 'hf');
+  chmodSync(locked, 0o555);
+  try {
+    const r = runner(block({ dir, max_disk_gb: kb(21) }));
+    await r.ready;
+    assert.equal(r.makeRoom(5000), true);
+    assert.deepEqual(left(), ['stuck']);
+    // Nothing else to clear: refused, with the stuck one named for what it is.
+    const msg = start({}, { name: 'other', network: true });
+    r.block.max_disk_gb = kb(9);
+    await r.handle(msg);
+    assert.match(lastState(msg.id)?.error ?? '', /old folders the machine could not delete hold 1 MB/);
+  } finally {
+    chmodSync(locked, 0o755);
+  }
 });
 
 test('finished job folders go before any cache', async () => {

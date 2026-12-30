@@ -17,7 +17,8 @@ reports its state every 10 s. The design is the shared folder's `specs/desktop-g
 The owner's `jobs` block in `machine-agent.json` is the outer wall: whatever the app sends, a job reads only the
 folders listed there, runs at most `max_limit_h` hours of running time (paused time doesn't count) and the jobs
 folder holds at most `max_disk_gb`, `/cache` included. When a job needs room, or a running one fills the folder, the
-agent deletes finished job folders and then the caches of kinds with no job here, least recently used first. So
+agent deletes finished job folders and then the caches of kinds with no job here, least recently used first (never the starting
+job's own when its kind has no network). So
 **`/cache` can be empty at any start**: a kind keeps there only what it can fetch again, and one whose jobs run with no
 network needs its download job run again after that. Without the block every job is refused. A refused job shows its reason in the
 app ("Refused by the machine: …").
@@ -118,7 +119,7 @@ Nothing here needs Administrator or a reboot, except the first WSL install on a 
 
    The agent reads it within seconds (no restart) and the Machines page shows the folders it offers. `dir` holds
    each job's folder (`<id>/in`, `out`, `state`, `job.json`, `job.log`) and the per-kind `cache`; keeping it inside
-   the distro, not on a `/mnt` folder, keeps it fast. The oldest finished jobs' folders are deleted when a new job
+   the distro, not on a `/mnt` folder, keeps it fast. The oldest finished jobs' folders, then idle caches, are deleted when a job
    needs the room under `max_disk_gb`.
 
 7. **Keep it up.** In a normal PowerShell, with Citadel's machines address filled in:

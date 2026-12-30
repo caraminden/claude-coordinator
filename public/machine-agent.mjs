@@ -1736,7 +1736,7 @@ export class JobRunner {
     const busy = holders.find((j) => !j.stopping);
     if (!why && busy) why = `job ${busy.id} holds this machine's GPU slot (${busy.state})`;
     const need = why ? 0 : msg.inputs.reduce((n, f) => n + f.size, 0);
-    if (!why && !this.makeRoom(need, { kind: msg.kind.name })) why = `the jobs folder would go over its ${block.max_disk_gb} GB. ${this.heldText(need)}`;
+    if (!why && !this.makeRoom(need, { kind: msg.kind })) why = `the jobs folder would go over its ${block.max_disk_gb} GB. ${this.heldText(need, msg.kind)}`;
     if (why) return this.refuse(msg, why);
     const { name, image, command, gpu, network, reads, resumable } = msg.kind;
     const job = {
@@ -2190,54 +2190,66 @@ export class JobRunner {
 
   /**
    * Room for `need` more bytes under the disk cap: finished job folders go first, then caches no job here is using, each
-   * oldest first, and the cache of `kind` (the job about to start) last.
+   * oldest first, and the cache of `kind` (the job about to start) last: never, when it has no network to fill it again.
    * @param {number} need
-   * @param {{ home?: string, kind?: string | null }} [of]
+   * @param {{ home?: string, kind?: { name: string, network?: boolean } | null }} [of]
    */
   makeRoom(need, { home = this.block.dir, kind = null } = {}) {
     const cap = this.block.max_disk_gb * 1024 ** 3;
-    const used = du(home);
-    if (used + need <= cap) return true;
-    const { jobs, caches } = this.holdings(home);
-    const own = kind === null ? null : cacheName(kind);
+    const own = kind && cacheName(kind.name);
     const oldest = (a, b) => a.at - b.at;
-    // Only as many as it takes; none at all when even every one wouldn't make room.
-    let free = used;
-    const go = [];
-    for (const d of [...jobs.sort(oldest), ...caches.sort((a, b) => Number(a.name === own) - Number(b.name === own) || oldest(a, b))]) {
-      if (free + need <= cap) break;
-      const size = du(d.path);
-      if (!size) continue;
-      free -= size;
-      go.push({ ...d, size });
-    }
-    if (free + need > cap) return false;
-    let failed = false;
-    for (const { id, path, what, size } of go) {
-      try {
-        rmSync(path, { recursive: true, force: true });
-      } catch (err) {
-        failed = true;
-        this.log(`${what} could not be deleted to make room: ${err.message}`);
-        continue;
+    // What wouldn't go is left out of the next look, so one stuck folder doesn't hide the others.
+    this.stuck = new Set();
+    for (;;) {
+      const used = du(home);
+      if (used + need <= cap) return true;
+      const { jobs, caches } = this.holdings(home);
+      const idle = caches.filter((c) => c.name !== own || kind.network === true).sort((a, b) => Number(a.name === own) - Number(b.name === own) || oldest(a, b));
+      // Only as many as it takes; none at all when even every one wouldn't make room.
+      let free = used;
+      const go = [];
+      for (const d of [...jobs.sort(oldest), ...idle]) {
+        if (free + need <= cap) break;
+        const size = this.stuck.has(d.path) ? 0 : du(d.path);
+        if (!size) continue;
+        free -= size;
+        go.push({ ...d, size });
       }
-      if (id) this.jobs.delete(id);
-      this.log(`${what} deleted to make room (${sizeText(size)})`);
+      if (free + need > cap) return false;
+      const before = this.stuck.size;
+      for (const { id, path, what, size } of go) {
+        try {
+          rmSync(path, { recursive: true, force: true });
+        } catch (err) {
+          this.stuck.add(path);
+          this.log(`${what} could not be deleted to make room: ${err.message}`);
+          continue;
+        }
+        if (id) this.jobs.delete(id);
+        this.log(`${what} deleted to make room (${sizeText(size)})`);
+      }
+      if (this.stuck.size === before) return true;
     }
-    return !failed || du(home) + need <= cap;
   }
 
   /** After makeRoom said no: what holds the space, in words for the person whose job was refused. */
-  heldText(need) {
+  heldText(need, kind) {
     const home = this.block.dir;
     const { jobs, caches, kept } = this.holdings(home);
-    const clear = [...jobs, ...caches].reduce((n, d) => n + du(d.path), 0);
-    const other = du(home) - clear - kept.results - kept.inUse;
+    const sum = (list) => list.reduce((n, d) => n + du(d.path), 0);
+    const all = [...jobs, ...caches];
+    const stuck = sum(all.filter((d) => this.stuck.has(d.path)));
+    const mine = (d) => kind.network !== true && d.name === cacheName(kind.name);
+    const own = sum(all.filter((d) => !this.stuck.has(d.path) && mine(d)));
+    const clear = sum(all) - stuck - own;
+    const other = du(home) - clear - stuck - own - kept.results - kept.inUse;
     const { ids } = kept;
     const parts = [
       need && `this job's input files need ${sizeText(need)}`,
       kept.results && `results Citadel never took hold ${sizeText(kept.results)} (job${ids.length === 1 ? '' : 's'} ${ids.slice(0, 8).join(', ')}${ids.length > 8 ? ` and ${ids.length - 8} more` : ''})`,
       kept.inUse && `a job still ending holds ${sizeText(kept.inUse)} with its cache`,
+      own && `this kind's own downloads hold ${sizeText(own)}, kept because it has no network to fetch them again`,
+      stuck && `old folders the machine could not delete hold ${sizeText(stuck)}`,
       clear && `old job folders and caches hold ${sizeText(clear)}, and clearing them is not enough`,
       other > 1024 ** 2 && `other files there hold ${sizeText(other)}`,
     ].filter(Boolean);

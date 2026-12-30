@@ -359,7 +359,7 @@ export function mountComposer(el, opts) {
     const going = [...inFlight].filter((f) => f.key === draftKey);
     // This chat left and opened again mid-send: a failure's words belong in the box people see now.
     for (const f of going) f.back = putBack;
-    const lost = going.length ? [] : cutOff(draftKey);
+    const lost = going.length ? [] : cutOff(draftKey).filter(Boolean); // pictures alone have no words
     if (lost.length) putBack(lost.join('\n'));
     keepSending(draftKey);
   }
@@ -370,7 +370,7 @@ export function mountComposer(el, opts) {
     new ResizeObserver(() => {
       if (textarea.offsetWidth === width) return;
       width = textarea.offsetWidth;
-      if (width) fit();
+      if (width) requestAnimationFrame(fit); // not in here: it changes the size being watched
     }).observe(textarea);
   }
   textarea.addEventListener('input', () => {
@@ -409,7 +409,7 @@ export function mountComposer(el, opts) {
     let sent;
     try {
       const answer = opts.send(text);
-      if (answer instanceof Promise) keepSending(draftKey); // else it went at once
+      if (typeof answer?.then === 'function') keepSending(draftKey); // else it went at once
       sent = Promise.resolve(answer);
     } catch (err) {
       sent = Promise.reject(err);

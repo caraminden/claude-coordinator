@@ -6,7 +6,7 @@ import { after, test } from 'node:test';
 import { Contraptions } from '../src/contraptions.ts';
 import { pacificDay } from '../src/pacific.ts';
 import { HEALTH_KEEP_MS, HOST_SAMPLE_KEEP_MS, Store } from '../src/db.ts';
-import { APP_ERRORS_WARN, STORM_WARN_S, StatusPage, rateTone, lastDays, recordBoot, recordLive, stallSeconds, stallCauseOf } from '../src/status-page.ts';
+import { APP_ERRORS_WARN, STORM_WARN_S, StatusPage, appVitals, rateTone, lastDays, recordBoot, recordLive, stallSeconds, stallCauseOf } from '../src/status-page.ts';
 import { BOOT_STALL } from '../src/deploy-watch.ts';
 import type { Storm } from '../src/memory-storms.ts';
 import type { EaseNow } from '../src/memory-ease.ts';
@@ -347,6 +347,14 @@ test('health readings and host samples are kept a week and a day', () => {
     store.hostSamples(0).map((r) => r.at),
     [1000 + 9 * DAY],
   );
+});
+
+test('an app whose backup folders hold nothing to copy warns on its own tiles too (#3119)', () => {
+  const { store, citadel } = setup('backup-empty');
+  const app = store.createContraption({ name: 'subonly', title: 'Subonly', icon: null, port: 9, home_scheme: citadel.id, open_paths: '[]', relay_paths: '[]', repo: null, branch: null, folder: null, default_model: null, turn_cap: null, identity_public: 'x', identity_private: 'x', key_hash: 'h', keys_at: 0 });
+  const got = appVitals(store, app, Date.now(), [], 0, null, null, { day: null, ok: false, empty: true });
+  assert.equal(got.verdict.tone, 'warn');
+  assert.ok(got.verdict.reasons.includes('its backup folders have nothing to copy'), got.verdict.reasons.join('; '));
 });
 
 test('a failed nightly backup run shows (B1): the backup service is read, not only its timer, which stays active', async () => {

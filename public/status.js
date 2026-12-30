@@ -862,8 +862,15 @@ function appTiles(a, days, ships, redraw) {
           { wide: true, key: 'top-errors', chart: a.errors.top.map((e) => `${e.count}× ${e.kind}: ${e.sample.slice(0, 120)}`).join(' | ') },
         )
       : null,
-    tile('Last backup', a.backup.day ? (a.backup.ok ? 'Yes' : 'Stale') : 'None yet', a.backup.day ? `Its newest nightly folder is ${a.backup.day}` : 'It has not written backups/<day>/ under its data folder', null, { tone: a.backup.day && !a.backup.ok ? 'warn' : null, key: 'backup' }),
+    appBackupTile(a.backup),
   ].filter(Boolean);
+}
+
+/** @param {StatusApp['backup']} b */
+function appBackupTile({ day, ok, empty }) {
+  const said = day ? (ok ? 'Yes' : 'Stale') : empty ? 'Nothing to copy' : 'None yet';
+  const why = day ? `Its newest nightly folder with files is ${day}` : empty ? 'Files must sit directly in backups/<day>/, not in subfolders' : 'It has not written backups/<day>/ under its data folder';
+  return tile('Last backup', said, why, null, { tone: empty || (day && !ok) ? 'warn' : null, key: 'backup' });
 }
 
 const LINES_MS = 3_000;

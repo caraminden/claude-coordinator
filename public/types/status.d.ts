@@ -210,7 +210,7 @@ export interface StatusApp {
   errors: { counts: number[]; kinds: Record<string, number>; top: { kind: string; count: number; sample: string; last_at: number }[]; lastDay: number };
   turns: { counts: number[]; tokens: number[]; people: { name: string; turns: number }[] };
   disk: { bytes: number | null; at: number; warn_gb: number | null } | null;
-  backup: { day: string | null; ok: boolean };
+  backup: { day: string | null; ok: boolean; empty?: boolean };
 }
 
 /** src/status-page.ts StatusData. */

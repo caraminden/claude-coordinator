@@ -719,7 +719,7 @@ function shipChanges(r: ReleaseRow): string[] {
 }
 
 /** One app's week: deploys, errors, agent turns and who ran them, disk, its service, and a verdict. */
-export function appVitals(store: Store, a: ContraptionRow, now: number, days: string[], since: number, unit: UnitState | null, disk: DiskUse | null, backup: { day: string | null; ok: boolean }): AppStatus {
+export function appVitals(store: Store, a: ContraptionRow, now: number, days: string[], since: number, unit: UnitState | null, disk: DiskUse | null, backup: { day: string | null; ok: boolean; empty?: boolean }): AppStatus {
   const dayOf = (at: number) => pacificDay(at);
   const idx = new Map(days.map((d, i) => [d, i]));
   const zero = () => days.map(() => 0);
@@ -776,7 +776,8 @@ export function appVitals(store: Store, a: ContraptionRow, now: number, days: st
   else if (deployTone !== 'ok') reasons.push([deployTone, `${nFailed} of ${deploys.length} deploys failed this week`, 'deploys']);
   if (lastDay >= APP_ERRORS_WARN) reasons.push(['warn', `${lastDay} errors in the last day`, 'errors']);
   if (disk?.warn_gb && disk.data_bytes !== null && disk.data_bytes >= disk.warn_gb * 1e9) reasons.push(['warn', `its data is over ${disk.warn_gb} GB`, 'disk']);
-  if (backup.day && !backup.ok) reasons.push(['warn', `its last backup was ${backup.day}`, 'backup']);
+  if (backup.empty) reasons.push(['warn', 'its backup folders have nothing to copy', 'backup']);
+  else if (backup.day && !backup.ok) reasons.push(['warn', `its last backup was ${backup.day}`, 'backup']);
   return {
     name: a.name,
     title: a.title,
@@ -858,7 +859,7 @@ export interface AppStatus {
   errors: { counts: number[]; kinds: Record<string, number>; top: { kind: string; count: number; sample: string; last_at: number }[]; lastDay: number };
   turns: { counts: number[]; tokens: number[]; people: { name: string; turns: number }[] };
   disk: { bytes: number | null; at: number; warn_gb: number | null } | null;
-  backup: { day: string | null; ok: boolean };
+  backup: { day: string | null; ok: boolean; empty?: boolean };
 }
 
 export interface StatusData {

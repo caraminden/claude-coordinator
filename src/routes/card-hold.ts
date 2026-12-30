@@ -1,11 +1,16 @@
 // A Taskmaster holds, withdraws or lifts the hold on a minion's Ship It card (#3125); a person can lift one. The rules: src/card-hold.ts.
-import { cardName, heldBy, isShipReply, newerQuestion, openShipCards, replies, shipCard, type CardHold } from '../card-hold.ts';
+import { armedShipCard, cardName, heldBy, isShipReply, newerQuestion, openShipCards, replies, shipCard, type CardHold } from '../card-hold.ts';
+import { cardWhat } from '../card-links.ts';
+import { holdArmed } from '../ci-armed.ts';
 import { HttpError, json, oneOf, readJson, str, type App, type Route } from '../http.ts';
 import { pacificClock } from '../pacific.ts';
 import { deciding } from '../plan-cards.ts';
 
+// Its turn is running and waits on that card, so there is nothing to hold: the turn is stopped instead.
+const MERGE_ASK = 'Its running turn also asks people to approve a merge, on a card of its own that this does not hold: stop_ticket stops that turn, and the ask with it.';
+
 /** Why a minion has no ship card to hold: the one it had was answered (by whom, what and when), or there is none. */
-function noCard(store: App['store'], id: number): HttpError {
+function noCard(store: App['store'], id: number, asksToMerge: boolean): HttpError {
   const last = store.eventsOfKinds(id, ['question']).findLast((e) => shipCard(e));
   const card = last && shipCard(last);
   const answer = last && store.eventsOfKinds(id, ['user_message'], last.id).find((e) => JSON.parse(e.data).answer?.questionId === card!.id);
@@ -15,7 +20,7 @@ function noCard(store: App['store'], id: number): HttpError {
     return new HttpError(409, `Too late to hold: ${author} already answered it: ${pick}, at ${pacificClock(answer.created_at)}. If a ship is under way, stop_ticket stops it while it hasn't gone live; tell the person either way.`);
   }
   const tap = replies(store.getTicket(id)).some(isShipReply) ? ' Its "Ship it" is a one-tap reply, not a card: message the minion instead.' : '';
-  return new HttpError(409, `It has no open Ship It card.${tap}`);
+  return new HttpError(409, `It has no open Ship It card.${tap}${asksToMerge ? ` ${MERGE_ASK}` : ''}`);
 }
 
 export const cardHoldRoutes: Route[] = [
@@ -37,14 +42,17 @@ export const cardHoldRoutes: Route[] = [
       const ask = action !== 'lift' && body.question ? newerQuestion(store, caller!, String(body.question).trim()) : null;
       // From here to the last write there is no wait, and /answer has none between its check and `deciding`: a press and a hold can't both win.
       const cards = openShipCards(store, id);
-      if (!cards.length) throw noCard(store, id);
+      const armed = armedShipCard(store, id);
+      const asksToMerge = runner.approvals.cards(id).some((c) => cardWhat('approval', c) === 'ship');
+      if (!cards.length && !armed) throw noCard(store, id, asksToMerge);
       if (cards.some((e) => deciding.has(e.id))) throw new HttpError(409, 'Too late to hold: someone is answering that card right now. Read the minion again in a moment to see their pick');
-      const name = cardName(shipCard(cards.at(-1)!)!);
+      const name = cardName(cards.length ? shipCard(cards.at(-1)!)! : armed!.card);
       const at = Date.now();
       if (action === 'lift') {
         if (!heldBy(store, id)) throw new HttpError(409, `Its ${name} card isn't on hold`);
-      } else if (action === 'hold' && cards.some((e) => shipCard(e)!.doc)) throw new HttpError(409, 'Its card is answered on a page of its own, where a hold does not show: withdraw it instead');
+      } else if (action === 'hold' && (armed?.card.doc || cards.some((e) => shipCard(e)!.doc))) throw new HttpError(409, 'Its card is answered on a page of its own, where a hold does not show: withdraw it instead');
       const hold: CardHold | null = action === 'hold' ? { at, why, href: ask!.href, taskmaster: caller!.id, ask: { event: ask!.event, ticket: ask!.ticket } } : null;
+      if (armed) holdArmed(app, id, action === 'withdraw' ? 'withdraw' : hold);
       for (const e of cards) {
         const { hold: _, ...card } = shipCard(e)!;
         if (action === 'withdraw') {
@@ -67,7 +75,7 @@ export const cardHoldRoutes: Route[] = [
       }[action as 'hold' | 'withdraw' | 'lift'];
       runner.queue.hold(id, { author: session.name, text, images: [], fyi: true, asker: null });
       runner.broadcastTicket(id);
-      return json(res, 200, { action, cards: cards.length });
+      return json(res, 200, { action, cards: cards.length + (armed ? 1 : 0), ...(asksToMerge && action !== 'lift' ? { also: MERGE_ASK } : {}) });
     },
   },
 ];

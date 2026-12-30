@@ -1,7 +1,7 @@
 // One minion's (or Taskmaster's) chat and state: what people, its Taskmaster and the minion itself
 // may do to it. Who may call each route is its `who` (src/http.ts).
 import { answerableCard, answerText } from '../card-answer.ts';
-import { heldBy, shipCard, tapRefusal } from '../card-hold.ts';
+import { heldBy, shipCard, tapRefusal, typedSince } from '../card-hold.ts';
 import { type CardQuestion, choicesDoc, cleanQuestions, type SecretAsk, secretAsk, setWarning } from '../card-questions.ts';
 import { azureSpeech } from '../azure-speech.ts';
 import { CARD_STOP, money, SPLIT, splitCeiling, START, startHoldKey } from '../minion-budget.ts';
@@ -915,7 +915,8 @@ export const ticketRoutes: Route[] = [
       if (want !== null && !picked.length) throw new HttpError(404, `No open card with that id.${open.length ? ` Open: ${list()}` : ' None of yours is open.'}`);
       // Without an id it settles only a lone open card (#1488): settling every one at once took cards still waiting.
       if (want === null && picked.length > 1) throw new HttpError(409, `${picked.length} cards are open, so say which: pass question_id. Open: ${list(pool)}`);
-      if (picked.some((e) => shipCard(e)?.hold)) throw new HttpError(409, 'The Taskmaster put that card on hold: only it (or a person) lifts or withdraws it');
+      const held = picked.find((e) => shipCard(e)?.hold);
+      if (held && !typedSince(store, held, shipCard(held)!.hold!)) throw new HttpError(409, 'The Taskmaster put that card on hold, and nobody has written here since: only it (or a person) lifts or withdraws it');
       const busy = picked.find((e) => e.kind === 'plan' && deciding.has(e.id));
       if (busy) throw new HttpError(409, 'A person is answering that card right now');
       const at = Date.now();

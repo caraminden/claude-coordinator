@@ -439,10 +439,11 @@ export async function runCardsTool(name: string, args: Record<string, unknown>):
       return settled.length ? `Settled ${settled.join(', ')}: shown as answered (a plan-type card as withdrawn) in the chat.` : 'No card of yours was open.';
     }
     case 'hold_ship_card': {
-      await call('POST', `/api/tickets/${await id(args)}/ship-card`, { action: args.action, why: args.why, question: args.question });
+      const { also } = await call<{ also?: string }>('POST', `/api/tickets/${await id(args)}/ship-card`, { action: args.action, why: args.why, question: args.question });
+      const more = also ? ` ${also}` : '';
       if (args.action === 'lift') return `#${args.ticket_id}'s card is off hold: a press ships it again.`;
-      if (args.action === 'withdraw') return `#${args.ticket_id}'s card is withdrawn. It reads that on its next turn; nothing woke it.`;
-      return `#${args.ticket_id}'s card is on hold: a press ships nothing and links your question. When the answer comes, lift or withdraw it that same turn. It reads this on its next turn; nothing woke it.`;
+      if (args.action === 'withdraw') return `#${args.ticket_id}'s card is withdrawn${args.question ? '' : ', with no newer question for people to open (pass question when there is one)'}. It reads that on its next turn; nothing woke it.${more}`;
+      return `#${args.ticket_id}'s card is on hold: a press ships nothing and links your question. When the answer comes, lift or withdraw it that same turn. It reads this on its next turn; nothing woke it.${more}`;
     }
     case 'strike_text':
       await call('POST', `/api/tickets/${C().TICKET}/strike`, { text: args.text, reason: args.reason });

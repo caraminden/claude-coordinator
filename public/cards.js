@@ -908,6 +908,8 @@ export function questionCard(ticketId, card, opts = {}) {
           // A page that hadn't heard of the hold: the card shows it now, and the toast says nothing shipped.
           unanswer();
           const hold = /** @type {CardHold} */ (holdOf(ticket.refused));
+          for (const p of picks) p.selected.clear(); // nothing was answered, so no option may look picked
+          refresh();
           if (hold.withdrawn) handle.markSettled(hold);
           else {
             status.textContent = '';
@@ -1332,8 +1334,13 @@ function docCard(ticketId, card, opts) {
       open.classList.add('secondary');
       open.textContent = 'Open the page';
       dismiss.hidden = true;
-      status.replaceChildren(...(settled?.into ? replacedBy(settled.into) : [settled?.dismissed ? `Dismissed by ${settled.by}` : settled?.sent ? `Picks sent by ${settled.by}` : 'Answered in the chat']));
-      head.done(settled?.into ? `replaced by #${settled.into}` : settled?.dismissed ? `dismissed by ${settled.by}` : settled?.sent ? `picks sent by ${settled.by}` : 'settled in the chat');
+      if (settled?.withdrawn)
+        el.insertBefore(
+          holdNote(ticketId, 'Ship It', { why: settled.why ?? '', href: settled.href, withdrawn: true }, () => {}),
+          status,
+        );
+      status.replaceChildren(...(settled?.into ? replacedBy(settled.into) : [settled?.withdrawn ? '' : settled?.dismissed ? `Dismissed by ${settled.by}` : settled?.sent ? `Picks sent by ${settled.by}` : 'Answered in the chat']));
+      head.done(settled?.into ? `replaced by #${settled.into}` : settled?.withdrawn ? 'withdrawn' : settled?.dismissed ? `dismissed by ${settled.by}` : settled?.sent ? `picks sent by ${settled.by}` : 'settled in the chat');
     },
   };
   openView().cards.set(card.id, handle);

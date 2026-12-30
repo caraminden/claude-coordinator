@@ -89,7 +89,7 @@ test('Stop ends the turn, and what the agent started, when a child of it holds o
 
 test('the time limit ends a turn whose agent is gone but left its output open, and a whole reply is an end', async () => {
   const file = join(root, 'left.pid');
-  const t = go('left', `${holder(file)} text('m', 'All done.'); done(); await seen(${JSON.stringify(file)}); process.exit(0)`, { timeoutSec: 1 });
+  const t = go('left', `${holder(file)} text('m', 'All done.'); done(); await seen(${JSON.stringify(file)}); process.exit(0)`, { timeoutSec: 5 });
   await t.over;
   const pid = Number(readFileSync(file, 'utf8'));
   process.kill(pid, 'SIGKILL'); // the agent was long gone, so nothing says its group is still its own
@@ -97,7 +97,7 @@ test('the time limit ends a turn whose agent is gone but left its output open, a
 });
 
 test('a reply that was out before the time limit is an end, however slow the agent is to go', async () => {
-  const t = go('slow', `text('m', 'All done.'); done(); await forever()`, { timeoutSec: 1 });
+  const t = go('slow', `text('m', 'All done.'); done(); await forever()`, { timeoutSec: 5 }); // room for a slow start
   await t.over;
   assert.equal(t.last(), 'end');
   const unanswered = go('slow', `text('m', 'Half'); await forever()`, { timeoutSec: 1 });
@@ -147,7 +147,7 @@ test("removing a person mid-turn still clears the turn's folder", async () => {
   assert.equal(existsSync(join(data, 'run', 'contraption-turns', String(turn))), false);
 });
 
-test('a steer sent while the turn moves to another account reaches the next agent', async () => {
+test('a steer sent before or while the turn moves to another account reaches the next agent', async () => {
   let moved = false;
   let letGo = () => {};
   const at = (hold: Promise<void> | null) => ({ host: false as const, container: 'c', configDir: join(root, 'vol'), home: root, turnsDir: join(root, 'rt'), env: { HOME: homedir(), CLAUDE_CONFIG_DIR: join(root, 'vol') }, ensure: async () => void (await hold) });
@@ -172,8 +172,11 @@ test('a steer sent while the turn moves to another account reaches the next agen
   const t2 = new ContraptionTurns(store, contraptions, two, { dataDir: data, claudeBin: fake, podman, env: { PATH: process.env.PATH, HOME: homedir() } });
   const flag = join(root, 'limited');
   const events: { event: string; data: Data }[] = [];
-  const prompt = `if (!fs.existsSync(${JSON.stringify(flag)})) { fs.writeFileSync(${JSON.stringify(flag)}, ''); done({ is_error: true, result: "You've hit your 5-hour limit · resets 3pm" }); process.exit(1); } text('n', await take()); done(); process.exit(0)`;
+  const prompt = `if (!fs.existsSync(${JSON.stringify(flag)})) { fs.writeFileSync(${JSON.stringify(flag)}, ''); await seen(${JSON.stringify(join(root, 'early'))}); done({ is_error: true, result: "You've hit your 5-hour limit · resets 3pm" }); process.exit(1); } text('n', await take()); text('o', await take()); done(); process.exit(0)`;
   const over = t2.run(app, parseTurn({ person: cara.id, session: 'moves', prompt }, app), (event, d) => events.push({ event, data: d as Data }));
+  await until('start', () => events[0]);
+  t2.steer(app.id, events[0].data.turn, cara.id, 'before the move');
+  writeFileSync(join(root, 'early'), '');
   await until('the move', () => moved);
   const sent = t2.steer(app.id, events[0].data.turn, cara.id, 'one more thing');
   letGo();
@@ -181,6 +184,6 @@ test('a steer sent while the turn moves to another account reaches the next agen
   assert.ok(sent && sent !== 'other_person' && sent.steered, JSON.stringify(sent));
   assert.deepEqual(
     events.map((e) => e.event),
-    ['start', 'taken', 'text', 'end'],
+    ['start', 'taken', 'text', 'taken', 'text', 'end'],
   );
 });

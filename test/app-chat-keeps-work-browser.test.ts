@@ -106,6 +106,7 @@ test('a double click on Send sends, and does not stop the turn it started', { sk
   await page.eval(`answer = () => (box.busy(true), Promise.resolve()); box.value = 'go'`);
   await click(page, '.cui-composer-send', reads('Stop'));
   assert.deepEqual(await page.eval('[sent, stops]'), [['go'], 0]);
+  assert.equal(await page.eval('document.activeElement === box.textarea'), true, 'the caret is in the box, not on Stop');
   await click(page, '.cui-composer-send');
   assert.equal(await page.eval('stops'), 1, 'a click of its own still stops it');
 });

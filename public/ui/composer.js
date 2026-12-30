@@ -338,7 +338,10 @@ export function mountComposer(el, opts) {
   };
   let wasStop = false; // what the button was at a double click's first click: the second is never for what it became
   sendButton.addEventListener('click', (e) => {
-    if (e.detail > 1 && stopping() !== wasStop) return e.preventDefault();
+    if (e.detail > 1 && stopping() !== wasStop) {
+      e.preventDefault();
+      return caretBack();
+    }
     wasStop = stopping();
     if (!wasStop) return;
     // Cancelled first: stop() may end busy at once, and this click would then submit as Send.

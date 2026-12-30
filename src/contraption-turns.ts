@@ -288,8 +288,8 @@ interface Live {
   machines: number[];
   /** Its reply is out: claude's stdin is closed, so it takes no more steers. */
   replied: boolean;
-  /** Ids of steers written to claude that it hasn't taken in yet. */
-  steers: Set<string>;
+  /** Steers written to claude that it hasn't taken in yet, by id. */
+  steers: Map<string, string>;
   /** Between two accounts (a limit moved the turn on): steers sent then wait here for the next claude. Null otherwise. */
   held: { id: string; text: string }[] | null;
   /** Set when it asked for media (#732): who and where its media calls go, and its event stream for the `media` event. */
@@ -602,7 +602,7 @@ export class ContraptionTurns {
       token: `cmt_${randomBytes(32).toString('base64url')}`,
       machines: [],
       replied: false,
-      steers: new Set(),
+      steers: new Map(),
       held: null,
       audit: null,
       hide,
@@ -647,8 +647,7 @@ export class ContraptionTurns {
         retrying = true;
         live.child = null;
         live.replied = false;
-        live.steers.clear();
-        live.held = [];
+        live.held = [...live.steers].map(([id, text]) => ({ id, text })); // the limit cut in before it took them
         const next = this.claude.place(req.person, known ? appWarmKey(c.id, req.session) : undefined, false, undefined, true);
         unhold?.();
         unhold = next?.account === API_ACCOUNT ? (this.claude.apiTurn?.(req.person) ?? null) : null;
@@ -1204,7 +1203,7 @@ export class ContraptionTurns {
     if (live.replied) return { steered: false, reason: 'replied' };
     if (!live.held && !live.child?.stdin?.writable) return { steered: false, reason: 'ended' }; // claude has gone
     const id = randomUUID();
-    live.steers.add(id);
+    live.steers.set(id, text);
     if (live.held) live.held.push({ id, text });
     else this.writeSteer(live, { id, text });
     return { steered: true, id };

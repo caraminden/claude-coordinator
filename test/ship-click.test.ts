@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { Auth } from '../src/auth.ts';
@@ -44,7 +44,7 @@ after(async () => {
 });
 
 /** A minion with one commit on its branch, and a ship card; land.sh ships, or fails while `fail` is in the worktree. */
-async function minion(opts: { file?: string; handOff?: object | null; kind?: string; project?: number } = {}) {
+async function minion(opts: { file?: string; handOff?: object | null; kind?: string; project?: number; reviewed?: false } = {}) {
   const t = store.createTicket({ project_id: opts.project ?? projectId, title: 'M', permission_mode: 'default', created_by: 'Cara' });
   const cwd = join(srv.data, 'projects', String(t.project_id), 'tickets', String(t.id));
   mkdirSync(join(cwd, 'tools'), { recursive: true });
@@ -63,7 +63,7 @@ async function minion(opts: { file?: string; handOff?: object | null; kind?: str
   git(cwd, 'add', '.');
   git(cwd, 'commit', '-qm', 'change');
   store.setTicketDir(t.id, cwd, `ticket/${t.number}-m`);
-  addReview(store, t.id);
+  if (opts.reviewed !== false) addReview(store, t.id);
   const asMinion = srv.as({ token: agentToken(srv.data, t.id) });
   const post = (handOff: unknown, extra: object = {}) => asMinion(`/api/tickets/${t.id}/questions`, { kind: 'ship', questions: [{ question: 'Ship this high-risk change?', options: OPTIONS }], ...(handOff === null ? {} : { hand_off: handOff }), ...extra });
   const card = async (extra: object = {}) => {
@@ -418,4 +418,71 @@ test('a ship card nobody needs to answer is refused, and one that waits for a pe
   await posts(await minion({ project: auto }), other, 'a scheme that has changes tried first');
   store.setProjectSettings(auto, { go_from: 'high', try_first: 'never' } as never);
   await posts(await minion({ project: auto }), other, 'a scheme that asks on high risk');
+});
+
+test('a ship card goes up only once a reviewer has read the change, with a hand-off prepared or not (#3139)', async () => {
+  const m = await minion({ reviewed: false });
+  const refused = async (handOff: object | null, extra: object = {}) => {
+    const r = await m.post(handOff, extra);
+    assert.equal(r.status, 400, JSON.stringify(r.data));
+    assert.match(String(r.data.error), /^Card not posted.*no reviewer has read this change.*citadel:self-review/s);
+    return String(r.data.error);
+  };
+  assert.match(await refused(null), /post this card again/, 'it says what to do next');
+  await refused(null, { when_ci_passes: true });
+  await refused(HAND_OFF);
+  assert.equal(store.eventsOfKinds(m.id, ['question']).length, 0, 'no card went out');
+  addReview(store, m.id);
+  assert.equal((await m.post(null)).status, 201, 'reviewed');
+});
+
+test('a card the review gate has no say on still goes up unreviewed (#3139)', async () => {
+  const posts = async (m: Minion, why: string) => {
+    const r = await m.post(null);
+    assert.equal(r.status, 201, `${why}: ${JSON.stringify(r.data)}`);
+  };
+  const plain = await minion({ reviewed: false });
+  assert.equal(
+    (
+      await plain.post(null, {
+        kind: undefined,
+        questions: [
+          {
+            question: 'Blue or green?',
+            options: [
+              { label: 'Blue', recommended: true },
+              { label: 'Green', why_not: 'Dull' },
+            ],
+          },
+        ],
+      })
+    ).status,
+    201,
+    'a question that is no ship card',
+  );
+
+  const prs = (await srv.call('/api/projects', { name: 'PRs unread' })).data.id;
+  store.setProjectSettings(prs, { ship_path: 'pr-auto' } as never);
+  await posts(await minion({ project: prs, reviewed: false }), 'a pull-request scheme');
+
+  const bare = await minion({ reviewed: false });
+  rmSync(join(bare.cwd, 'tools', 'land.sh'));
+  await posts(bare, 'a repo with no tools/land.sh');
+
+  const built = (await srv.call('/api/projects', { name: 'Built unread' })).data.id;
+  const repo = makeRepo(join(root, 'repo-unread'));
+  git(repo, 'commit', '-q', '--allow-empty', '-m', 'init');
+  git(repo, 'branch', 'build/8');
+  store.setProjectRepoDir(built, repo);
+  const feeder = await minion({ project: built, reviewed: false });
+  store.updateTicket(feeder.id, { build: 8 });
+  await posts(feeder, "a feeder's Merge card, whose merge is checked by itself");
+  const owner = await minion({ project: built, reviewed: false });
+  store.updateTicket(owner.id, { build: 8 });
+  store.setSetting(buildOwnerKey(built, 8), owner.id);
+  assert.match(String((await owner.post(null)).data.error), /no reviewer has read this change/, "the build's own Ship It card ships to main, so it is checked");
+
+  const off = (await srv.call('/api/projects', { name: 'Off unread' })).data.id;
+  store.setProjectSettings(off, { skills_off: 'self-review' } as never);
+  await posts(await minion({ project: off, reviewed: false }), 'a scheme that switched self-review off');
 });

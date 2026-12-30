@@ -353,8 +353,19 @@ export interface Prepared {
 /** What a prepared hand-off takes: hand_off_land's arguments for a plain ship to main, less the go, which is the click. */
 const PREPARED_KEYS = ['summary', 'words', 'words_page', 'words_try', 'learned', 'risk', 'risk_reason', 'risk_kind', 'fix', 'deploy', 'stay_open', 'waiting_on'];
 export const isShipOption = (label: unknown) => /^ship it$/i.test(String(label ?? '').trim());
-/** Whether a ship card here is one the server could ship: a minion on a tools/land.sh ship path, outside a build (a build's cards go to its minions). A pull-request scheme's card stays the minion's. */
-const serverShips = async (app: App, ticket: Ticket) => ticket.kind === 'ticket' && !!ticket.cwd && (app.store.getProject(ticket.project_id)?.ship_path ?? 'citadel') === 'citadel' && (await hasLand(ticket.cwd)) && !(await inBuild(app.store, ticket));
+/** A minion on a tools/land.sh ship path, whose every ship checkHandoff reads. */
+const handsOff = async (app: App, ticket: Ticket) => ticket.kind === 'ticket' && !!ticket.cwd && (app.store.getProject(ticket.project_id)?.ship_path ?? 'citadel') === 'citadel' && (await hasLand(ticket.cwd));
+/** Whether a ship card here is one the server could ship: outside a build (a build's cards go to its minions). A pull-request scheme's card stays the minion's. */
+const serverShips = async (app: App, ticket: Ticket) => (await handsOff(app, ticket)) && !(await inBuild(app.store, ticket));
+
+/**
+ * A Ship It card with no hand_off waits for a review too (#3139). Cara, 2026-12-30, picked "Review before Ship It": twice
+ * she said yes before the review, which then found real bugs. A feeder's Merge card never comes here.
+ */
+export async function refuseUnread(app: App, ticket: Ticket): Promise<void> {
+  const unread = (await handsOff(app, ticket)) && (await reviewRefusal(app.store, ticket, [], true));
+  if (unread) throw new HttpError(400, `Card not posted, since the ship it asks for would be refused: ${unread}. For this card: once the review is back and its findings are fixed, post this card again`);
+}
 
 /** Whether checkHandoff would let this high-risk change ship with nobody asked (#2906): no blocking reviewer holds it, and asksAnyway has no reason. */
 async function needsNoGo(app: App, ticket: Ticket, args: Record<string, unknown>): Promise<boolean> {

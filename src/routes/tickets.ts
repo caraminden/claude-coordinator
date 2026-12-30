@@ -33,7 +33,7 @@ import { shipRisk, shipRiskText } from '../ship-risk.ts';
 import { readOff } from '../off-thread-reads.ts';
 import { GLOBAL_OWNER } from '../properties.ts';
 import { landArgs } from '../land.ts';
-import { checkHandoff, isShipOption, keepWords, lookLand, prepareHandoff, shipOnClick, startHandoff, startLand, wordlessCard } from '../ship-handoff.ts';
+import { checkHandoff, isShipOption, keepWords, lookLand, prepareHandoff, refuseUnread, shipOnClick, startHandoff, startLand, wordlessCard } from '../ship-handoff.ts';
 import { shipPrepKey, type ShipPrep } from '../waits-on.ts';
 import { holdHandoff, laneHandoff, triggerHandoff } from '../armed-handoff.ts';
 import { leftForPeople, startPicked } from '../card-starts.ts';
@@ -880,7 +880,7 @@ export const ticketRoutes: Route[] = [
       if (body.hand_off !== undefined) {
         if (!kind || !questions.length) throw new HttpError(400, 'hand_off goes with a question card of kind ship');
         card.handoff = await prepareHandoff(app, app.store.getTicket(ticket.id)!, body.hand_off, questions, bearer(req));
-      }
+      } else if (kind && !into) await refuseUnread(app, app.store.getTicket(ticket.id)!);
       const armed = body.when_ci_passes === true ? await armForCi(app, ticket, { card }) : null;
       if (armed) return json(res, 202, { armed });
       const posted = mergeCard(app, ticket, ticket, card) ?? postCard(app, ticket, card);

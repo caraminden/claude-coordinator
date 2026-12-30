@@ -41,3 +41,4 @@ Part of `citadel:self-review`, opened by name from its SKILL.md; section numbers
   no turn of yours, and the press is the go. Change nothing after the card: a new commit, an uncommitted edit or a person's
   message makes the press come to you as an ordinary answer with a line saying why, and you hand off yourself. Leave
   `hand_off` out on a card for a minion in a Plot, in a pull-request scheme or in a repo with no `tools/land.sh`, for an `outage` ship, and when you owe steps between the go and the ship.
+  With or without `hand_off`, a Ship It card is refused until a reviewer has read the change (#3139).

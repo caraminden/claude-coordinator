@@ -80,6 +80,18 @@ test('a path-only line orders only a pair; three sharing a file need lines namin
   assert.equal(r.status, 1);
 });
 
+test('a "ships second" line can name the other handoff by its path', () => {
+  const one = hand('path-ui', 'Edit src/c.ts and README.md.\n');
+  const cites = (by: string) => run(repo, one, hand('citing-ui', `Edit src/c.ts and README.md.\nShips second, rebases on ${by}.\n`)).status;
+  for (const by of ['`handoffs/path-ui.md`', 'project/handoffs/path-ui.md', '/home/x/project/handoffs/path-ui.md', '../path-ui.md']) assert.equal(cites(by), 0, by);
+  for (const by of ['handoffs/other-path-ui.md', 'handoffs/path-ui.md.bak', 'handoffs/path-ui.md/notes', 'handoffs/path-ui-two.md', 'other-path-ui']) assert.equal(cites(by), 1, by);
+});
+
+test('a longer path ending in a shared path does not order it', () => {
+  const r = run(repo, hand('long-one', 'Edit src/c.ts.\n'), hand('long-two', 'Edit src/c.ts.\nx/src/c.ts ships second.\n'));
+  assert.equal(r.status, 1);
+});
+
 test("--leader reads the leader's branch, committed and still open, by #N or branch name", () => {
   const one = hand('lead-one', 'Edit src/a.ts, src/b.ts and src/c.ts.\n');
   let r = run(repo, one, '--leader', '#7');

@@ -5,9 +5,9 @@
 // A path counts when it starts with one of the repository's top-level folders (src/…, deploy/…) or is a tracked file
 // at its top (README.md); a `:line` suffix is dropped. Shared-folder paths (reports/…) and folders (tools/) don't count.
 // A pair is ordered when either handoff has a line that says it ships second (ships second, ships after, rebases on)
-// and names the other handoff (by file name, .md optional; the leader by its #N or branch), each a whole word. A line
-// that names only the path orders it when just two of them share that path. "Start once #N ships" orders nothing:
-// a leader goes on editing after its first ship (the Minions on Gemini retro).
+// and names the other handoff (by file name, .md optional, or a path ending in the file name; the leader by its #N or
+// branch), each a whole word. A line that names only the shared path orders it when just two of them share that path.
+// "Start once #N ships" orders nothing: a leader goes on editing after its first ship (the Minions on Gemini retro).
 // --leader adds the leader's branch: what it changes against its merge-base with the base (main by default), committed,
 // staged or not, in whichever worktree has it out; a git read that fails there stops it (exit 2). Prints each unordered path with the handoffs that name it and exits 1;
 // prints a line and exits 0 when there are none. Read-only.
@@ -76,8 +76,8 @@ function repoPaths(text) {
 /** The lines that say which ships second. */
 const ORDER = /\bships? (second|after|last)\b|\brebas(es|ing)? (on|onto|after)\b/i;
 const escape = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-/** Whether a line names t as a whole word: src/a.ts is not src/a.tsx, #7 is not #71. */
-const names = (line, t) => new RegExp(`(?<![\\w./#-])${escape(t)}(?![\\w/-]|\\.\\w)`).test(line);
+/** Whether a line names t as a whole word: src/a.ts is not src/a.tsx, #7 is not #71. inPath: or as the end of a path. */
+const names = (line, t, inPath = false) => new RegExp(`(?<![\\w.#${inPath ? '' : '/'}-])${escape(t)}(?![\\w/-]|\\.\\w)`).test(line);
 
 const sets = files.map((f) => {
   let text;
@@ -121,7 +121,7 @@ if (leader) {
 /** Whether a's or b's order lines settle the pair on path p, of `sharing` that share it. */
 function ordered(a, b, p, sharing) {
   const ids = (x) => [x.name, x.stem, ...(x.num ? [`#${x.num}`] : [])];
-  const says = (x, y) => x.order.some((l) => ids(y).some((n) => names(l, n)) || (sharing === 2 && names(l, p)));
+  const says = (x, y) => x.order.some((l) => ids(y).some((n) => names(l, n, n === y.name)) || (sharing === 2 && names(l, p)));
   return says(a, b) || says(b, a);
 }
 

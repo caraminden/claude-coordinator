@@ -96,8 +96,7 @@ export type TempRoot = {
  * picks a port and binds it later ("address in use"). Call `await tmp.teardown()` in `after`/`finally`. A test that
  * boots a server uses bootServer, whose stop() does the same plus the settled drain.
  */
-export function tempRoot(prefix = 'test-'): TempRoot {
-  const dir = mkdtempSync(join(resolve(tmpdir()), prefix));
+export function tempRoot(prefix = 'test-', dir = mkdtempSync(join(resolve(tmpdir()), prefix))): TempRoot {
   const procs: ChildProcess[] = [];
   const servers: (Server | NetServer)[] = [];
   const track = <T extends ChildProcess>(proc: T): T => {

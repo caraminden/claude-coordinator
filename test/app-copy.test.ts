@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, before, test } from 'node:test';
@@ -13,8 +13,11 @@ import { copyText, type CopyResult } from '../src/mcp-text.ts';
 import { GLOBAL_OWNER } from '../src/properties.ts';
 import { agentEnv, mcpOnce } from './mcp-agent.ts';
 import { bootServer, jsonLines, tempRoot, until, type Booted } from './helpers.ts';
+import { pickRoot } from './shm-root.ts';
 
-const tmp = tempRoot('app-copy-');
+// In memory: node:sqlite's backup() syncs each copy and can't be told not to, about 500 in this file, which on a busy disk
+// held a turn's copy past its 30 s (#3131). The writer below pauses 1 ms a write: with no disk to wait for, its log grew to 500 MB.
+const tmp = tempRoot('app-copy-', pickRoot('app-copy-', 256 * 1024 * 1024));
 const root = tmp.dir;
 const home = join(root, 'home');
 const data = join(home, '.local/share/trips');
@@ -87,7 +90,7 @@ test('a copy taken while the app writes is consistent', async () => {
     process.execPath,
     [
       '-e',
-      `const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(${JSON.stringify(file)}, { timeout: 10000 }); db.exec('PRAGMA wal_autocheckpoint = 0'); let i = 0; const go = () => { db.exec("BEGIN; INSERT INTO a VALUES (0, 'x'); INSERT INTO b VALUES (0, 'x'); COMMIT"); if (++i === 50) console.log('going'); setImmediate(go); }; go();`,
+      `const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(${JSON.stringify(file)}, { timeout: 10000 }); db.exec('PRAGMA wal_autocheckpoint = 0'); let i = 0; const go = () => { db.exec("BEGIN; INSERT INTO a VALUES (0, 'x'); INSERT INTO b VALUES (0, 'x'); COMMIT"); if (++i === 50) console.log('going'); setTimeout(go, 1); }; go();`,
     ],
     { stdio: ['ignore', 'pipe', 'inherit'] },
   );
@@ -104,6 +107,7 @@ test('a copy taken while the app writes is consistent', async () => {
       const db = new DatabaseSync(join(to, 'busy.db'));
       assert.deepEqual({ ...db.prepare('PRAGMA integrity_check').get() }, { integrity_check: 'ok' });
       db.close();
+      rmSync(to, { recursive: true }); // about 45 MB each, in memory
     }
     assert.ok(rows(file) > 20050, 'the writer kept writing');
   } finally {
@@ -111,6 +115,7 @@ test('a copy taken while the app writes is consistent', async () => {
     writer.kill('SIGKILL');
     await gone;
     seed.close();
+    rmSync(join(root, 'busy'), { recursive: true });
   }
 });
 

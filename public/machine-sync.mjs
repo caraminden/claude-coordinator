@@ -931,11 +931,11 @@ export class Machine {
     }
     if (o.final && left.size) await this.json('failed', { files: [...left.values()].flat() });
     if (!o.start) {
+      // Before the turn's own moves go home, which the look doesn't have. The turn's work goes whether or not this comes.
+      if (look.git) await this.follow(look.git).catch(() => {});
       const kept = look.git && (await this.checkpoint(look.git, look.ticket));
       // Everything the turn had at the look is home: a turn that ends away carries on from here (src/machine-away.ts).
       if (!kept && !left.size && !o.roots && o.git !== false) await this.json('done', { at: look.now });
-      // The turn's work is home whether or not this comes: the next checkpoint asks again.
-      if (look.git) await this.follow(look.git).catch(() => {});
       return { kept };
     }
     if (!look.git) return { kept: null };

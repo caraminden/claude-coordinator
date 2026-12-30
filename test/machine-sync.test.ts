@@ -461,6 +461,13 @@ test('a hand-off refused because a sibling shipped mid-turn: main and the build 
   await s.machine.sync({});
   assert.equal(sh(s.cwd, 'log', '--format=%s', '-2'), 'ours\na sibling shipped');
 
+  // One the turn moved itself goes home, and is not put back.
+  const merged = c(s.there, 'commit-tree', 'build/5^{tree}', '-p', 'build/5', '-m', 'ours merged');
+  sh(s.there, 'update-ref', 'refs/heads/build/5', merged);
+  await s.machine.sync({});
+  assert.equal(sh(s.there, 'rev-parse', 'build/5'), merged);
+  assert.equal(sh(s.repo, 'rev-parse', 'build/5'), merged);
+
   // Nothing new: nothing is sent for it again.
   const was = s.calls.length;
   await s.machine.sync({});
@@ -470,7 +477,7 @@ test('a hand-off refused because a sibling shipped mid-turn: main and the build 
   c(eight.there, 'checkout', '-q', 'build/5');
   ship('build/5', 'another merged');
   await s.machine.sync({});
-  assert.equal(sh(s.there, 'rev-parse', 'build/5'), build);
+  assert.equal(sh(s.there, 'rev-parse', 'build/5'), merged);
   assert.deepEqual(s.notes, []);
   c(eight.there, 'checkout', '-q', 'ticket/8');
   sh(s.there, 'update-ref', 'refs/heads/build/5', 'HEAD');

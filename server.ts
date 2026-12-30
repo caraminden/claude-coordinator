@@ -2466,7 +2466,7 @@ const landHandoffs = new LandHandoffs({
   landings,
   store,
   runner,
-  hereNow: (id) => !runner.queued(id) && !runner.limitWait(id) && runner.turnLine.hereNow(id),
+  hereNow: (id) => !runner.busy(id) && !schemePause(store, store.getTicket(id)?.project_id ?? 0) && runner.turnLine.hereNow(id),
   from: APP_NAME,
   requeue: (id, h, output) => requeueShip(app, id, h, output), // app is set by the time a land ends
   shippedAnyway: (id, h) => shippedAnyway(app, id, h, (commit) => waiters.shipState(id, commit)),

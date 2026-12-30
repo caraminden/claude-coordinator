@@ -1195,6 +1195,14 @@ test("a conflict prep's turn runs at perigee, and the minion's others where they
   assert.deepEqual([runner.runsOn.view(pinned), place(pinned)], [mark, m.id], 'its next turn waits for its machine again');
   end(pinned);
   await idle(pinned);
+  // One that couldn't start takes no later message to perigee with it.
+  runner.turnLine.setPause(true, 'Cara');
+  prep(pinned);
+  assert.equal(place(pinned), 0);
+  say(pinned, 'needs the desk');
+  assert.equal(place(pinned), m.id);
+  runner.stop(pinned);
+  runner.turnLine.setPause(false, 'Cara');
   // Not marked, perigee full and its person's machine free: the quick lane, not the machine; the machine it last ran on is still its first choice.
   say(full);
   await started(full);

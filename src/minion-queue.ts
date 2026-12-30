@@ -99,11 +99,12 @@ export class MinionQueue {
   }
 
   /**
-   * The next turn runs at perigee for a message in it (QueuedMessage.here).
+   * The next turn runs at perigee, as all it waits with asks to (QueuedMessage.here): anything else in it goes where the minion's turns go.
    * shortcut: a turn cut off after it started is resumed where the minion's others run; keep the mark with the resume if one is ever lost so.
    */
   here(id: number): boolean {
-    return !!this.get(id).msgs?.some((m) => m.here);
+    const msgs = this.get(id).msgs ?? [];
+    return msgs.length > 0 && msgs.every((m) => m.here);
   }
 
   size(id: number): number {

@@ -51,7 +51,7 @@ before(async () => {
     seed(c, `Far ${label}`, 30, true);
   }
   for (const height of [430, 390]) seed(c, `End ${height}`, 30);
-  seed(c, 'Big', 150, false, words.repeat(50));
+  seed(c, 'Big', 150, false, words.repeat(5));
   store.db.close();
   srv = await bootServer({ root: tmp.dir });
   browser = await launch(bin!);
@@ -225,13 +225,22 @@ for (const [label, to] of [
 test('a chat too big to keep from where you are reading is kept with its newest part, and a reload still comes back to the place', { skip }, async () => {
   const c = chat('Big');
   const page = await open(c.hash, { width: 1440, height: 900 });
+  await read(c); // else it opens at New
   await page.eval(`document.querySelector('.load-earlier button').click()`);
   await waitFor(page, 'the older part', `document.getElementById('log').textContent.includes('answer 20 ')`);
   await page.eval(`dispatchEvent(new Event('wheel')); [...document.querySelectorAll('#log > [data-eid]')].find((e) => e.textContent.includes('answer 20 ')).scrollIntoView(); new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
   const at = await page.eval<{ eid: string; top: number }>(reading);
-  await page.eval(`localStorage.removeItem('cc-last-chat')`);
+  // Room for 140,000 characters: the newest part fits, all from your place on (about 210,000) doesn't. Drawing a chat over the real limit took a minute on a busy box.
+  await page.eval(`(() => {
+    localStorage.removeItem('cc-last-chat');
+    let fill = '';
+    for (let step = 4194304; step >= 1024; step /= 2) try { localStorage.setItem('fill', fill + 'x'.repeat(step)); fill += 'x'.repeat(step); } catch {}
+    localStorage.setItem('fill', fill.slice(140000));
+  })()`);
   await reload(page);
-  assert.equal(await page.eval(`JSON.parse(localStorage.getItem('cc-last-chat') || '{}').hash`), c.hash);
+  const kept = await page.eval(`JSON.parse(localStorage.getItem('cc-last-chat') || '{}').hash`);
+  await page.eval(`localStorage.removeItem('fill')`);
+  assert.equal(kept, c.hash);
   await settles(page, 'the place after a reload', `(${reading})?.eid === '${at.eid}'`);
 });
 

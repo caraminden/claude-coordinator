@@ -390,7 +390,7 @@ export function onSeenItems(projectId) {
 export function renderInbox() {
   if (view?.kind !== 'project' || heldWhilePressed(renderInbox)) return;
   // The strip sits over the minions list, so a row more or less in it moves that too.
-  const threads = document.getElementById('threads');
+  const threads = globalThis.document?.getElementById('threads');
   const draw = () => (list ? steady(list, drawInbox) : drawInbox());
   if (threads) steady(threads, draw);
   else draw();

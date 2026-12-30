@@ -310,8 +310,9 @@ function logPart(v) {
 /** @param {JobView} v @param {'chat' | 'machines'} where */
 function actions(v, where) {
   if (!mayAct(v) || (ACTIVE.includes(v.state) && v.error)) return null;
+  // A double-click's second press is dropped: Run now goes at once and Stop slides under the pointer.
   /** @param {string} label @param {string} action @param {string} [cls] */
-  const btn = (label, action, cls = 'small') => h('button', { type: 'button', class: cls, onclick: () => act(v, action) }, label);
+  const btn = (label, action, cls = 'small') => h('button', { type: 'button', class: cls, onclick: (/** @type {MouseEvent} */ e) => e.detail < 2 && act(v, action) }, label);
   /** @type {Child[]} */
   let items = [];
   if (v.state === 'needs-go') {

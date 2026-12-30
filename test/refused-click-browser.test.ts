@@ -83,6 +83,9 @@ test("an owner's queued job offers Run now only when pressing it would change so
   // Pressed on a job-hours job: the button goes at once, and is back when the server refuses.
   await page.eval(`(() => { window.pressed = put(88, { go: 'hours' }); held.length = 0; [...pressed.querySelectorAll('button')].find((b) => b.textContent === 'Run now').click(); })()`);
   assert.equal(await page.eval('offers(pressed)'), 'Stop');
+  // A double-click's second press lands on Stop, which has slid into its place: it stops nothing.
+  await page.eval(`pressed.querySelector('.jc-acts button').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }))`);
+  assert.equal(await page.eval('jobs.jobView(88).state'), 'queued');
   await waitFor(page, 'the press sent', `held.some((r) => r.url.endsWith('/run-now'))`);
   await page.eval(`held.find((r) => r.url.endsWith('/run-now'))(409, { error: 'No.' })`);
   await toasted(page);

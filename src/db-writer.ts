@@ -13,7 +13,7 @@ import { isMainThread, parentPort, Worker, workerData } from 'node:worker_thread
 import { Store, WRITER_BUSY_MS } from './db.ts';
 import { eventsHome } from './events-db.ts';
 import { hotReads } from './hot-reads.ts';
-import { writes } from './http.ts';
+import { HttpError, writes } from './http.ts';
 import { busySource } from './settled.ts';
 import { thrown } from './thrown.ts';
 
@@ -254,8 +254,12 @@ const FORGETS: Record<string, (store: Store, args: number[]) => void> = {
 const WRITE_SQL = /^\s*(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER|VACUUM|ATTACH|DETACH|BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE)\b|^\s*PRAGMA\s+[\w.]+\s*=|^\s*WITH\b[\s\S]*\)\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i;
 /** How long a read waits for queued writes before it reads without them. */
 export const READ_WAIT_MS = 50;
-/** How long a write on the server's thread waits for the queue (it must come after it) before it is refused. */
+/** How long a write on the server's thread waits for the queue (it must come after it) before it is refused, at boot and shutdown. */
 const DRAIN_MS = 30_000;
+/** The same while the server answers people, and how long it waits for another connection's lock: every request waits with it (#3080). */
+export const SERVING_DRAIN_MS = 2_000;
+/** SQLITE_BUSY, or one of its extended codes: another connection holds the write lock. */
+const lockHeld = (e: unknown) => ((e as { errcode?: number } | null)?.errcode ?? 0) % 256 === 5;
 /** This many deaths in a row with no write done between them, and the worker is given up: writes run on the server's thread. */
 const GIVE_UP_DEATHS = 4;
 /** A write here that waits this long for the queue goes in the health log, named (#1495): the stall stacks stop short of it. */
@@ -275,6 +279,8 @@ const owner = (store: Store, name: string) => {
 export type Writer = {
   /** Wait for every queued write, at most `ms`. True if they all ran. `what` names the waiting write in the slow-wait log. */
   drain(ms?: number, what?: string): boolean;
+  /** From now on a write on the server's thread gives up after SERVING_DRAIN_MS, not 30 s; `false` (shutting down: nobody could try again) puts the long wait back. */
+  serving(on?: boolean): void;
   /** Writes sent and not yet run. */
   queued(): number;
   /** Ms the server's thread has spent blocked waiting for the worker, all told: the one way a stalled write holds it. */
@@ -293,7 +299,7 @@ export type Writer = {
  * and return a promise of the write instead of nothing. Reads on the store's connection first wait up to READ_WAIT_MS
  * for writes still queued; writes there (VALUE_WRITES, and SQL run directly) wait for all of them. If the worker dies,
  * another takes its queue; if it can't start, or keeps dying, writes run on the store's connection again. Null for an in-memory store. `delayMs` holds every
- * write that long on the worker, for tests of a stalled disk; `drainMs` is how long a write here waits for the queue,
+ * write that long on the worker, for tests of a stalled disk; `drainMs` is how long a write here waits for the queue until `serving()`, and a response for its writes,
  * `readWaitMs` how long a read does, `staleNoteMs` how often a stale read is recorded (a test of what a read sees when the disk isn't stalled sets its "it hung" deadline: a loaded box takes over 50 ms now and then, #1656).
  */
 export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, drainMs = DRAIN_MS, readWaitMs = READ_WAIT_MS, staleNoteMs = STALE_NOTE_MS } = {}): Writer | null {
@@ -331,6 +337,9 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
 
   let seq = 0;
   let stalled = 0; // a read gave up waiting for this write: later reads don't wait until it has run
+  let limitMs = drainMs; // how long a write on this thread waits for the queue: `serving` shortens it
+  let refusedTo = 0; // one gave up on the queue up to this write: the next ones are refused at once until it has run
+  let lockSeen = false; // one gave up on another connection's lock, and the worker's try at it isn't queued yet
   let inline = 0; // inside a write on this thread: writes it makes run with it
   // Every write sent and not yet answered: what a new worker gets when one dies.
   const pending = new Map<number, { name: string; args: unknown[]; resolve: (value?: unknown) => void; reject: (e: Error) => void }>();
@@ -407,7 +416,10 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
     deaths = done > diedAt ? 1 : deaths + 1;
     const left = [...pending.keys()].filter((n) => n > done);
     const giveUp = exiting || deaths >= GIVE_UP_DEATHS;
-    for (const n of giveUp ? left : deaths > 1 ? left.slice(0, 1) : []) runHere(n);
+    const rerun = giveUp ? left : deaths > 1 ? left.slice(0, 1) : [];
+    if (rerun.length) exec(`PRAGMA busy_timeout = ${WRITER_BUSY_MS}`); // already answered for: they wait a lock out as the worker does
+    for (const n of rerun) runHere(n);
+    if (rerun.length) exec(`PRAGMA busy_timeout = ${lockMs}`);
     diedAt = applied();
     if (giveUp) return ended(`${left.length} queued writes run on the server's thread`);
     Atomics.store(shared, 5, 0n);
@@ -534,11 +546,11 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
   writes.landed = (everyone = false) => {
     const own = everyone ? seq : (writes.request.getStore()?.seq ?? 0);
     if (!alive || applied() >= own) return null;
-    return new Promise<void>((resolve) => {
-      const w = { seq: own, done: () => (clearTimeout(timer), waiters.delete(w), resolve()) };
+    return new Promise<boolean>((resolve) => {
+      const w = { seq: own, done: (saved = true) => (clearTimeout(timer), waiters.delete(w), resolve(saved)) };
       const timer = setTimeout(() => {
-        console.error(`A response waited ${drainMs} ms for its request's DB writes, ${own - applied()} still queued, and went without them.`);
-        w.done();
+        if (!everyone) console.error(`A response waited ${drainMs} ms for its request's DB writes, ${own - applied()} still queued: it says they aren't saved yet.`);
+        w.done(false);
       }, drainMs).unref();
       waiters.add(w);
     });
@@ -546,8 +558,33 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
   // A write here after a queue it can't wait out would land before writes made earlier: refuse it instead. If the
   // worker was stopped, the queue is lost anyway and its 'exit' puts writes back on this thread.
   const beforeWrite = (what: string) => {
-    if (!replaying && alive && applied() < seq && !drain(drainMs, what) && !gone()) {
-      throw new Error(`DB write refused: the write worker is still ${seq - applied()} writes behind after ${drainMs} ms`);
+    if (replaying || !alive) return;
+    if (lockSeen) throw refused("another connection holds the database's write lock");
+    if (applied() >= seq) return;
+    if (applied() >= refusedTo && (drain(limitMs, what) || gone())) return;
+    if (applied() >= refusedTo) refusedTo = seq;
+    throw refused(`the write worker is still ${seq - applied()} writes behind`);
+  };
+  // Its words reach whoever asked for the write: nothing of it was saved.
+  const refused = (why: string) => new HttpError(503, `Not saved: the disk is slow right now. Try again in a moment. (DB write refused: ${why})`);
+  let lockMs = 5000; // the store's own busy_timeout (src/db.ts)
+  /** `f`, a write on this thread. Another connection's lock it can't wait out refuses it, and those after it until the worker has written. */
+  const locking = <T>(f: () => T): T => {
+    try {
+      return f();
+    } catch (e) {
+      if (!lockHeld(e) || replaying || !alive) throw e;
+      if (!lockSeen) {
+        lockSeen = true;
+        // Not now: inside a transaction here it would run here, into the same lock.
+        setImmediate(() => {
+          lockSeen = false;
+          if (gone()) return;
+          void store.addHealthEvent('db-write-wait', Date.now(), null, `a write on the server's thread waited ${lockMs} ms for another connection's write lock and gave up`);
+          refusedTo = seq;
+        });
+      }
+      throw refused("another connection holds the database's write lock");
     }
   };
 
@@ -565,12 +602,13 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
   const prepare = db.prepare.bind(db);
   db.prepare = ((sql: string, ...rest: never[]) => {
     const st = prepare(sql, ...rest) as StatementSync;
-    const before = WRITE_SQL.test(sql) ? () => (notInBatch(sql), openStep(true), applied() < seq && beforeWrite(sqlWhat(sql))) : () => beforeRead(sql);
+    const write = WRITE_SQL.test(sql);
+    const before = write ? () => (notInBatch(sql), openStep(true), (lockSeen || applied() < seq) && beforeWrite(sqlWhat(sql))) : () => beforeRead(sql);
     for (const m of ['run', 'get', 'all', 'iterate'] as const) {
       const f = (st as Stmt)[m].bind(st);
       (st as Stmt)[m] = (...a: unknown[]) => {
         if (!db.isTransaction) before();
-        return f(...a);
+        return write ? locking(() => f(...a)) : f(...a);
       };
     }
     return st;
@@ -579,8 +617,8 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
   db.exec = ((sql: string) => {
     if (!db.isTransaction && !inline) notInBatch(sql);
     openStep(true);
-    if (!db.isTransaction && applied() < seq) beforeWrite(sqlWhat(sql));
-    return exec(sql);
+    if (!db.isTransaction && (lockSeen || applied() < seq)) beforeWrite(sqlWhat(sql));
+    return locking(() => exec(sql));
   }) as typeof db.exec;
 
   // Ids for addEvent, handed out here so it can return its row at once: past every id already written, and every id
@@ -717,8 +755,13 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
   // Code that is already async waits for the queue here, off the event loop, before a write on this thread (#1877).
   store.allWritten = () => writes.landed?.(true) ?? null;
   console.log(`DB writes run on a worker thread (started in ${readyMs - (until - Date.now())} ms).`);
+  const serving = (on = true) => {
+    limitMs = on ? SERVING_DRAIN_MS : drainMs;
+    lockMs = on ? SERVING_DRAIN_MS : WRITER_BUSY_MS;
+    exec(`PRAGMA busy_timeout = ${lockMs}`);
+  };
   const stop = () => ((stopping = true), thread.worker.terminate());
-  return { drain, queued: () => seq - applied(), waited: () => waitedMs, stop, thread: () => thread.worker, shared };
+  return { drain, serving, queued: () => seq - applied(), waited: () => waitedMs, stop, thread: () => thread.worker, shared };
 }
 
 if (!isMainThread && workerData?.writer) {
@@ -747,10 +790,15 @@ if (!isMainThread && workerData?.writer) {
       store.db.exec(`PRAGMA busy_timeout = ${WRITER_BUSY_MS}`);
     }
     const t0 = performance.now();
-    try {
-      store.db.exec(take);
-    } catch {
-      if (store.db.isTransaction) store.db.exec('ROLLBACK');
+    // However long: the write was queued and answered for, and giving up would lose it (#3080).
+    for (let held = true; held; ) {
+      try {
+        store.db.exec(take);
+        held = false;
+      } catch (e) {
+        held = lockHeld(e);
+        if (store.db.isTransaction) store.db.exec('ROLLBACK');
+      }
     }
     return Math.max(1, Math.round(performance.now() - t0));
   };

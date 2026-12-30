@@ -819,9 +819,9 @@ export class Store {
   /** Deliveries whose write is still queued, as they will be; and a read without its wait for the queue. Both set by src/db-writer.ts. */
   queuedDeliveries: () => ReadonlyMap<number, DeliveryRow> = () => NONE_QUEUED;
   fresh: <T>(read: () => T) => T = (read) => read();
-  /** Resolves once every write queued on the write worker has run (null: none queued, or no worker), for async code
+  /** Resolves once every write queued on the write worker has run (null: none queued, or no worker), or false after 30 s, for async code
    * that writes on this thread next, so it waits off the event loop (src/db-writer.ts). */
-  allWritten: () => Promise<void> | null = () => null;
+  allWritten: () => Promise<boolean> | null = () => null;
 
   /** events.db, the chat log's own file (src/events-db.ts); null for an in-memory store. */
   get eventsPath(): string | null {

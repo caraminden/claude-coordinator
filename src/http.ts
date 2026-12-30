@@ -117,7 +117,7 @@ export const acceptsGzip = new WeakSet<ServerResponse>();
 /**
  * The DB writes each request made, for the write worker (src/db-writer.ts, #795): `request` holds the last one's number
  * until its response is sent (`done`: work it started that outlives it, a turn, no longer counts), and `landed`, set by
- * the worker, is null once they have all landed, else a promise of it. The response to a write waits for them however long they
+ * the worker, is null once they have all landed, else a promise of it: false once it has waited 30 s, and the answer then says so. The response to a write waits for them however long they
  * take, off the event loop (#1244), so the client's next request, or a client reading the file, finds them (a GET's
  * doesn't, #3080: one whose saves the next request needs awaits `ownWrites()`); then a
  * moment for everyone else's, as a read does. A handler that answers from rows it just wrote awaits `ownWrites()`
@@ -125,14 +125,16 @@ export const acceptsGzip = new WeakSet<ServerResponse>();
  */
 export const writes = {
   request: new AsyncLocalStorage<{ seq: number; done?: boolean }>(),
-  landed: null as ((everyone?: boolean) => Promise<void> | null) | null,
+  landed: null as ((everyone?: boolean) => Promise<boolean> | null) | null,
   /** Waits a moment for anyone's queued writes, as a read does (#795). */
   settle: null as (() => void) | null,
 };
 /** Wait for this request's own DB writes: a handler that answers from a re-read of rows it just wrote awaits this first. */
 export const ownWrites = async () => {
-  await writes.landed?.();
+  if ((await writes.landed?.()) === false) throw new HttpError(500, STILL_SAVING);
 };
+/** Not a 503, which some callers send again by themselves: the write is still queued, so that could do it twice. */
+const STILL_SAVING = 'Not saved yet: the disk is very slow right now. It may still go through, so check before you try again';
 /** Whether no one's DB writes are queued within `ms`: work that saves on the server's thread is put off while one is stuck (#3080). */
 export const landedWithin = async (ms: number): Promise<boolean> => {
   const until = Date.now() + ms;
@@ -167,11 +169,13 @@ export function send(res: ServerResponse, status: number, headers: Record<string
   if (req) req.done = true;
   if (own) {
     held.add(res);
-    return void own.then(() => {
+    return void own.then((saved) => {
       held.delete(res);
       // A fallback that writes its own headers (an error page) may have answered meanwhile. Sent now even if the
       // wait timed out: a second hold would wait again, and again.
-      if (!res.destroyed && !res.headersSent) deliver(res, status, headers, body);
+      if (res.destroyed || res.headersSent) return;
+      if (saved || status >= 400) return deliver(res, status, headers, body);
+      deliver(res, 500, { ...SECURITY_HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, JSON.stringify({ error: STILL_SAVING }));
     });
   }
   deliver(res, status, headers, body);

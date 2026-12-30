@@ -3849,6 +3849,7 @@ process.on('SIGHUP', () => {
 // A warm handover's new server got the socket from the old one (src/handover.ts), and becomes systemd's main process once it listens.
 const onSocket = handover !== null || config.heldSocket;
 const listened = (port: number) => {
+  writer?.serving(); // from now on a write that can't be made fails in 2 s: someone is waiting behind it (#3080)
   boundPort = port;
   // It asks the port people use, so through the front thread too: /api/health stays on the main thread (#1563).
   // Behind the front thread, a reader's answer too: a route of theirs asked signed out, a 401 from a reader (#1628).
@@ -3968,6 +3969,7 @@ const SHUTDOWN_GRACE_MS = 5000;
 // Let go of the work a next server picks up: turns, app turns, the usage ledger, a storm going on.
 let holdsLifted: Promise<void> = Promise.resolve();
 function stopWork() {
+  writer?.serving(false); // nobody is left to try again: what is still to be written waits its turn
   stoppingWork = true;
   containerRelief?.stop();
   services.stopping = true;

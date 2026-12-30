@@ -25,7 +25,7 @@ import { offSkills } from './skills.ts';
 import { thrown } from './thrown.ts';
 import { shippedAt } from './wake.ts';
 import { inBuild } from './workspace.ts';
-import { armForLane, takeFreeLane } from './armed-handoff.ts';
+import { armForLane, joinLane, takeFreeLane } from './armed-handoff.ts';
 import { shipPrepKey } from './waits-on.ts';
 import { COMMAND_MS } from './exec.ts';
 import { owedRefusal } from './owed-steps.ts';
@@ -206,7 +206,7 @@ export async function startLand(app: App, ticket: Pick<Ticket, 'id' | 'project_i
   const running = (await app.landings.look(ticket.id))?.code === null;
   const run = await app.landings.start(ticket.id, cwd, env, args);
   if (running || run.code !== null) return run;
-  app.store.shipWords.say(ticket, givenWords(body), 'ship', buildOf(args));
+  await untilSaved(() => app.store.shipWords.say(ticket, givenWords(body), 'ship', buildOf(args))); // it runs now: an error would lose them (#3153)
   return { ...run, words: wordsReply(body, app.store.shipWords.waiting(ticket.id, 'ship')) };
 }
 
@@ -217,7 +217,7 @@ export async function lookLand(app: App, ticketId: number): Promise<Landing | nu
   return run;
 }
 
-/** An armed hand-off's words, kept if it is ruled out and handed off again; not over those of a ship still running. */
+/** An armed hand-off's words, kept if it is ruled out and handed off again; not over those of a ship still running. Before it is armed: a refused save then arms nothing, and it can be asked for again (#3153). */
 export async function keepWords(app: App, ticket: Ticket, words: Words | null) {
   if ((await app.landings.look(ticket.id))?.code !== null) app.store.shipWords.say(ticket, words, 'ship');
 }
@@ -524,11 +524,13 @@ export async function shipOnClick(app: App, ticket: Ticket, card: { event: numbe
   if (typeof why === 'string') return why;
   if (why && 'lane' in why) {
     // Not the lane's holder (#2046): the click's go waits in the lane's queue, and ships when the lane passes to it.
-    // The answer first: one written after the armed line would rule its own ship out.
+    // First what a slow disk can refuse: the card is then still open to press again (#3153).
+    await keepWords(app, ticket, givenWords(prepared.args));
+    joinLane(app, ticket);
+    // Then the answer: one written after the armed line would rule its own ship out.
     answer.record(
       `${answer.by} answered your ship card: Ship It. ${why.lane}, so ${APP_NAME} armed your hand-off as you prepared it, with their go: it waits in the lane's queue and ships when the lane passes to you, with no turn of yours. End your turn and don't hand off again; if something rules the ship out then, you are woken with why. If it has to go again and what they approved is unchanged, hand it off with go "${go}".`,
     );
-    await keepWords(app, ticket, givenWords(prepared.args));
     armForLane(app, ticket, { ...prepared.args, go }, prepared.head, answer.uid, `${answer.by}'s Ship It`, by);
     return null;
   }

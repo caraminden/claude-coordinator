@@ -52,7 +52,7 @@ import { cleanPaths, defaultBranch, diffSize, LIMITS, overLimit, type BatchRow, 
 import { sendIdOf, sendOnce } from '../send-ids.ts';
 import { SIDE_MAX_CHARS } from '../side-ask.ts';
 import { chatCommands } from '../slash-commands.ts';
-import { afterAllWrites, buildNumber, HttpError, isRecord, json, jsonText, type JsonBody, oneOf, ownWrites, publicOrigin, readJson, replyList, slowJson, str, ticketView, workflowSwitch, machinePicks, mediaSwitch, type App, type Ctx, type Route, type TicketView } from '../http.ts';
+import { afterAllWrites, buildNumber, HttpError, isRecord, json, jsonText, type JsonBody, oneOf, ownWrites, publicOrigin, readJson, replyList, slowJson, str, ticketView, workflowSwitch, machinePicks, mediaSwitch, type App, type Ctx, type Route, type TicketView, untilSaved } from '../http.ts';
 import { SECRET_ENV_PREFIX, secretValue } from '../secrets.ts';
 import { fileUploadsDir, messageFiles, resolveTicketFile, saveImages, ticketRoots } from './files.ts';
 import { deciding, onlyTheirs, postPlan } from '../plan-cards.ts';
@@ -1506,7 +1506,7 @@ export const ticketRoutes: Route[] = [
       if (loud) app.notify(id, { kind: 'error', text, eventId: event.id });
       app.urgentFixes?.deployReported(APP_NAME, id, !failed, text);
       app.shipHolds?.deployReported(ticket.project_id, APP_NAME, id, !failed, text);
-      store.shipWords.deployReported(ticket, !failed, text);
+      await untilSaved(() => store.shipWords.deployReported(ticket, !failed, text)); // a refusal would have deploy.sh post it all again
       if (failed) store.setSetting(DEPLOY_FAILURE, { text, head: waiters.head });
       // A failed deploy leaves the minion in pending-deploy, so the error stays in view.
       const dismissed = !failed && runner.deployLive(id);
@@ -1618,8 +1618,8 @@ export const ticketRoutes: Route[] = [
       const lines = parseLearned(body.learned);
       if (lines === null) throw new HttpError(400, 'learned is text: up to three lines, or "nothing"');
       const files = ticket.cwd ? await touchedFiles(ticket.cwd) : [];
+      app.store.shipWords.say(ticket, givenWords(body), 'pr'); // first: refused after the lesson, a retry would queue that twice
       const row = queueLesson(app.store, app.dataDir, ticket, lines, files, 'tool', (text) => void tellTaskmaster(app, ticket, text, false, true, 'fyi', true).catch((e) => console.error(`Ship lessons repeat alert failed: ${e?.message ?? e}`)));
-      app.store.shipWords.say(ticket, givenWords(body), 'pr');
       return json(res, 200, { id: row.id, lines: row.lines, files: row.files.length, words: wordsReply(body, app.store.shipWords.waiting(ticket.id, 'pr')) });
     },
   },
@@ -1634,10 +1634,11 @@ export const ticketRoutes: Route[] = [
       const body = (await readJson(req)) ?? {};
       const mine = app.store.getTicket(ticket.id)!;
       const ready = await checkHandoff(app, mine, body, bearer(req));
+      await keepWords(app, mine, ready.words ?? null);
       // `when` arms it on its flake proof or on something going live (#2089); a pipeline change waits for the pipeline lane,
       // armed (#2046): the server ships it when the lane is its own, or it may ship beside the holder.
       const armed = (await triggerHandoff(app, mine, body)) ?? (await laneHandoff(app, mine, body)) ?? holdHandoff(app, mine, body, ready.h);
-      if (armed) return (await keepWords(app, mine, ready.words ?? null), app.runner.shipHandedOff(mine.id), json(res, 202, { ok: true, armed, words: wordsReply(body, app.store.shipWords.waiting(mine.id, 'ship')) }));
+      if (armed) return (app.runner.shipHandedOff(mine.id), json(res, 202, { ok: true, armed, words: wordsReply(body, app.store.shipWords.waiting(mine.id, 'ship')) }));
       if (!(await startHandoff(app, mine, ready, { kind: 'minion' }))) throw new HttpError(409, 'A landing already runs for this minion: wait for its report');
       return json(res, 202, { ok: true, words: wordsReply(body, app.store.shipWords.waiting(mine.id, 'ship')) });
     },

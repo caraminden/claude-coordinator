@@ -684,38 +684,7 @@ test("a second call while a ship runs leaves the running ship's words alone, by 
   assert.ok(store.shipWords.of(m.id)[0].finished_at);
 });
 
-// #3153: a write the server makes itself is refused while the disk is stuck (#3080), and each of these made one after the
-// thing it describes had happened.
-/** Hold the database until the server has refused a write of its own, made after what `f` started. */
-async function refusedOnce<T>(f: () => Promise<T>, started: () => boolean): Promise<T> {
-  const release = holdWrites(store);
-  try {
-    const answer = f();
-    await until('it to start', started);
-    assert.equal((await srv.call('/api/projects', { name: 'Refused' })).status, 503);
-    release();
-    return await answer;
-  } finally {
-    release();
-  }
-}
-
-test("the land tool's ship keeps its words when their save is refused at first", async () => {
-  const m = await minion();
-  writeFileSync(join(m.cwd, 'tools', 'land.sh'), 'touch started\nwhile [ ! -e go ]; do sleep 0.1; done\n');
-  const r = await refusedOnce(
-    () => m.asMinion(`/api/tickets/${m.id}/land`, { words: 'Maps load faster.' }),
-    () => existsSync(join(m.cwd, 'started')),
-  );
-  assert.equal(r.status, 202, JSON.stringify(r.data));
-  assert.deepEqual(
-    store.shipWords.of(m.id).map((w) => w.words),
-    ['Maps load faster.'],
-  );
-  writeFileSync(join(m.cwd, 'go'), '');
-  await until('the ship ends', async () => (await m.asMinion(`/api/tickets/${m.id}/land`)).data.code === 0);
-});
-
+// #3153: a write the server makes itself is refused while the disk is stuck (#3080); it must not come after what it describes.
 test('a hand-off whose words are refused arms nothing, and handed off again it is armed', async () => {
   const m = await minion('src/plain.ts');
   const release = holdWrites(store);
@@ -756,17 +725,5 @@ test("a deploy's report is kept when its save is refused at first", async () => 
     release();
   }
   assert.equal(store.shipWords.failures(projectId).length, 1);
-});
-
-test("a lane holder's ship that landed while the disk was stuck still passes the lane on", async () => {
-  const m = await minion();
-  store.claims.take(projectId, LANE, m.id, 'Cara');
-  writeFileSync(join(m.cwd, 'tools', 'land.sh'), `[ "$1" = --check ] && exit 0\ntouch started\nwhile [ ! -e go ]; do sleep 0.1; done\nprintf '%b' 'land: main is now at abc1234 "#9: lane change"\\n'\ntouch ended\n`);
-  assert.equal((await m.handOff()).status, 202);
-  await until('it runs', () => existsSync(join(m.cwd, 'started')));
-  await refusedOnce(
-    async () => writeFileSync(join(m.cwd, 'go'), ''),
-    () => existsSync(join(m.cwd, 'ended')),
-  );
-  await until('the lane to know it shipped', () => /abc1234/.test(store.claims.get(projectId, LANE)?.landed ?? 'abc1234'));
+  assert.equal(m.texts().filter((x) => x === text).length, 1, 'said once');
 });

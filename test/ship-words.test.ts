@@ -6,7 +6,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../src/db.ts';
-import type { App } from '../src/http.ts';
+import { NotSaved, type App } from '../src/http.ts';
+import { startLand } from '../src/ship-handoff.ts';
 import { parseWords, prMerged, settlePrs, wordsReply } from '../src/ship-words.ts';
 import { fake as stand } from './typed.ts';
 
@@ -159,4 +160,21 @@ test('a failed deployment of Citadel is one record for all its minions, until a 
     ['ccc1234', [w.t.id], false, 14, null],
     ['abc1234', [w.t.id, other.id], true, 10, 13],
   ]);
+});
+
+test("the land tool's ship keeps its words when the disk refuses their first save (#3153)", async () => {
+  using w = world('citadel');
+  const say = w.store.shipWords.say.bind(w.store.shipWords);
+  let tries = 0;
+  w.store.shipWords.say = (...args) => {
+    if (!tries++) throw new NotSaved(503, 'Not saved');
+    say(...args);
+  };
+  const landings = stand<App['landings']>({ look: async () => null, start: async () => ({ output: '', code: null }) });
+  const run = await startLand(stand<App>({ store: w.store, landings }), w.t, '/x', {}, [], { words: W.words });
+  assert.match(String(run.words), /Stop works/);
+  assert.deepEqual(
+    w.rows().map((r) => r.words),
+    [W.words],
+  );
 });

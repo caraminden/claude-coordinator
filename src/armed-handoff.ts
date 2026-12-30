@@ -75,14 +75,22 @@ export function takeFreeLane(app: App, ticket: Ticket): boolean {
   return true;
 }
 
-/** Arm a lane ship: the minion goes to the end of the lane's queue (or keeps its place) and its hand-off waits there. What to tell it. */
+/**
+ * Put it at the end of the pipeline lane's queue (or keep its place), ready (#1985): a holder slow to hand off is skipped for it, and it may
+ * be let in beside one it shares no file with. A slow disk can refuse these writes (NotSaved), so they come before anything is said or
+ * answered (#3153); once it is in and ready, this writes nothing.
+ */
+export function joinLane({ store: { claims } }: App, { id, project_id: pid }: Ticket) {
+  const waiting = claims.waiting(pid, LANE);
+  if (!waiting.includes(id)) claims.setQueue(pid, LANE, [...waiting, id], APP_NAME);
+  if (!claims.queue(pid, LANE).some((q) => q.ticket === id && q.done_at == null && q.ready)) claims.setReady(pid, LANE, id);
+}
+
+/** Arm a lane ship: the minion waits in the lane's queue (joinLane) and its hand-off with it. What to tell it. */
 export function armForLane(app: App, ticket: Ticket, args: Record<string, unknown>, head: string, person: number | null, who: string, by: ChangeBy = { kind: 'server' }): string {
   const { store, runner } = app;
   const pid = ticket.project_id;
-  const waiting = store.claims.waiting(pid, LANE);
-  if (!waiting.includes(ticket.id)) store.claims.setQueue(pid, LANE, [...waiting, ticket.id], APP_NAME);
-  // Ready (#1985): a holder slow to hand off is skipped for it, and it may be let in beside one it shares no file with.
-  store.claims.setReady(pid, LANE, ticket.id);
+  joinLane(app, ticket);
   const place = store.claims.waiting(pid, LANE).indexOf(ticket.id) + 1;
   const holder = store.getTicket(store.claims.get(pid, LANE)?.holder ?? 0);
   const where = `number ${place} in the pipeline lane's queue${holder ? ` (#${holder.number} holds it)` : ''}`;

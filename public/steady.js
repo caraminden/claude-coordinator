@@ -1,6 +1,6 @@
 // A redraw of a list leaves you where you were (#3158). The lists swap their rows for new ones on every minion's news:
 // the keyboard's place went with the old row, and a row leaving or joining above moved another one under the pointer.
-// Rows and buttons it follows carry a data-id.
+// It follows rows by their data-id, and other things by a data-keep of their own (what else reads data-id takes them for minions).
 
 /** @type {{ x: number, y: number, at: number } | null} */
 let mouse = null; // where a mouse last moved; a touch has no resting place
@@ -29,9 +29,9 @@ function scrollerOf(el) {
 }
 
 /** A pinned minion has two rows, so its pin's is a key of its own. @param {Element} el */
-const keyOf = (el) => `${el.closest('.g-pinned') ? 'pin' : ''}${/** @type {HTMLElement} */ (el).dataset.id}`;
+const keyOf = (el) => /** @type {HTMLElement} */ (el).dataset.keep ?? `${el.closest('.g-pinned') ? 'pin' : ''}${/** @type {HTMLElement} */ (el).dataset.id}`;
 /** @param {Element} root */
-const keyed = (root) => /** @type {NodeListOf<HTMLElement>} */ (root.querySelectorAll('[data-id]'));
+const keyed = (root) => /** @type {NodeListOf<HTMLElement>} */ (root.querySelectorAll('[data-id], [data-keep]'));
 
 /**
  * Redraw `root` and keep the keyboard's place in it and what is on screen: the row under a moving mouse, or the first ones in
@@ -49,19 +49,25 @@ export function steady(root, draw) {
 function keepFocus() {
   const was = document.activeElement;
   if (!was || was === document.body) return () => {};
-  const item = was.closest('[data-id]');
+  const item = was.closest('[data-id], [data-keep]');
   const key = item && keyOf(item);
   const kind = `${was.localName}${was.classList.length ? `.${CSS.escape(was.classList[0])}` : ''}`;
   const nth = item ? [...item.querySelectorAll(kind)].indexOf(was) : 0;
+  /** @param {Element} el */
+  const says = (el) => `${el.getAttribute('href')} ${el.textContent}`;
+  const said = says(was);
   /** @type {Element[]} */
   const above = [];
   for (let at = was.parentElement; at; at = at.parentElement) above.push(at);
   return () => {
     if (was.isConnected || document.activeElement !== document.body) return;
     const host = above.find((el) => el.isConnected);
-    const now = key ? [...(host ? keyed(host) : [])].find((el) => keyOf(el) === key) : host;
-    const el = item === was ? now : now?.querySelectorAll(kind)[nth];
-    /** @type {HTMLElement | undefined} */ (el)?.focus({ preventScroll: true });
+    if (!host) return;
+    const now = key && [...keyed(host)].find((el) => keyOf(el) === key);
+    // With no key, only the one that says the same: a guess between two would put the next Enter on the wrong one.
+    const same = key ? [] : [...host.querySelectorAll(kind)].filter((el) => says(el) === said);
+    const el = !key ? same.length === 1 && same[0] : item === was ? now : now && now.querySelectorAll(kind)[nth];
+    if (el) /** @type {HTMLElement} */ (el).focus({ preventScroll: true });
   };
 }
 

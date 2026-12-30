@@ -72,7 +72,9 @@ export function onSeen({ name, projectId, ticketId, seen_at, mention }) {
     view.seen[ticketId] = seen_at;
     scheduleSidebar();
   }
-  if (mention) projectId === view.projectId ? refreshInbox() : onSeenItems(projectId); // Needs you had it as an item
+  // Needs you counts a mention or an offered reply until it's read; this scheme's replies fade with the redraw above.
+  if (projectId !== view.projectId) onSeenItems(projectId);
+  else if (mention) refreshInbox();
   if (view.home) refreshHomeSoon();
 }
 

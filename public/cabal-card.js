@@ -75,7 +75,11 @@ export function cabalCard(c, { rows, mine, tickets, build, preview, row, badge, 
         h(leadTicket ? 'a' : 'span', { class: 'cabal-name', ...(leadTicket ? { href: threadHref(leadTicket), title: "Open the Overseer's chat" } : {}) }, h('span', { class: 'cabal-tag' }, 'Overseer'), ' ', h('span', { class: 'num' }, `#${c.number}`)),
         // The Overseer's waiting cards sit beside its name, as chips (Cara, 2026-11-28: "followed by the question or whatever chips").
         cards.length && leadTicket ? badge(cards, !cardsYours({ ...leadTicket, open_cards: cards }).length) : '',
-        h('button', { type: 'button', class: 'cabal-toggle', 'aria-expanded': String(open), 'aria-label': open ? 'Shut the box of members' : 'Open the box of members', title: open ? 'Shut the box of members' : 'Open the box of members', onclick: toggle }, h('span', { class: 'cabal-arrow', 'aria-hidden': 'true' })),
+        h(
+          'button',
+          { type: 'button', class: 'cabal-toggle', 'data-keep': `plot:${c.lead}`, 'aria-expanded': String(open), 'aria-label': open ? 'Shut the box of members' : 'Open the box of members', title: open ? 'Shut the box of members' : 'Open the box of members', onclick: toggle },
+          h('span', { class: 'cabal-arrow', 'aria-hidden': 'true' }),
+        ),
       ),
       leadTicket
         ? h(

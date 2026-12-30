@@ -55,18 +55,18 @@ test('reading a minion tells the open pages who read it, once per piece of news'
   const stream = await fetch(`${srv.base}/api/stream`, { headers: { Cookie: srv.cookie } });
   const reader = stream.body!.getReader();
   let got = '';
-  const until = async (text: string) => {
+  const heard = async (text: string) => {
     for (const end = Date.now() + 5000; !got.includes(text); assert.ok(Date.now() < end, `no ${text} in ${got}`)) got += new TextDecoder().decode((await reader.read()).value);
   };
-  await until('"type":"hello"');
+  await heard('"type":"hello"');
   const { seen_at } = await json<{ seen_at: number }>(await fetch(`${srv.base}/api/tickets/${M1.id}/seen`, { method: 'POST', headers: { Cookie: josh, 'Content-Type': 'application/json' }, body: '{}' }));
   const told = JSON.stringify({ type: 'seen', name: 'Josh', projectId: P.id, ticketId: M1.id, seen_at, mention: false });
-  await until(told);
+  await heard(told);
   // Nothing new since: a second look says nothing. The pin after it (M1 has it already) marks where that would have been.
   await srv.call(`/api/tickets/${M1.id}/seen`, {}, 'POST');
   await srv.call(`/api/tickets/${M1.id}/seen`, {}, 'POST');
   await srv.call(`/api/tickets/${M1.id}/pin`, { pinned: true }, 'PUT');
-  await until('"type":"ticket_pin"');
+  await heard('"type":"ticket_pin"');
   assert.equal(got.match(/"type":"seen"/g)?.length, 2, "Josh's look and Cara's first");
   await reader.cancel();
 });

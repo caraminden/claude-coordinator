@@ -299,7 +299,7 @@ function redrawLine(waiting, rows) {
   const n = toFix(problems()) + waiting;
   const toggle = h(
     'button',
-    { type: 'button', class: 'inbox-toggle', 'aria-expanded': String(lineOpen) },
+    { type: 'button', class: 'inbox-toggle', 'data-keep': 'needs-you', 'aria-expanded': String(lineOpen) },
     h('span', { class: 'label' }, 'Needs you'),
     n ? h('span', { class: 'count' }, n) : null,
     h('span', { class: 'needs-line-first' }, lineOpen || !first ? '' : `${first.short} on ${first.also.length ? `${first.also.length + 1} computers` : first.name}`),
@@ -389,12 +389,16 @@ export function onSeenItems(projectId) {
 /** Redraw the strip: the count while minimized; opened, one row per waiting minion, linking to its chat. */
 export function renderInbox() {
   if (view?.kind !== 'project' || heldWhilePressed(renderInbox)) return;
-  const rows = (list ??= h('div', { class: 'inbox-rows' }));
-  steady(rows, () => drawInbox(rows));
+  const rows = list; // none yet: the page is new, with nothing to hold
+  if (!rows) return drawInbox();
+  // The strip sits over the minions list, so a row more or less in it moves that too.
+  const threads = document.getElementById('threads');
+  const draw = () => steady(rows, drawInbox);
+  if (threads) steady(threads, draw);
+  else draw();
 }
 
-/** @param {HTMLElement} list */
-function drawInbox(list) {
+function drawInbox() {
   if (view?.kind !== 'project') return;
   if (inbox.projectId !== view.projectId) {
     const seen = inboxSeen.get(view.projectId);
@@ -457,7 +461,7 @@ function drawInbox(list) {
   }
   const toggle = h(
     'button',
-    { type: 'button', class: 'inbox-toggle', 'aria-expanded': String(open), title: open ? 'Minimize' : 'Show what waits on you' },
+    { type: 'button', class: 'inbox-toggle', 'data-keep': 'needs-you', 'aria-expanded': String(open), title: open ? 'Minimize' : 'Show what waits on you' },
     h('span', { class: 'label' }, 'Needs you'),
     shown + fixes ? h('span', { class: 'count' }, shown + fixes) : h('span', { class: 'muted' }, items.length || !pcs.length ? 'all seen' : `${pcs.length} waiting`),
     h('span', { class: 'spacer' }),
@@ -475,6 +479,7 @@ function drawInbox(list) {
   strip.classList.toggle('open', open);
   // The list stays in place across redraws (renderSidebar redraws on every minion update), keeping its scroll (#668)
   // only the toggle and the rows are new.
+  list ??= h('div', { class: 'inbox-rows' });
   // Shut, the rows aren't in the page: they're built when it opens (the toggle redraws). Your computers' part goes first and
   // is never moved: a sign-in's code may be half typed in it.
   if (list.firstChild !== part) list.prepend(part);
@@ -563,7 +568,7 @@ export function inboxRow(items) {
   const everyone = /** @type {View} */ (view).taskmasters?.some((x) => x.id === t.id && x.person_id != null && x.id !== /** @type {View} */ (view).coordinator?.id);
   return h(
     'a',
-    { class: `inbox-row${seen ? ' seen' : ''}${/** @type {View} */ (view).id === t.id ? ' active' : ''}`, 'data-id': t.id, href: target ? jumpHref(t, target) : threadHref(t), onclick: everyone && everyoneRow.click },
+    { class: `inbox-row${seen ? ' seen' : ''}${/** @type {View} */ (view).id === t.id ? ' active' : ''}`, 'data-keep': t.id, href: target ? jumpHref(t, target) : threadHref(t), onclick: everyone && everyoneRow.click },
     h('span', { class: 'name' }, from ? `${from.scheme} ` : '', isCoordinator(t) ? (from ? 'Taskmaster' : taskmasterLabel(t.project_id)) : [h('span', { class: 'num' }, t.number ?? t.id), ' ', t.title]),
     h(
       'span',

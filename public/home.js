@@ -233,7 +233,7 @@ function drawRows() {
       const ids = all.filter((id) => rows.has(id));
       if (!ids.length) return null;
       const shut = folded.has(s.id);
-      const fold = h('button', { type: 'button', class: 'home-fold', 'data-id': `scheme:${s.id}`, 'aria-expanded': String(!shut), title: shut ? `Expand ${s.name}` : `Collapse ${s.name}`, 'aria-label': shut ? `Expand ${s.name}` : `Collapse ${s.name}`, onclick: () => toggleFolded(s.id) }, shut ? '▸' : '▾');
+      const fold = h('button', { type: 'button', class: 'home-fold', 'data-keep': `scheme:${s.id}`, 'aria-expanded': String(!shut), title: shut ? `Expand ${s.name}` : `Collapse ${s.name}`, 'aria-label': shut ? `Expand ${s.name}` : `Collapse ${s.name}`, onclick: () => toggleFolded(s.id) }, shut ? '▸' : '▾');
       return h(
         'section',
         { class: 'thread-group home-group', 'data-cat': schemeHue(s.name) },

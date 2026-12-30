@@ -16,13 +16,18 @@ const STUB = pageStub(`
   window.tickets = Array.from({ length: 60 }, (_, i) => mk(i + 1));
   window.waiting = tickets.slice(0, 30).map((t) => t.id);
   window.homeSchemes = [1, 2];
+  const plot = (lead, build) => ({ lead, number: lead - 100, title: 'Plot ' + build, overseer: 'Overseer ' + build, name: 'Plot ' + build, build, members: [{ id: null, number: null, label: 'H' + build, title: 'Work ' + build, state: 'roster', word: 'next up' }], finished: 0, done: 'merged', next: 0, spend: 1 });
+  window.plots = [plot(120, 7), plot(121, 8)];
+  Object.assign(tickets[19], { build: 7 }), Object.assign(tickets[20], { build: 8 });
   window.reads = 0;
+  window.lists = 0;
   localStorage.removeItem('cc-home-folded'); // a test here folds one, and the tests share a browser
   const item = (id, i) => ({ kind: 'state', ticketId: id, at: now - i, key: 'state:' + id });
   function route(path, url) {
+    if (path === 'api/projects') lists++;
     if (path === 'api/projects') return reply(200, [{ id: 1, name: 'Alpha', inbox: 1, icon: null }, { id: 2, name: 'Beta', inbox: 0, icon: null, hidden: !homeSchemes.includes(2) }]);
     const scheme = Number(path.match(/^api\\/projects\\/(\\d+)$/)?.[1]);
-    if (scheme) return reply(200, { project: { id: scheme, name: scheme === 1 ? 'Alpha' : 'Beta', instructions: '' }, coordinator: { id: 98 + scheme, project_id: scheme, kind: 'coordinator', number: 0, title: 'Taskmaster', status: 'idle', updated_at: 0 }, tickets: scheme === 1 ? tickets : [], dismissed: 0, seen: {}, person_notes: {}, pins: [] });
+    if (scheme) return reply(200, { project: { id: scheme, name: scheme === 1 ? 'Alpha' : 'Beta', instructions: '' }, coordinator: { id: 98 + scheme, project_id: scheme, kind: 'coordinator', number: 0, title: 'Taskmaster', status: 'idle', updated_at: 0 }, tickets: scheme === 1 ? tickets : [], cabals: scheme === 1 ? window.plots : [], dismissed: 0, seen: {}, person_notes: {}, pins: [] });
     if (path === 'api/home') {
       const all = [...tickets.slice(0, 30), mk(90, { id: 290, project_id: 2, title: 'Beta minion' })].filter((t) => homeSchemes.includes(t.project_id) && !window.goneHome?.includes(t.id));
       return reply(200, { items: all.map((t, i) => item(t.id, i)), tickets: all, schemes: homeSchemes.map((id) => ({ id, name: id === 1 ? 'Alpha' : 'Beta', waiting: 0, working: 0, shipped: 0, daily: [] })), seen: {}, days: [], me: 'Cara', broken: [] });
@@ -88,6 +93,39 @@ test('the keyboard stays on what it pressed: the Needs you toggle, and a schemeâ
   assert.deepEqual(await home.eval(`[document.activeElement.title, document.activeElement.getAttribute('aria-expanded')]`), ['Expand Beta', 'false']);
 });
 
+test('the keyboard stays on the second Plotâ€™s own toggle, and is let go rather than put on a lookalike', { skip }, async () => {
+  const page = await open('#/p/1', '#threads .thread-row');
+  const toggles = `[...document.querySelectorAll('.cabal-toggle')]`;
+  assert.equal(await page.eval(`${toggles}.length`), 2);
+  const was = await page.eval(`${toggles}.map((t) => t.ariaExpanded).join()`);
+  await page.eval(`${toggles}[1].focus()`);
+  await key(page, 'Enter', 13, '\r');
+  assert.equal(await page.eval(`${toggles}.indexOf(document.activeElement)`), 1);
+  assert.notEqual(await page.eval(`${toggles}.map((t) => t.ariaExpanded).join()`), was);
+  // Two that nothing tells apart: neither gets the next Enter.
+  await page.eval(`(async () => {
+    const { steady } = await import('/steady.js');
+    const box = document.querySelector('.home-panel, #threads').parentElement.appendChild(document.createElement('div'));
+    const draw = () => box.replaceChildren(...[1, 2].map(() => Object.assign(document.createElement('button'), { className: 'same', textContent: 'Open' })));
+    draw();
+    box.lastChild.focus();
+    steady(box, draw);
+  })()`);
+  assert.equal(await page.eval(`document.activeElement === document.body`), true);
+});
+
+test('Needs you growing by a row leaves the scrolled minions list where it is', { skip }, async () => {
+  const page = await open('#/p/1', '#threads .thread-row');
+  await page.eval(`waiting = [101]; import('/inbox.js').then((m) => m.refreshInbox())`);
+  await waitFor(page, 'one waiting', `document.querySelectorAll('.inbox-row').length === 1`);
+  await page.eval(`document.querySelector('${LIST}').closest('.sidebar').scrollTop = 600`);
+  const top = `document.querySelector('#threads .thread-row[data-id="130"]').getBoundingClientRect().top`;
+  const was = await page.eval<number>(top);
+  await page.eval(`waiting = [101, 102, 103]; import('/inbox.js').then((m) => m.refreshInbox())`);
+  await waitFor(page, 'three waiting', `document.querySelectorAll('.inbox-row').length === 3`);
+  assert.ok(Math.abs((await page.eval<number>(top)) - was) <= 1);
+});
+
 test('scrolled down the minions list, the rows on screen stay put when one above leaves or joins', { skip }, async () => {
   const page = await open('#/p/1', '#threads .thread-row');
   await page.eval(`document.querySelector('${LIST}').closest('.sidebar').scrollTop = 900`);
@@ -104,7 +142,7 @@ test('scrolled down the minions list, the rows on screen stay put when one above
 
 test('scrolled down Home, the rows on screen stay put when one above leaves', { skip }, async () => {
   const page = await open('#/home', '.home-panel .thread-row');
-  await page.eval(`document.querySelector('.home-panel').closest('.sidebar').scrollTop = 400`);
+  await page.eval(`document.querySelector('.home-panel').closest('.sidebar').scrollTop = 150`);
   const x = await page.eval<number>(`document.querySelector('.home-panel .thread-row').getBoundingClientRect().left + 40`);
   const was = await rowAt(page, x, 500);
   assert.match(was, /Minion \d+/);
@@ -140,6 +178,10 @@ test('a minion read in your other tab is read here, and only yours', { skip }, a
   await page.eval(`send({ type: 'seen', name: 'Cara', projectId: 1, ticketId: 104, seen_at: now + 5000, mention: true })`);
   assert.equal(await page.eval(`(async () => (await ${seen}) - now)()`), 5000);
   await waitFor(page, 'Needs you read again', `reads > ${reads}`);
+  // Another scheme's: its pill counted an offered reply until now, and only the server can say what is left.
+  const listed = await page.eval<number>(`lists`);
+  await page.eval(`send({ type: 'seen', name: 'Cara', projectId: 2, ticketId: 290, seen_at: now + 5000, mention: false })`);
+  await waitFor(page, 'the counts read again', `lists > ${listed}`);
 });
 
 test('a scheme hidden in another tab leaves Home at once, and comes back when shown', { skip }, async () => {

@@ -4,23 +4,33 @@
 
 /** @type {{ x: number, y: number, at: number } | null} */
 let mouse = null; // where a mouse last moved; a touch has no resting place
-/** How far a redraw scrolled a list that was at its top, to put back once the pointer is done there. @type {Map<Element, number>} */
+/** Where a redraw scrolled a list that was at its top, to put back once the pointer leaves it. Any other scroll since is the person's own. @type {Map<Element, number>} */
 const nudged = new Map();
 const POINTING_MS = 2000; // a mouse still this long is parked, not aiming
+
+/** @param {Node | null} over what the pointer is on now */
+function putBack(over) {
+  for (const [box, top] of nudged) {
+    if (box.contains(over)) continue;
+    if (box.scrollTop === top) box.scrollTop = 0;
+    nudged.delete(box);
+  }
+}
 
 globalThis.document?.addEventListener(
   'pointermove',
   (e) => {
     if (e.pointerType !== 'mouse') return;
     mouse = { x: e.clientX, y: e.clientY, at: performance.now() };
-    for (const [box, top] of nudged) {
-      if (box.contains(/** @type {Node} */ (e.target))) continue;
-      if (box.scrollTop <= top) box.scrollTop = 0;
-      nudged.delete(box);
-    }
+    putBack(/** @type {Node} */ (e.target));
   },
   { capture: true, passive: true },
 );
+globalThis.document?.documentElement?.addEventListener('pointerleave', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  mouse = null;
+  putBack(null);
+});
 
 /** @param {Element} el @returns {Element} what scrolls it: the nearest box with more than it shows (a mid-width window's sidebar has none), else the page */
 function scrollerOf(el) {
@@ -76,14 +86,12 @@ function keepPlace(root) {
   const none = () => {};
   if (!root.isConnected) return none;
   const box = scrollerOf(root);
-  const over = mouse && performance.now() - mouse.at < POINTING_MS ? document.elementFromPoint(mouse.x, mouse.y) : null;
+  const held = nudged.get(box) === box.scrollTop; // until the pointer leaves, however long it rests: putting it back sooner moves the row under it
+  if (!held) nudged.delete(box);
+  const over = mouse && (held || performance.now() - mouse.at < POINTING_MS) ? document.elementFromPoint(mouse.x, mouse.y) : null;
   const pointing = !!over && root.contains(over);
-  const atTop = box.scrollTop <= (nudged.get(box) ?? 0);
-  if (atTop && !pointing) {
-    return () => {
-      if (nudged.delete(box)) box.scrollTop = 0;
-    };
-  }
+  const atTop = held || box.scrollTop <= 0;
+  if (atTop && !held && !pointing) return none;
   // Pointing at something else in the same scroller (Needs you, over the minions list): scrolling would move that.
   if (over && !pointing && box.contains(over)) return none;
   const page = box === document.scrollingElement;
@@ -108,8 +116,7 @@ function keepPlace(root) {
     });
     // The nearest row that stayed among its neighbours: one that moved to another section goes alone, and isn't followed there.
     const by = shifts.find((s, i) => !s || shifts.some((other, j) => j !== i && other === s)) ?? shifts[0];
-    if (!by) return;
-    box.scrollTop += by;
-    if (atTop) nudged.set(box, box.scrollTop);
+    if (by) box.scrollTop += by;
+    if (held || (atTop && by)) nudged.set(box, box.scrollTop);
   };
 }

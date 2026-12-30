@@ -172,6 +172,35 @@ test('news on top of Needs you waits above the row you point at, and shows once 
   assert.equal(await page.eval(`document.querySelector('.inbox-rows').scrollTop`), 0);
 });
 
+for (const leave of ['the pointer leaves', 'it leaves the window', 'you scroll it yourself'])
+  test(`a list that made room above a resting mouse holds through later news, until ${leave}`, { skip }, async () => {
+    const page = await open('#/p/1', '#threads .thread-row');
+    const { x, y } = await page.centre('.inbox-row[href$="/t/3"] .name');
+    const top = () => page.eval<number>(`document.querySelector('.inbox-rows').scrollTop`);
+    const news = async (id: number) => {
+      await page.eval(`waiting.unshift(${id}); change(${id}, { state: 'ready' }); import('/inbox.js').then((m) => m.refreshInbox())`);
+      await waitFor(page, 'the newcomer', `!!document.querySelector('.inbox-row[href$="/t/${id - 100}"]')`);
+      await settle(page);
+    };
+    await page.mouse(x, y);
+    const was = await rowAt(page, x, y);
+    await news(150);
+    await page.eval(`(() => { const now = performance.now.bind(performance); performance.now = () => now() + 60_000; })()`);
+    for (const id of [151, 152]) {
+      await news(id);
+      assert.equal(await rowAt(page, x, y), was);
+    }
+    if (leave === 'you scroll it yourself') {
+      await page.eval(`document.querySelector('.inbox-rows').scrollTop = 20`);
+      await page.mouse(900, 600);
+      assert.equal(await top(), 20);
+      return;
+    }
+    if (leave === 'the pointer leaves') await page.mouse(900, 600);
+    else await page.eval(`document.documentElement.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }))`);
+    assert.equal(await top(), 0);
+  });
+
 test('a minion read in your other tab is read here, and only yours', { skip }, async () => {
   const page = await open('#/p/1', '#threads .thread-row');
   const seen = `import('/base.js').then((m) => m.view.seen[104] ?? 0)`;

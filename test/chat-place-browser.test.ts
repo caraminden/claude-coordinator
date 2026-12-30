@@ -26,12 +26,12 @@ let browser: Browser;
 const chats = new Map<string, Chat>();
 const chat = (title: string) => chats.get(title)!;
 /** A quiet minion with `n` old exchanges, under a waiting card when `card`. */
-function seed(c: SeedCtx, title: string, n: number, card = false) {
+function seed(c: SeedCtx, title: string, n: number, card = false, answer = words) {
   const t = c.store.createTicket({ project_id: c.project.id, title, permission_mode: 'bypassPermissions', created_by: 'Cara' });
   if (card) c.store.addEvent(t.id, 'question', { id: `far-${t.id}`, questions: [{ question: 'Far up, which one?', options }] });
   for (let i = 0; i < n; i++) {
     c.store.addEvent(t.id, 'user_message', { author: 'Cara', text: `question ${i}` });
-    c.store.addEvent(t.id, 'claude', { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: `answer ${i} ${words}` }] } });
+    c.store.addEvent(t.id, 'claude', { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: `answer ${i} ${answer}` }] } });
   }
   c.store.updateTicket(t.id, { status: 'idle' });
   chats.set(title, { id: t.id, title, hash: `#/p/${c.project.id}/t/${t.number}` });
@@ -50,6 +50,7 @@ before(async () => {
     seed(c, `New ${label}`, 30);
     seed(c, `Far ${label}`, 30, true);
   }
+  seed(c, 'Big', 150, false, words.repeat(50));
   store.db.close();
   srv = await bootServer({ root: tmp.dir });
   browser = await launch(bin!);
@@ -214,3 +215,16 @@ for (const [label, to] of [
     await waitFor(page, 'the end of the chat again', `${toEnd} < 60`);
   });
 }
+
+test('a chat too big to keep from where you are reading is kept with its newest part, and a reload still comes back to the place', { skip }, async () => {
+  const c = chat('Big');
+  const page = await open(c.hash, { width: 1440, height: 900 });
+  await page.eval(`document.querySelector('.load-earlier button').click()`);
+  await waitFor(page, 'the older part', `document.getElementById('log').textContent.includes('answer 20 ')`);
+  await page.eval(`dispatchEvent(new Event('wheel')); [...document.querySelectorAll('#log > [data-eid]')].find((e) => e.textContent.includes('answer 20 ')).scrollIntoView(); new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+  const at = await page.eval<{ eid: string; top: number }>(reading);
+  await page.eval(`localStorage.removeItem('cc-last-chat')`);
+  await reload(page);
+  assert.equal(await page.eval(`JSON.parse(localStorage.getItem('cc-last-chat') || '{}').hash`), c.hash);
+  await settles(page, 'the place after a reload', `(${reading})?.eid === '${at.eid}'`);
+});

@@ -343,6 +343,7 @@ export function keptAnswers(projectId, ticketId) {
 /**
  * Keep the chat at `hash` with its history (`history`: { path: text }); one too big to keep forgets the last instead. `seenAt`: when you
  * last saw it, as the scheme's own kept answer is from before you read what came since, and would mark that New again (#3142).
+ * Returns whether it was kept.
  * @param {string} hash @param {number} projectId @param {number} ticketId @param {Record<string, string>} history @param {number} [seenAt]
  */
 export function keepChat(hash, projectId, ticketId, history, seenAt) {
@@ -351,6 +352,7 @@ export function keepChat(hash, projectId, ticketId, history, seenAt) {
   try {
     if (kept.length > KEPT_CHARS) throw new Error('too big');
     localStorage.setItem(KEPT, kept);
+    return true;
   } catch {
     forgetKept();
   }

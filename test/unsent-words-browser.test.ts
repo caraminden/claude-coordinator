@@ -83,8 +83,16 @@ test('a message the server refused is back in the box after a reload; one that w
   const long = 'x'.repeat(300_000); // over the server's limit
   await send(page, long);
   await waitFor(page, 'the refusal', `!!document.querySelector('.unsent-tag')`);
+  // Retry it behind one that can't go: that go at it hasn't been posted either.
+  await page.send('Network.setBlockedURLs', { urls: ['*/messages*'] });
+  await send(page, 'stuck');
+  await waitFor(page, 'the stuck one waiting', `!!document.querySelector('.waiting-tag')`);
+  await page.eval(`document.querySelector('.unsent-tag:not(.waiting-tag) .take-back').click()`);
+  await waitFor(page, 'the retry in line', `!document.querySelector('.not-sent')`);
   await reload(page);
-  assert.equal(await page.eval(`${box}.value.length`), long.length);
+  const back = await page.eval<string>(`${box}.value`);
+  assert.ok(back.includes('stuck'), 'the stuck one is back');
+  assert.equal(back.length, long.length + '\nstuck'.length);
 });
 
 for (const [label, width] of [

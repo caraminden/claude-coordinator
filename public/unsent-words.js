@@ -24,7 +24,7 @@ addEventListener('pagehide', (e) => {
   if (e.persisted) return; // kept whole by the browser, bubbles and all
   for (const [chatId, box] of outboxes) {
     // One already posted is most likely in: only what is waiting, refused, or still behind one that is.
-    const unsent = box.filter((m) => m.state === 'waiting' || m.state === 'failed' || (m.state === 'sending' && !m.tries));
+    const unsent = box.filter((m) => m.state === 'waiting' || m.state === 'failed' || (m.state === 'sending' && !m.posted));
     toDraft(
       chatId,
       unsent.map((m) => m.text),

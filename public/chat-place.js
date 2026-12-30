@@ -72,7 +72,7 @@ export function showTallCard() {
  * its end, that move (the answered card shutting) read as yours and ended the following: off until you scroll, or 10 s.
  */
 export function holdAtEnd() {
-  const { style } = document.documentElement;
+  const { style } = /** @type {HTMLElement} */ (chatScroller() ?? document.documentElement);
   style.overflowAnchor = 'none';
   const stop = () => {
     style.overflowAnchor = '';
@@ -83,8 +83,8 @@ export function holdAtEnd() {
   for (const type of USER_SCROLL) addEventListener(type, stop, { capture: true, passive: true });
 }
 
-// At the chat's end, a window that shrinks (the phone's keyboard, a turn to landscape) keeps the end in sight. A resize comes
-// before the scroll event it causes, which would otherwise read as yours and end the following.
+// At the chat's end, a window that shrinks (the phone's keyboard, a turn to landscape) keeps the end in sight. The scroll it may
+// cause, before or after this event, is not yours either (core.js sizedAt).
 addEventListener('resize', () => {
   if (followChat && view?.kind === 'project' && view.id && document.getElementById('log')) scrollToBottom();
 });

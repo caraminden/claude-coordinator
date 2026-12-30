@@ -571,7 +571,7 @@ export function composer(chatId, ticket) {
         apply: () => {
           // A Retry of one sending again already, or taken back to edit, does nothing.
           if (entry.state !== 'new' && entry.state !== 'failed') throw new Error(`already ${entry.state}`);
-          entry.state = 'sending';
+          Object.assign(entry, { state: 'sending', posted: false });
           el.classList.replace('not-sent', 'pending') || el.classList.add('pending');
           el.querySelector('.unsent-tag')?.remove();
           // Last in the chat, as it reaches the server after the ones already on their way.
@@ -589,7 +589,7 @@ export function composer(chatId, ticket) {
         send: async () => {
           let counted = true; // in onTheWay: not while it waits for the network
           try {
-            // With no connection it waits, in its place in the chat's queue, and tries again with the same sendId.
+            entry.posted = true; // with no connection it waits here, in its place in the chat's queue, and tries again with the same sendId
             for (let wait = 2000; ; wait = Math.min(wait * 2, 15_000)) {
               try {
                 const ticket = await api(`api/tickets/${chatId}/messages`, { method: 'POST', body: entry.tries++ ? { ...body, again: true } : body, ms: SEND_MS });

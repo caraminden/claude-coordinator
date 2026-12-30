@@ -2590,6 +2590,7 @@ test("the shared repo's main branch and its remotes: moved or changed by hand fr
       `rm -rf demo && git init -q demo && cd demo`,
       `for d in x demo; do rm -rf $d; git clone -q -b other ${repo} $d; done; cd demo`,
       'cd src && git init -q',
+      'cd src && git init -qb main',
       `git clone ${repo}/.git; cd repo`,
     ])
       assert.equal(at(`${gone} && git remote add up /x`), 'passes', gone);
@@ -2598,6 +2599,7 @@ test("the shared repo's main branch and its remotes: moved or changed by hand fr
       `rm -rf ${turnTmp}/old; cp -r ${wt} ${turnTmp}/old; cd ${turnTmp}/old`,
       `rm -rf ${wt}/src; mkdir ${wt}/src; cd ${wt}/src`,
       `rm -rf ${turnTmp}/v; mkdir ${turnTmp}/v; cp -r ${wt} ${turnTmp}/v; cd ${turnTmp}/v/9`,
+      `git clone -qb main . ${turnTmp}/x`,
       `cp -a ${wt}/. ${turnTmp}/v/; cd ${turnTmp}/v`,
       `cp -r . ${turnTmp}/v && cd ${turnTmp}/v`,
       'git init -q',

@@ -437,6 +437,8 @@ function pushReason(args: Word[], dir: string | null): Verdict | null {
 export interface RepoNotes {
   from: { to: string; src: string; kind?: 'tree' | 'gone' | 'own' }[];
   on: { tree: string; name: string }[];
+  /** What git answered so far: nothing the call does has run yet, so a loop over many worktrees asks each thing once. */
+  asked?: Map<string, ReturnType<typeof git>>;
 }
 
 const REMOTE_VERBS = /^(add|remove|rm|rename|set-url|set-branches)$/;
@@ -449,9 +451,9 @@ const VALUED: Record<string, RegExp> = {
   pull: /^(-o|-j|-s|-X|--(upload-pack|server-option|depth|deepen|jobs|strategy|strategy-option|shallow-since|shallow-exclude|filter))$/,
   rebase: /^(-s|-X|-x|--(onto|strategy|strategy-option|exec))$/,
   config: /^(--(type|default|comment|value|url))$/,
-  worktree: /^(-b|-B|--reason)$/,
-  init: /^(-b|--(initial-branch|template|separate-git-dir|object-format|ref-format))$/,
-  clone: /^(-[bocuj]|--(branch|origin|config|upload-pack|jobs|depth|reference|reference-if-able|template|separate-git-dir|filter|shallow-since|shallow-exclude|server-option|revision))$/,
+  worktree: /^(-[a-z]*[bB]|--reason)$/,
+  init: /^(-[a-z]*b|--(initial-branch|template|separate-git-dir|object-format|ref-format))$/,
+  clone: /^(-[a-z]*[bocuj]|--(branch|origin|config|upload-pack|jobs|depth|reference|reference-if-able|template|separate-git-dir|filter|shallow-since|shallow-exclude|server-option|revision))$/,
 };
 /** A branch as `git fetch` and `git update-ref` complete it. */
 const fullRef = (r: string) => (r.startsWith('refs/') ? r : r.startsWith('heads/') ? `refs/${r}` : `refs/heads/${r}`);
@@ -550,7 +552,7 @@ function sharedRepo(dir: string, cfg: TripwireConfig): string | null {
 }
 
 /** Whether a `git reset` takes `branch` off its commit; one that names paths, or no other commit, doesn't. HEAD is `branch`: the call may have switched to it, which git can't show yet. */
-function resetMoves(args: Word[], dir: string, branch: string): boolean {
+function resetMoves(args: Word[], dir: string, branch: string, notes: RepoNotes): boolean {
   const dd = args.findIndex((w) => w.text === '--');
   const plain = (dd < 0 ? args : args.slice(0, dd)).filter((w) => !w.text.startsWith('-'));
   if (plain.length !== 1 || (dd >= 0 && dd < args.length - 1)) return false;
@@ -559,7 +561,7 @@ function resetMoves(args: Word[], dir: string, branch: string): boolean {
   // Where HEAD was some moves ago: another commit, whatever it says before the call has run.
   if (/^(HEAD|@)?@\{[1-9]/.test(plain[0].text)) return true;
   if (plain[0].unknown || /^(FETCH|ORIG)_HEAD/.test(plain[0].text)) return commit;
-  const [to, head] = [plain[0].text.replace(/^(HEAD|@)(?=$|[~^])/, branch), branch].map((c) => git(dir, 'rev-parse', '--verify', '--quiet', `${c}^{commit}`));
+  const [to, head] = [plain[0].text.replace(/^(HEAD|@)(?=$|[~^])/, branch), branch].map((c) => ask(notes, dir, 'rev-parse', '--verify', '--quiet', `${c}^{commit}`));
   return to?.status === 0 ? to.out !== head?.out : commit;
 }
 
@@ -576,11 +578,6 @@ export function sharedRepoReason(sub: string, args: Word[], dirs: (string | null
   // Each value of every word once (a loop's `$b`), not every mix of them.
   const calls = Array.from({ length: Math.max(1, ...values.map((v) => v.length)) }, (_, t) => values.flatMap((v) => v.slice(Math.min(t, v.length - 1)).slice(0, 1)));
   const shared = new Map<string, string | null>();
-  const origins = new Map<string, string | undefined>();
-  const originMain = (dir: string) => {
-    if (!origins.has(dir)) origins.set(dir, git(dir, 'symbolic-ref', '-q', 'refs/remotes/origin/HEAD')?.out.trim().replace('refs/remotes/origin/', ''));
-    return origins.get(dir);
-  };
   for (const call of calls) {
     const refs = changedRefs(sub, call);
     if (!refs.length) continue;
@@ -595,7 +592,7 @@ export function sharedRepoReason(sub: string, args: Word[], dirs: (string | null
       const cmd = `\`git ${sub} ${call.map(shownWord).join(' ')}\``;
       const where = `${repo}${under(named, repo) ? '' : ` (${named} leads there)`}, which every worktree of the scheme shares`;
       if (refs === 'remotes') return hard(`${cmd} is blocked: it changes the repo's remotes (its link to GitHub) in ${where}. To reach another repo, name its address in the command (\`git fetch <url> <branch>\`); if the link itself is wrong, ask a person. ${MAKE_CLONE(repo)}`);
-      const main = movedMain(sub, call, refs, dir, tree, originMain(dir), notes);
+      const main = movedMain(sub, call, refs, dir, tree, notes);
       if (main)
         return hard(
           `${cmd} is blocked: it moves, rewrites or deletes ${main} in ${where} and every ship builds on. ${main} changes only through the scheme's own route (tools/land.sh and tools/deploy.sh, or a merged pull request). ${/^(fetch|pull)$/.test(sub) ? 'For the newest main from GitHub, run \`git fetch origin\` and use \`origin/main\`' : 'To put your own branch on another commit, use \`git reset --hard <commit>\` in your worktree'}. ${MAKE_CLONE(repo)}`,
@@ -620,23 +617,30 @@ function leadsTo(named: string, notes: RepoNotes): { dir: string; tree?: string;
   return { dir: basename(at) === '.git' ? dirname(at) : at, gone };
 }
 
-const topOf = (dir: string) => git(dir, 'rev-parse', '--show-toplevel')?.out.trim() || dir;
-const currentBranch = (dir: string) => git(dir, 'symbolic-ref', '-q', '--short', 'HEAD')?.out.trim();
+function ask(notes: RepoNotes, dir: string, ...args: string[]): ReturnType<typeof git> {
+  notes.asked ??= new Map();
+  const key = [dir, ...args].join('\n');
+  if (!notes.asked.has(key)) notes.asked.set(key, git(dir, ...args));
+  return notes.asked.get(key)!;
+}
+const topOf = (dir: string, notes: RepoNotes) => ask(notes, dir, 'rev-parse', '--show-toplevel')?.out.trim() || dir;
+const currentBranch = (dir: string, notes: RepoNotes) => ask(notes, dir, 'symbolic-ref', '-q', '--short', 'HEAD')?.out.trim();
 
 /** The branches the call has switched a worktree to, in order. */
 function switches(dir: string, tree: string | undefined, notes: RepoNotes): string[] {
   if (!notes.on.length) return [];
-  const here = tree ?? topOf(dir);
+  const here = tree ?? topOf(dir, notes);
   return notes.on.filter((o) => o.tree === here).map((o) => o.name);
 }
 
 /** Which default branch these refs reach in `dir`, or null. */
-function movedMain(sub: string, args: Word[], refs: string[], dir: string, tree: string | undefined, origin: string | undefined, notes: RepoNotes): string | null {
+function movedMain(sub: string, args: Word[], refs: string[], dir: string, tree: string | undefined, notes: RepoNotes): string | null {
+  const origin = ask(notes, dir, 'symbolic-ref', '-q', 'refs/remotes/origin/HEAD')?.out.trim().replace('refs/remotes/origin/', '');
   const isMain = (b: string | undefined) => !!b && (PROTECTED.test(b) || b === origin);
   for (const ref of refs) {
     if (ref === 'HEAD') {
-      const branch = switches(dir, tree, notes).at(-1) ?? currentBranch(dir);
-      if (isMain(branch) && (sub !== 'reset' || resetMoves(args, dir, branch!))) return branch!;
+      const branch = switches(dir, tree, notes).at(-1) ?? currentBranch(dir, notes);
+      if (isMain(branch) && (sub !== 'reset' || resetMoves(args, dir, branch!, notes))) return branch!;
     } else if (ref.includes('*')) {
       const [start, end] = ref.split('*');
       const hit = [origin, 'main'].find((b) => b && `refs/heads/${b}`.startsWith(start) && `refs/heads/${b}`.endsWith(end));
@@ -678,10 +682,10 @@ function noteGit(sub: string, args: Word[], named: string, notes: RepoNotes): vo
     if (/^(-|@\{-1\})$/.test(plain[0])) {
       // Back to the branch before this one: the call's own switches first, then what git remembers.
       const was = switches(dir, tree, notes);
-      name = (was.length > 1 ? was.at(-2) : tree ? '' : was.length ? currentBranch(dir) : git(dir, 'rev-parse', '--abbrev-ref', '@{-1}')?.out.trim()) || 'HEAD';
-    } else if (plain[0] !== 'HEAD' && (sub === 'switch' || !look(resolve(named, plain[0])) || git(dir, 'rev-parse', '--verify', '--quiet', `${plain[0]}^{commit}`)?.status === 0)) name = plain[0]; // else a file, or no switch
+      name = (was.length > 1 ? was.at(-2) : tree ? '' : was.length ? currentBranch(dir, notes) : ask(notes, dir, 'rev-parse', '--abbrev-ref', '@{-1}')?.out.trim()) || 'HEAD';
+    } else if (plain[0] !== 'HEAD' && (sub === 'switch' || !look(resolve(named, plain[0])) || ask(notes, dir, 'rev-parse', '--verify', '--quiet', `${plain[0]}^{commit}`)?.status === 0)) name = plain[0]; // else a file, or no switch
   }
-  if (name) notes.on.push({ tree: tree ?? topOf(dir), name });
+  if (name) notes.on.push({ tree: tree ?? topOf(dir, notes), name });
 }
 
 /** What is at a path, or undefined. A throw here (ENOTDIR: a file has no `.git` in it; a word it can't read) would let the whole call through. */

@@ -3,7 +3,7 @@
 // every kind of target in every scheme counts the same way (src/gone-live-watch.ts); the words come from src/ship-words.ts when the card is read.
 import type { DatabaseSync } from 'node:sqlite';
 import type { Store } from './db.ts';
-import type { LiveCard, LiveFailure, LiveItem, LiveWords } from './live-card-types.ts';
+import type { LiveCard, LiveFailure, LiveItem, LiveWords } from '../public/types/live-card.d.ts';
 import type { ShipWordsRow } from './ship-words.ts';
 import { findParts } from './show-parts.ts';
 

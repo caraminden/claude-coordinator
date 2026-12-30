@@ -7,7 +7,7 @@ import { settingsRow, toneChip } from './look.js';
 import { optimistic } from './ui/optimistic.js';
 import { toast } from './ui/status.js';
 
-/** @import { LiveCard, LiveFailure, LiveItem } from '../src/live-card-types.ts' */
+/** @import { LiveCard, LiveFailure, LiveItem } from './types/live-card.d.ts' */
 /** @typedef {LiveCard['clears'][number] & { pending?: boolean }} Clear */
 /** What a person has open in one list. `off`: the item whose Something's off is being written; `k`: what its buttons' names start with, as two lists can hold the same minion. @typedef {{ k: string, item: number | null, off: number | null, words: string, all: boolean, quiet: boolean, quietAll: boolean }} Open */
 /** @typedef {{ card: LiveCard | null, open: boolean, ui: Open, past: Map<number, { card: LiveCard | null, ui: Open }>, busy: number, asked: number, bump: boolean, rise: boolean }} State */

@@ -137,7 +137,7 @@ test('drawn to the end, a long message is exactly what it would be whole', { ski
 test('a huge message is formatted only to its fold at first, and ends the same as formatted whole', { skip }, async () => {
   const page = await browser.page(`${app.base}#/p/1/t/7`, { width: 1200, height: 800 });
   await waitFor(page, 'the message', `document.querySelector('#log .show-rest')`);
-  const rows = (each: string) => `Array.from({ length: 4000 }, (_, i) => \`${each}\`).join('\\n')`;
+  const rows = (each: string) => `Array.from({ length: 8000 }, (_, i) => \`${each}\`).join('\\n')`;
   const shapes: Record<string, string> = {
     'list, loose at its end': `${rows('- item **${i}** @Josh')} + '\\n\\n- last'`,
     table: `'a | b\\n---|---\\n' + ${rows('r${i} | v')}`,

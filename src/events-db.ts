@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
-import { SYNC, syncFirst } from './db-sync.ts';
+import { SYNC, syncFirst } from './host-signals.ts';
 
 export const EVENTS_FILE = 'events.db';
 /** The schema name events.db is attached under. */

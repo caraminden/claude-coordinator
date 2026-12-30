@@ -47,7 +47,7 @@ import { viewQueries } from './db/views.ts';
 
 import { askerKey, buildOwnerKey, ownMemoryKey, pagePlanKey, planKey, WAITS_SINCE_KEY } from './db-keys.ts';
 import { scoped } from './read-scope.ts';
-import { SYNC, syncFirst } from './db-sync.ts';
+import { SYNC, syncFirst } from './host-signals.ts';
 import { CHAT, attachEventsForWrite, cardFatesTrigger, eventsHome, eventsMoved, eventsPath, eventsSchema, moveEvents } from './events-db.ts';
 export { askerKey, buildOwnerKey, ownMemoryKey, pagePlanKey, planKey };
 import { SCHEMA } from './db-schema.ts';

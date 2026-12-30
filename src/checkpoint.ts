@@ -10,7 +10,7 @@ import { endianness } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import type { Store } from './db.ts';
-import { NO_SYNC, syncFirst } from './db-sync.ts';
+import { NO_SYNC, syncFirst } from './host-signals.ts';
 import { busySource } from './settled.ts';
 import { thrown } from './thrown.ts';
 

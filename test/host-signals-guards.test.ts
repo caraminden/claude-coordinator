@@ -25,7 +25,7 @@ test('the server reads host signals only through src/host-signals.ts', () => {
   assert.deepEqual(hits, [], 'read it through src/host-signals.ts, or say why not with // host-signal-ok: <why>');
 });
 
-/** "file:line" for each spawn of server.ts whose call (up to its first `})`) doesn't set CITADEL_HOST_SIGNALS: 'fixed' and CITADEL_TEST_NO_SYNC: '1' (src/db-sync.ts) and hand it the test's CITADEL_ZONE. */
+/** "file:line" for each spawn of server.ts whose call (up to its first `})`) doesn't set CITADEL_HOST_SIGNALS: 'fixed' and CITADEL_TEST_NO_SYNC: '1' (src/host-signals.ts) and hand it the test's CITADEL_ZONE. */
 export function unpinnedStarts(file: string, text: string): string[] {
   return [...text.matchAll(/spawn\([^\n]*server\.ts'/g)].flatMap((m) => {
     const end = text.indexOf('})', m.index);
@@ -49,9 +49,9 @@ test('every test that starts server.ts itself pins its host signals, skips the d
 });
 
 test('nothing outside test/ turns the database syncs off: not the live server, a deploy, the boot check or a dev copy', () => {
-  // src/db-sync.ts reads the switch; src/previews.ts hands a test server's own on to its previews.
+  // src/host-signals.ts reads the switch; src/previews.ts hands a test server's own on to its previews.
   const files = execFileSync('git', ['grep', '-liE', 'CITADEL_TEST_NO_SYNC|synchronous *= *(OFF|0)', '--', '.', ':!test', ':!docs', ':!*.json', ':!*.md'], { cwd: REPO, encoding: 'utf8' });
-  assert.deepEqual(files.trim().split('\n'), ['src/db-sync.ts', 'src/previews.ts']);
+  assert.deepEqual(files.trim().split('\n'), ['src/host-signals.ts', 'src/previews.ts']);
 });
 
 // #2914 (#2895): the server imports a few public/ modules, and whatever those import loads with them. One that names the real

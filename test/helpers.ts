@@ -501,7 +501,7 @@ export async function bootServer(opts: { env?: NodeJS.ProcessEnv; root?: string;
       // It exits, and stops its turns and supervisors, when the test's process does, however that ends (#1546).
       CITADEL_EXIT_WITH_PARENT: String(process.pid),
       CITADEL_HOST_SIGNALS: 'fixed',
-      // No disk syncs: on a busy disk a new database's 22 took a boot past listeningPort's 20 s (src/db-sync.ts, #3131).
+      // No disk syncs: on a busy disk a new database's 22 took a boot past listeningPort's 20 s (src/host-signals.ts, #3131).
       CITADEL_TEST_NO_SYNC: '1',
       CITADEL_PSI_CPU: undefined,
       CITADEL_PSI_MEMORY: undefined,

@@ -141,7 +141,7 @@ export function settingBody(id, first, onChange) {
     ready: () => !bad,
     keeps: () => !st.link && same(value, st.was),
     /** The value picked in place of the one asked for, in words, or ''. */
-    other: () => (st.link || same(value, st.value) ? '' : valueText(st, value)),
+    other: () => (st.link || bad || same(value, st.value) ? '' : valueText(st, value)),
     /** Someone changed it meanwhile: the same ask against what it is now. @param {SettingCard} newer */
     renew(newer) {
       st = newer;

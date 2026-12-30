@@ -11,6 +11,7 @@ import { Runner } from '../src/runner.ts';
 import { rebuildPlans } from '../src/turn-progress.ts';
 import { applyEvent, createProgress, progressLine, stepInfo } from '../public/progress.js';
 import { testPins } from './helpers.ts';
+import { until } from './wait.ts';
 testPins();
 
 const root = mkdtempSync(join(tmpdir(), 'plan-state-'));
@@ -214,7 +215,7 @@ test('rewriting the stored events, or deleting the minion, drops the saved state
   assert.equal((restart() as any).progressFor(a.id).tasks[1].subject, 'Rebuild');
 });
 
-test("a running minion's row gets its step's start and guess for the list's bar (#573)", () => {
+test("a running minion's row gets its step's start and guess for the list's bar (#573)", async () => {
   const t = newTicket();
   const live = restart();
   feed(live, t.id, [init, ...create(1, 'Look'), ...create(2, 'Build'), update(1, { status: 'in_progress', metadata: { estimate: 3 } })]);
@@ -234,8 +235,10 @@ test("a running minion's row gets its step's start and guess for the list's bar 
     null,
   );
   store.updateTicket(t.id, { status: 'running' });
-  const row = restart().view(store.getTicket(t.id)!);
-  assert.equal(row.step_ratio, 0.5);
+  const restarted = restart();
+  const view = () => restarted.view(store.getTicket(t.id)!);
+  await until('the ratio is read, off the thread (#3156)', () => view().step_ratio === 0.5);
+  const row = view();
   assert.deepEqual(row.steps, { done: 0, total: 2, since: started, usual: 90 });
 });
 

@@ -9,7 +9,7 @@ import { type ClosedText, closedText, judgeRuns, reviewsSinceShip } from './chat
 import type { ContentBlock } from './claude-events.ts';
 import { eventQueries } from './db/events.ts';
 import { releaseQueries } from './db/releases.ts';
-import { turnQueries } from './db/turns.ts';
+import { stepRatio } from './step-ratio.ts';
 import type { Store } from './db.ts';
 import { attachEventsIfThere } from './events-db.ts';
 import { ideaRows, type IdeasAsk } from './idea-rows.ts';
@@ -18,7 +18,7 @@ import { replayPlan, type SavedPlan } from './history.ts';
 const reads = {
   /** Store.stepRatio, for the readout (#3156): hundreds of pages all over two files. */
   stepRatio(db: DatabaseSync, { projectId }: { projectId: number }): number {
-    return turnQueries.stepRatio.call({ db } as Store, projectId);
+    return stepRatio(db, projectId);
   },
 
   /** When `name` last wrote or clicked in a scheme, from its events, or 0 for never. */

@@ -1,12 +1,13 @@
 // Turns: what each cost, their steps' times, and spend by minion, day and payer (#1313: src/db.ts by area).
 import { API_ACCOUNT } from '../account-pick.ts';
-import { type FinishedStep, STEP_RATIO, bookedSql, type SpendRowRaw, type Turn, type TurnResult } from '../db-rows.ts';
+import { type FinishedStep, bookedSql, type SpendRowRaw, type Turn, type TurnResult } from '../db-rows.ts';
 import type { GruntRow } from '../grunts.ts';
 import type { KeepaliveRow } from '../keepalive.ts';
 import type { PromptHashes } from '../prompt-hashes.ts';
 import { scoped } from '../read-scope.ts';
 import { turnRow } from '../turn-row.ts';
 import type { Store } from '../db.ts';
+import { stepRatio } from '../step-ratio.ts';
 
 /** What kind of turn without a minion ran on an API key (#2489): an app chat's, or a review's. */
 export type ApiSpendKind = 'app' | 'review';
@@ -104,25 +105,9 @@ export const turnQueries = {
     }
   },
 
-  /**
-   * What steps really took against their guesses (#571): working minutes over guessed minutes, summed over the
-   * newest STEP_RATIO.recent finished steps with a guess. The scheme's own once it has STEP_RATIO.scheme of them,
-   * else every scheme's, and 1 until there are STEP_RATIO.least anywhere. A sum, not the median step's ratio:
-   * that undershoots whole plans (progress-estimates-2026-11 report).
-   */
+  /** src/step-ratio.ts, on this thread: the server reads it on a worker (src/turn-progress.ts). */
   stepRatio(this: Store, projectId: number): number {
-    // Across every scheme, CROSS JOIN reads the newest steps off their index and stops. One scheme's is left to SQLite: a
-    // quiet one's would walk every scheme's steps looking for enough of its own (#3086).
-    const sum = (join: 'JOIN' | 'CROSS JOIN', where: string, ...args: number[]) =>
-      this.db
-        .prepare(`SELECT COUNT(*) AS n, SUM(work_ms) AS work, SUM(estimate) AS guess FROM (
-      SELECT s.work_ms, s.estimate FROM step_times s ${join} tickets t ON t.id = s.ticket_id WHERE s.estimate IS NOT NULL AND s.work_ms <= ${STEP_RATIO.longestMs} ${where}
-      ORDER BY s.finished_at DESC LIMIT ${STEP_RATIO.recent})`)
-        .get(...args) as { n: number; work: number | null; guess: number | null };
-    const own = sum('JOIN', 'AND t.project_id = ?', projectId);
-    const pick = own.n >= STEP_RATIO.scheme ? own : sum('CROSS JOIN', '');
-    const ratio = pick.n >= STEP_RATIO.least && pick.guess ? pick.work! / 60_000 / pick.guess : 1;
-    return ratio > 0 ? ratio : 1;
+    return stepRatio(this.db, projectId);
   },
 
   /** When a ticket's last finished turn ended (ms), or null before its first. */

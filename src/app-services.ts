@@ -138,7 +138,7 @@ const ownedBy = (text: string) => /^# Written by Citadel for contraption ([a-z0-
 const quote = (s: string) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/%/g, '%%')}"`;
 /** An ExecStart line: the program bare (it is checked), each argument quoted; ${VAR} still expands from the unit's environment. */
 const execLine = (argv: string[], home: string) => [argv[0], ...argv.slice(1).map((a) => quote(tilde(a, home)))].join(' ');
-const tilde = (s: string, home: string) => (s.startsWith('~/') ? join(home, s.slice(2)) : s);
+export const tilde = (s: string, home: string) => (s.startsWith('~/') ? join(home, s.slice(2)) : s);
 /** A contraption's folder: where its repo is checked out; default ~/apps/<name>. */
 export const appFolder = (row: Pick<ContraptionRow, 'name' | 'folder'>, home: string) => (row.folder ? tilde(row.folder, home) : join(home, 'apps', row.name));
 /** Where the app itself is in a checkout of its repo: its subdir (#1136, an app in a folder of a scheme's repo), else the root. */

@@ -10,7 +10,8 @@ import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
 import { loadVapidKeys } from '../src/push.ts';
 import { tempRoot } from './helpers.ts';
-import { answer, check, recipients, step, targets, type Target, type WatchState } from '../src/watchdog.ts';
+import { answer, check, people, recipients, step, targets, type Target } from '../src/watchdog.ts';
+import type { WatchState } from '../src/watchdog-state.ts';
 
 const tmp = tempRoot('watchdog-');
 const root = tmp.dir;
@@ -159,13 +160,28 @@ test('targets and recipients come from the database', () => {
   db.prepare("UPDATE contraptions SET home_scheme = ? WHERE name IN ('peek', 'mandate')").run(patScheme.id);
   for (const u of [pat.id, josh.id]) db.prepare("INSERT INTO contraption_users (contraption_id, user_id, added_at) SELECT id, ?, 0 FROM contraptions WHERE name = 'mandate'").run(u);
   assert.deepEqual(
-    recipients(db).map((s) => [s.name, s.only && [...s.only]]),
+    people(db).map((p) => [p.name, p.only && [...p.only]]),
+    [['Pat', ['app:mandate', 'app:peek']]],
+    'an owner with Mandate on hears about their own; Lee has no Mandate, Josh is disabled, the admins have it off',
+  );
+  assert.deepEqual(
+    recipients(db).map((r) => r.name),
+    ['Cara', 'sam'],
+    "admins without Mandate hear on Citadel's own devices (not disabled ones, whatever the case of the name)",
+  );
+  db.prepare("INSERT INTO contraption_users (contraption_id, user_id, added_at) SELECT c.id, u.id, 0 FROM contraptions c, users u WHERE c.name = 'mandate' AND u.name = 'Cara'").run();
+  assert.deepEqual(
+    people(db).map((p) => [p.name, p.only && [...p.only]]),
     [
       ['Cara', null],
-      ['sam', null],
       ['Pat', ['app:mandate', 'app:peek']],
     ],
-    'admins hear everything (not disabled ones, whatever the case of the name); an owner with Mandate on, their own; Lee has no Mandate, Josh is disabled',
+    'an admin with Mandate on hears everything there',
+  );
+  assert.deepEqual(
+    recipients(db).map((r) => r.name),
+    ['sam'],
+    'and not on both',
   );
   db.close();
 });
@@ -332,4 +348,79 @@ test("the account's own watchdog steps aside only while the system one's rounds 
   assert.match(await run({ WATCHDOG_STATE: system }), /watched, down: Citadel/, 'the system one never steps aside for itself');
   utimesSync(system, new Date(Date.now() - 6 * MIN), new Date(Date.now() - 6 * MIN));
   assert.match(await run(), /watched, down: Citadel/, 'the system one stopped: it picks up again');
+});
+
+test('with Mandate on, a down alert is left for Citadel to put there while both are up, and goes straight to its devices when either is down (#3098)', async () => {
+  const dir = mkdtempSync(join(root, 'mandate-'));
+  const store = new Store(join(dir, 'coordinator.db'));
+  const cara = store.createUser({ name: 'Cara', login: 'cara', admin: true });
+  const got: { device: string; title: string; body: string; alert: boolean }[] = [];
+  const phone = createServer((req, res) => {
+    let text = '';
+    req.on('data', (c) => (text += c)).on('end', () => (got.push({ device: req.url!.slice(1), ...JSON.parse(text) }), res.writeHead(201).end()));
+  });
+  const phonePort = await listen(phone);
+  const up = createServer((_, res) => res.writeHead(200).end());
+  const upPort = await listen(up);
+  after(() => (phone.close(), up.close()));
+  const db = new DatabaseSync(join(dir, 'coordinator.db'));
+  db.prepare("INSERT INTO contraptions (name, title, port, identity_public, identity_private, key_hash, keys_at, created_at) VALUES ('mandate', 'Mandate', ?, 'p', 'q', 'h1', 0, 0)").run(upPort);
+  db.prepare('INSERT INTO contraption_users (contraption_id, user_id, added_at) VALUES (1, ?, 0)').run(cara.id);
+  db.close();
+  // A stand-in for the installed Mandate: what src/mandate-push.ts uses of its push.ts, posting plainly to the test's phone.
+  const app = join(dir, 'apps/mandate');
+  mkdirSync(join(app, 'src'), { recursive: true });
+  writeFileSync(join(app, 'citadel-app.json'), JSON.stringify({ start: ['node', 'x'], env: { VAPID_KEYS: '~/vapid-mandate.json', FCM_KEY: '~/none.json' } }));
+  writeFileSync(join(dir, 'vapid-mandate.json'), `{"port":${phonePort}}`);
+  const pushFile = join(app, 'src/push.ts');
+  const pushCode = `import { readFileSync } from 'node:fs';
+    export const readVapidKeys = (p: string) => JSON.parse(readFileSync(p, 'utf8'));
+    export const readServiceAccount = () => { throw new Error('no key file'); };
+    export const fcmSender = () => { throw new Error('no key file'); };
+    export const webPushSender = (k: { port: number }) => (s: { id: string }, m: object) => fetch('http://127.0.0.1:' + k.port + '/' + s.id, { method: 'POST', body: JSON.stringify(m) });
+    export const configurePush = () => {};
+    export const pushable = (db: any) => db.prepare('SELECT id, kind FROM push_subscriptions').all();`;
+  writeFileSync(pushFile, pushCode);
+  const users = join(dir, '.local/share/mandate/users');
+  mkdirSync(users, { recursive: true });
+  const mdb = new DatabaseSync(join(users, `${cara.id}.db`));
+  mdb.exec("PRAGMA journal_mode = WAL; CREATE TABLE push_subscriptions (id TEXT, kind TEXT); INSERT INTO push_subscriptions VALUES ('phone', 'webpush')");
+  mdb.close();
+  // No service manager to ask: whether each answers decides.
+  mkdirSync(join(dir, '.config/systemd/user/default.target.wants'), { recursive: true });
+  writeFileSync(join(dir, '.config/systemd/user/default.target.wants/citadel-app-mandate.service'), '');
+  mkdirSync(join(dir, 'backups'));
+  const stateFile = join(dir, 'state.json');
+  type Entry = { alerted: boolean; pushed?: boolean; why: string };
+  const state = (): Record<string, Entry> => JSON.parse(readFileSync(stateFile, 'utf8'));
+  const seed = (...keys: string[]) => writeFileSync(stateFile, JSON.stringify(Object.fromEntries(keys.map((k) => [k, { title: k, since: Date.now() - 11 * MIN, why: 'x', alerted: false }]))));
+  const run = (citadel: number) => {
+    const env = { PATH: process.env.PATH, HOME: dir, DATA_DIR: dir, WATCHDOG_STATE: stateFile, CITADEL_SYSTEMCTL: join(dir, 'no-systemctl'), WATCHDOG_CITADEL_PORT: String(citadel) };
+    return new Promise<string>((ok, fail) => tmp.track(execFile(process.execPath, ['tools/watchdog.ts'], { env }, (err, out) => (err ? fail(err) : ok(String(out))))));
+  };
+
+  // No backup at all is the finding here, with Citadel and Mandate up.
+  seed('backup');
+  assert.match(await run(upPort), /Left for Citadel to put in Mandate: Nightly backup down/);
+  assert.equal(got.length, 0);
+  assert.deepEqual([state().backup.alerted, state().backup.pushed], [true, undefined]);
+
+  seed('citadel', 'backup');
+  assert.match(await run(1), /Pushing to Cara on 1 Mandate device: Citadel, Nightly backup down/);
+  assert.deepEqual([got.length, got[0].device, got[0].title, got[0].alert], [1, 'phone', 'Citadel, Nightly backup down', true]);
+  assert.equal(state().citadel.pushed, true);
+  await run(1);
+  assert.equal(got.length, 1, 'once');
+  await run(upPort);
+  assert.deepEqual([got.length, got[1].title], [2, 'Citadel back up'], 'pushed down, so pushed back up, though Mandate is up by now');
+  await run(upPort);
+  assert.equal(got.length, 2);
+
+  // The way round is checked while it isn't needed.
+  writeFileSync(pushFile, pushCode.replace('export const pushable', 'export const renamed'));
+  await run(upPort);
+  assert.match(state().phones.why, /^Mandate's devices can't be read \(.*pushable.*\)/);
+  writeFileSync(pushFile, pushCode.replace('push_subscriptions', 'push_subscriptions WHERE 0'));
+  await run(upPort);
+  assert.match(state().phones.why, /^no device has notifications on in Mandate for Cara/);
 });

@@ -194,6 +194,8 @@ import { schemeTools } from './src/ci-tools.ts';
 import { toInstall } from './src/tool-install.ts';
 import { callMandate } from './src/mandate-items.ts';
 import { adminAlert, adminClear, fallbacks } from './src/fallbacks.ts';
+import { DownAlerts } from './src/down-alerts.ts';
+import { watchState } from './src/watchdog-state.ts';
 import { TimerAlerts } from './src/timer-alerts.ts';
 import { FrozenShips } from './src/frozen-ships.ts';
 import { AppShots, killRun, runAlive, startRun } from './src/app-shots.ts';
@@ -3141,6 +3143,13 @@ const timerAlerts = new TimerAlerts(store, {
   },
 });
 if (!BOOT_CHECK && !services.opts.off) timerAlerts.start();
+// What the down-alert watchdog (tools/watchdog.ts) calls down is one Mandate alert each, cleared once it is back (#3098).
+const downAlerts = new DownAlerts(store, {
+  state: () => watchState(),
+  own: () => ownScheme() ?? null,
+  mandate: (from, person, key, title, quiet) => mandateAlert('Down alerts', from, person, key, title, undefined, quiet),
+});
+if (!BOOT_CHECK && !services.opts.off) downAlerts.start();
 // Ships and checks in the line whose cgroup somebody froze (#1881): each freeze and thaw is a health event, and one frozen over 5 minutes is
 // one Mandate alert for its scheme's owner, cleared when it thaws. Reads only what the line's readers noted; it thaws nothing.
 const frozenShips = new FrozenShips(store, {

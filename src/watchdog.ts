@@ -2,15 +2,16 @@
 // (deploy/system/citadel-watchdog.timer, outside the account so it outlives it, #3098), or the account's own
 // (deploy/citadel-watchdog.timer) while that one isn't running. It checks Citadel's unit and /api/health, and each contraption's
 // enabled citadel-app-<name>.service and its health path (or port). Once one has been down for the
-// threshold it web-pushes every admin, and a contraption's home-scheme owner (see recipients), straight from here, since Citadel (and Mandate) may be the thing
-// that's down, and again when it's back. It reads the database read-only and never restarts anything:
+// threshold every admin and a contraption's home-scheme owner (see people) hear through Mandate: from the live server while
+// both are up (src/down-alerts.ts), and straight from the watchdog when either is what's down, and again when it's back. It reads the database read-only and never restarts anything:
 // that's systemd's job (Restart=always).
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { appRoot, MANIFEST, parseManifest, unitName } from './app-services.ts';
+import type { WatchState } from './watchdog-state.ts';
+import { appRoot, MANIFEST, parseManifest, tilde, unitName } from './app-services.ts';
 import type { PushMessage } from './push.ts';
 import { thrown } from './thrown.ts';
 
@@ -27,21 +28,6 @@ export interface Target {
 
 /** What one check found: null when it's up, or why it isn't, in a few words. */
 export type Finding = string | null;
-
-export interface Entry {
-  title: string;
-  /** When a check first found it down. */
-  since: number;
-  why: string;
-  /** Whether the down push went out. */
-  alerted: boolean;
-  /** When an alerted one was found up again (or stopped being watched), until the all-clear goes out. */
-  upAt?: number;
-  /** How long it was down, once known. */
-  upWhy?: string;
-}
-
-export type WatchState = Record<string, Entry>;
 
 // Timers fire a few seconds late or early; without this a 2-minute threshold could slip to the 3-minute check.
 const SLACK_MS = 30_000;
@@ -89,6 +75,9 @@ export function step(prev: WatchState, found: Map<string, { title: string; findi
   return { messageFor, sent, unsent };
 }
 
+/** The folder a contraption runs from, its manifest in it. */
+export const installedAt = (r: { name: string; folder: string | null; subdir?: string | null }, home: string) => appRoot(r, r.folder ? tilde(r.folder, home) : join(home, 'apps', r.name));
+
 /** Citadel, then every contraption, from the database. */
 export function targets(db: DatabaseSync, home: string, citadelPort = 8573): Target[] {
   // SELECT *: a column added later (subdir, #1136) is read when there, so the watchdog runs on an older database too.
@@ -96,10 +85,9 @@ export function targets(db: DatabaseSync, home: string, citadelPort = 8573): Tar
   return [
     { key: 'citadel', title: 'Citadel', unit: 'claude-coordinator.service', probe: { url: `http://127.0.0.1:${citadelPort}/api/health` }, always: true },
     ...rows.map((r): Target => {
-      const folder = r.folder ? (r.folder.startsWith('~/') ? join(home, r.folder.slice(2)) : r.folder) : join(home, 'apps', r.name);
       let health: string | null = null;
       try {
-        health = parseManifest(readFileSync(join(appRoot(r, folder), MANIFEST), 'utf8')).health;
+        health = parseManifest(readFileSync(join(installedAt(r, home), MANIFEST), 'utf8')).health;
       } catch {} // no manifest or a broken one: an open port has to do
       return { key: `app:${r.name}`, title: r.title || r.name, unit: `${unitName(r.name)}.service`, probe: health ? { url: `http://127.0.0.1:${r.port}${health}` } : { port: r.port }, always: false };
     }),
@@ -111,38 +99,44 @@ export interface Recipient {
   endpoint: string;
   p256dh: string;
   auth: string;
-  /** The target keys this device hears about; null for everything. */
+}
+
+/** Whether person `u` (a users row's alias) has Mandate on. */
+const HAS_MANDATE = "EXISTS (SELECT 1 FROM contraption_users cu JOIN contraptions m ON m.id = cu.contraption_id WHERE m.name = 'mandate' AND cu.user_id = u.id)";
+
+export interface Person {
+  id: number;
+  name: string;
+  /** The target keys they hear about; null for everything. */
   only: Set<string> | null;
 }
 
 /**
- * Who hears (Josh on #302, 2026-11-04): every admin's devices, about everything ("Every admin"); and a
- * contraption's owner, the owner of its home scheme, about that contraption, while they have Mandate on
- * and a Citadel push subscription ("if they have mandate and alerts on"). Devices go by user name, as
- * push_subscriptions keeps them.
+ * Who hears through Mandate (Cara, 2026-12-29): every admin about everything (Josh on #302, 2026-11-04: "Every admin"),
+ * and a contraption's owner, the owner of its home scheme, about that contraption, all while they have Mandate on.
  */
+export function people(db: DatabaseSync): Person[] {
+  const admins = db.prepare(`SELECT id, name FROM users u WHERE admin = 1 AND disabled_at IS NULL AND ${HAS_MANDATE} ORDER BY id`).all() as unknown as Omit<Person, 'only'>[];
+  const owned = db
+    .prepare(`SELECT u.id, u.name, 'app:' || c.name AS key FROM contraptions c JOIN projects p ON p.id = c.home_scheme JOIN users u ON u.id = p.owner_id
+    WHERE u.admin = 0 AND u.disabled_at IS NULL AND ${HAS_MANDATE} ORDER BY u.id, c.name`)
+    .all() as { id: number; name: string; key: string }[];
+  const owners = new Map<number, Person & { only: Set<string> }>();
+  for (const { id, name, key } of owned) {
+    const p = owners.get(id) ?? { id, name, only: new Set<string>() };
+    p.only.add(key);
+    owners.set(id, p);
+  }
+  return [...admins.map((a) => ({ ...a, only: null })), ...owners.values()];
+}
+
+/** An admin without Mandate hears everything on the devices they turned on in Citadel. */
 export function recipients(db: DatabaseSync): Recipient[] {
   // Not a desktop app's device (#1186): hears through Citadel's own stream, down with it.
-  const admins = db
-    .prepare(`SELECT name, endpoint, p256dh, auth FROM push_subscriptions
-    WHERE endpoint NOT LIKE 'desktop:%' AND name COLLATE NOCASE IN (SELECT name FROM users WHERE admin = 1 AND disabled_at IS NULL) ORDER BY id`)
-    .all() as unknown as Omit<Recipient, 'only'>[];
-  const owners = db
-    .prepare(`SELECT s.name, s.endpoint, s.p256dh, s.auth, 'app:' || c.name AS key FROM contraptions c
-    JOIN projects p ON p.id = c.home_scheme JOIN users u ON u.id = p.owner_id
-    JOIN push_subscriptions s ON s.name = u.name COLLATE NOCASE
-    WHERE s.endpoint NOT LIKE 'desktop:%' AND u.admin = 0 AND u.disabled_at IS NULL AND EXISTS (SELECT 1 FROM contraption_users cu
-      JOIN contraptions m ON m.id = cu.contraption_id WHERE m.name = 'mandate' AND cu.user_id = u.id)
-    ORDER BY s.id, c.name`)
-    .all() as unknown as (Omit<Recipient, 'only'> & { key: string })[];
-  const out: Recipient[] = admins.map((s) => ({ ...s, only: null }));
-  const byDevice = new Map<string, Recipient>();
-  for (const { key, ...s } of owners) {
-    const r = byDevice.get(s.endpoint) ?? (out.push({ ...s, only: new Set() }), out.at(-1)!);
-    byDevice.set(s.endpoint, r);
-    r.only!.add(key);
-  }
-  return out;
+  return db
+    .prepare(`SELECT s.name, s.endpoint, s.p256dh, s.auth FROM push_subscriptions s JOIN users u ON u.name = s.name COLLATE NOCASE
+    WHERE s.endpoint NOT LIKE 'desktop:%' AND u.admin = 1 AND u.disabled_at IS NULL AND NOT ${HAS_MANDATE} ORDER BY s.id`)
+    .all() as unknown as Recipient[];
 }
 
 export interface UnitState {

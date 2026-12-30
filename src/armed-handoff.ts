@@ -351,7 +351,11 @@ export async function triggerHandoff(app: App, ticket: Ticket, body: Record<stri
       const repo = app.store.getProject(ticket.project_id)?.repo_dir;
       const env = repo ? schemeGithub(app.store, app.github, repo, app.dataDir) : undefined;
       const tip = await gitOut(['ls-remote', 'origin', ref], ticket.cwd!, { env: { GIT_TERMINAL_PROMPT: '0', ...env } });
-      if (tip === null) throw new HttpError(409, `Not handed off: GitHub didn't answer when asked whether ${ticket.branch} is at your commit ${head.slice(0, 7)}. Hand it off again in a minute`);
+      if (tip === null)
+        throw new HttpError(
+          409,
+          `Not handed off: ${APP_NAME} couldn't check on GitHub that ${ticket.branch} is at your commit ${head.slice(0, 7)}: GitHub didn't answer, or refused the scheme's login. Hand it off again in a minute; if that fails too, end your turn without when and hand off once the proof's result wakes you`,
+        );
       if (!tip.split('\n').includes(`${head}\t${ref}`)) throw new HttpError(409, `Not handed off: origin's ${ticket.branch} isn't at your commit ${head.slice(0, 7)}, so no proof of it can run. Push it, dispatch ${PROOF_WORKFLOW} on it, then hand off`);
     }
     const seen = app.store.getSetting<{ head: string; conclusion: string | null }>(proofKey(ticket.id));

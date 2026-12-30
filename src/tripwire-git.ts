@@ -38,8 +38,9 @@ function cleanDryRun(args: Word[]): boolean {
   return dry;
 }
 
-/** Runs git in dir: null when it can't run there (no such folder, not a repo), so the guard lets the call through. */
+/** Runs git in dir: null when it can't run there (no such folder, not a repo) or a word is one the tripwire can't read (spawnSync throws on its \0), so the guard lets the call through. */
 function git(dir: string, ...args: string[]): { status: number; out: string } | null {
+  if ([dir, ...args].some((a) => a.includes('\0'))) return null;
   const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', timeout: 3000 });
   return r.error || r.status === null ? null : { status: r.status, out: r.stdout };
 }
@@ -469,7 +470,7 @@ function changedRefs(sub: string, args: Word[]): string[] | 'remotes' {
   for (let k = 0; k < words.length; k++) {
     if (!words[k].startsWith('-')) plain.push(words[k]);
     else if (words[k] !== '--') opts.push(words[k]);
-    if (VALUED[sub]?.test(words[k])) k++;
+    if (Object.hasOwn(VALUED, sub) && VALUED[sub].test(words[k])) k++;
   }
   const flags = opts.filter((o) => /^-[a-tv-zA-Z]+$/.test(o)).join('');
   const has = (short: RegExp | null, ...long: string[]) => !!short?.test(flags) || opts.some((o) => o.length > 3 && long.some((l) => l.startsWith(o.split('=')[0])));
@@ -542,15 +543,15 @@ function sharedRepo(dir: string, cfg: TripwireConfig): string | null {
   return m ? join(projects, m[1], 'repo') : null;
 }
 
-/** Whether a `git reset` takes the current branch off its commit; one that names paths, or no other commit, doesn't. */
-function resetMoves(args: Word[], dir: string): boolean {
+/** Whether a `git reset` takes `branch` off its commit; one that names paths, or no other commit, doesn't. HEAD is `branch`: the call may have switched to it, which git can't show yet. */
+function resetMoves(args: Word[], dir: string, branch: string): boolean {
   const dd = args.findIndex((w) => w.text === '--');
   const plain = (dd < 0 ? args : args.slice(0, dd)).filter((w) => !w.text.startsWith('-'));
   if (plain.length !== 1 || (dd >= 0 && dd < args.length - 1)) return false;
   // These never take a path, so the word is a commit even when git can't read it yet (a fetch in the same call makes FETCH_HEAD).
   const commit = args.some((w) => /^--(ha|so|me|k)/.test(w.text));
   if (plain[0].unknown || /^(FETCH|ORIG)_HEAD/.test(plain[0].text)) return commit;
-  const [to, head] = [plain[0].text, 'HEAD'].map((c) => git(dir, 'rev-parse', '--verify', '--quiet', `${c}^{commit}`));
+  const [to, head] = [plain[0].text.replace(/^(HEAD|@)(?=$|[~^])/, branch), branch].map((c) => git(dir, 'rev-parse', '--verify', '--quiet', `${c}^{commit}`));
   return to?.status === 0 ? to.out !== head?.out : commit;
 }
 
@@ -567,6 +568,11 @@ export function sharedRepoReason(sub: string, args: Word[], dirs: (string | null
   // Each value of every word once (a loop's `$b`), not every mix of them.
   const calls = Array.from({ length: Math.max(1, ...values.map((v) => v.length)) }, (_, t) => values.flatMap((v) => v.slice(Math.min(t, v.length - 1)).slice(0, 1)));
   const shared = new Map<string, string | null>();
+  const origins = new Map<string, string | undefined>();
+  const originMain = (dir: string) => {
+    if (!origins.has(dir)) origins.set(dir, git(dir, 'symbolic-ref', '-q', 'refs/remotes/origin/HEAD')?.out.trim().replace('refs/remotes/origin/', ''));
+    return origins.get(dir);
+  };
   for (const call of calls) {
     const refs = changedRefs(sub, call);
     if (!refs.length) continue;
@@ -580,11 +586,11 @@ export function sharedRepoReason(sub: string, args: Word[], dirs: (string | null
       if (!repo) continue;
       const cmd = `\`git ${sub} ${call.map(shownWord).join(' ')}\``;
       const where = `${repo}${under(named, repo) ? '' : ` (${named} leads there)`}, which every worktree of the scheme shares`;
-      if (refs === 'remotes') return hard(`${cmd} is blocked: it changes the repo's remotes, its link to GitHub, in ${where}. To reach another repo, name its address in the command (\`git fetch <url> <branch>\`); if the link itself is wrong, ask a person. ${MAKE_CLONE(repo)}`);
-      const main = movedMain(sub, call, refs, named, dir, notes);
+      if (refs === 'remotes') return hard(`${cmd} is blocked: it changes the repo's remotes (its link to GitHub) in ${where}. To reach another repo, name its address in the command (\`git fetch <url> <branch>\`); if the link itself is wrong, ask a person. ${MAKE_CLONE(repo)}`);
+      const main = movedMain(sub, call, refs, named, dir, originMain(dir), notes);
       if (main)
         return hard(
-          `${cmd} is blocked: it moves, rewrites or deletes ${main} in ${where} and every ship builds on. ${main} changes only through the scheme's own route (tools/land.sh and tools/deploy.sh, or a merged pull request). To put your own branch on another commit, use \`git reset --hard <commit>\` in your worktree. ${MAKE_CLONE(repo)}`,
+          `${cmd} is blocked: it moves, rewrites or deletes ${main} in ${where} and every ship builds on. ${main} changes only through the scheme's own route (tools/land.sh and tools/deploy.sh, or a merged pull request). ${/^(fetch|pull)$/.test(sub) ? 'For the newest main from GitHub, run \`git fetch origin\` and use \`origin/main\`' : 'To put your own branch on another commit, use \`git reset --hard <commit>\` in your worktree'}. ${MAKE_CLONE(repo)}`,
         );
     }
   }
@@ -593,14 +599,13 @@ export function sharedRepoReason(sub: string, args: Word[], dirs: (string | null
 }
 
 /** Which default branch these refs reach in `dir`, or null. */
-function movedMain(sub: string, args: Word[], refs: string[], named: string, dir: string, notes: RepoNotes): string | null {
-  const origin = git(dir, 'symbolic-ref', '-q', 'refs/remotes/origin/HEAD')?.out.trim().replace('refs/remotes/origin/', '');
+function movedMain(sub: string, args: Word[], refs: string[], named: string, dir: string, origin: string | undefined, notes: RepoNotes): string | null {
   const isMain = (b: string | undefined) => !!b && (PROTECTED.test(b) || b === origin);
   for (const ref of refs) {
     if (ref === 'HEAD') {
       const on = notes.on.findLast((o) => o.dir === named && (o.made || git(dir, 'rev-parse', '--verify', '--quiet', `${o.name}^{commit}`)?.status === 0));
       const branch = on ? on.name : git(dir, 'symbolic-ref', '-q', '--short', 'HEAD')?.out.trim();
-      if (isMain(branch) && (sub !== 'reset' || resetMoves(args, dir))) return branch!;
+      if (isMain(branch) && (sub !== 'reset' || resetMoves(args, dir, branch!))) return branch!;
     } else if (ref.includes('*')) {
       const [start, end] = ref.split('*');
       const hit = [origin, 'main'].find((b) => b && `refs/heads/${b}`.startsWith(start) && `refs/heads/${b}`.endsWith(end));
@@ -616,13 +621,14 @@ function noteGit(sub: string, args: Word[], dir: string, notes: RepoNotes): void
   const words = args.map((w) => (w.unknown ? '\0' : w.text));
   const made = madeBranch(sub, words);
   const plain = words.filter((t, k) => !t.startsWith('-') && !(sub === 'worktree' && VALUED.worktree.test(words[k - 1] ?? '')));
+  const detached = words.some((t) => /^(--detach|-[fq]*d[fq]*)$/.test(t));
   if (sub === 'worktree') {
     if (plain[0] !== 'add' || !plain[1]) return;
     const to = resolve(dir, plain[1]);
     notes.from.push({ to, src: dir });
-    notes.on.push({ dir: to, name: made?.name ?? plain[2] ?? basename(to), made: true });
+    notes.on.push({ dir: to, name: made?.name ?? (detached ? 'HEAD' : (plain[2] ?? basename(to))), made: true });
   } else if (made) notes.on.push({ dir, name: made.name, made: true });
-  else if (words.some((t) => t === '--detach' || t === '-d')) notes.on.push({ dir, name: 'HEAD', made: true });
+  else if (detached) notes.on.push({ dir, name: 'HEAD', made: true });
   else if (plain.length === 1 && !words.slice(0, -1).includes('--')) notes.on.push({ dir, name: plain[0], made: false });
 }
 

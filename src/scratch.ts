@@ -245,7 +245,7 @@ export function guardedRm(command: string, cfg: TripwireConfig): string | null {
     if (!values.length || values.includes('') || values.length > MANY || values.some((v) => /[\s*?[\]{}\\~]/.test(v))) throw new Unsure();
     return values;
   };
-  const here = { cwd: null, vars: new Set<string>(), values: new Map<string, string[]>() };
+  const here = { cwd: null, vars: new Set<string>(), values: new Map<string, string[]>(), repo: { from: [], on: [] } };
   const pathsIn = (text: string) => pathsOf({ text, unknown: false }, here, cfg);
   const roots = [tmp, ...pathsIn(tmp)];
   /** Whether a path the rm is given is a full one in the turn's own scratch, whatever links are there now. */

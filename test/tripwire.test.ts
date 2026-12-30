@@ -2435,7 +2435,7 @@ test("the shared repo's main branch and its remotes: moved or changed by hand fr
     for (const sub of onMain) {
       assert.match(at(`git ${sub}`, repo), MAIN, sub);
       assert.doesNotMatch(at(`git ${sub}`, wt), MAIN, sub);
-      assert.equal(at(`git ${sub}`, made), at(`git ${sub}`, wt) === 'passes' ? 'passes' : at(`git ${sub}`, made), sub);
+      assert.equal(at(`git ${sub}`, made), 'passes', sub);
     }
     for (const sub of ['reset --hard', 'reset --hard HEAD', 'reset --hard main', 'reset', 'reset a.txt', 'reset HEAD a.txt', 'reset other -- a.txt', 'commit -m x', 'pull --ff-only', 'merge --ff-only other', 'rebase --abort']) assert.equal(at(`git ${sub}`, repo), 'passes', sub);
 
@@ -2491,11 +2491,53 @@ test("the shared repo's main branch and its remotes: moved or changed by hand fr
     assert.equal(at('git checkout main; git checkout ticket/9; git reset --hard other'), 'passes');
     assert.equal(at(`tools/land.sh && tools/deploy.sh; echo "git branch -f main x"`), 'passes');
 
+    // A word it can't read never stops the check (a throw lets the whole call through): what follows is still refused.
+    const unread = [
+      'checkout X',
+      'switch X',
+      'checkout -B X',
+      'switch -C X main',
+      'branch -f X main',
+      'branch -D X',
+      'update-ref X main',
+      'symbolic-ref X refs/heads/a',
+      'worktree add X',
+      'worktree add w X',
+      'worktree add -B X w',
+      'fetch . X',
+      'fetch . a:X',
+      'pull X X',
+      'rebase X',
+      'rebase a X',
+      'rebase --onto X a',
+      'reset --hard X',
+      'reset X',
+      'remote X origin',
+      'config X y',
+      'filter-branch X',
+      '-C X branch -f main a',
+      '--git-dir X branch -f main a',
+    ];
+    for (const sub of unread) for (const then of ['rebase main', 'reset --hard main', 'commit --amend --no-edit']) assert.notEqual(at(`git ${sub.replaceAll('X', '"$X"')}; git ${then}; git stash`), 'passes', `${sub}, then ${then}`);
+    for (const x of ['$(cat f)', '"$TMPDIR/$X"', 'a$X']) for (const sub of ['checkout', 'switch', 'reset --hard']) assert.notEqual(at(`git ${sub} ${x}; git rebase main; git stash`), 'passes', `${sub} ${x}`);
+    for (const cmd of [`ln -s "$X" ${turnTmp}/q`, `cp $(cat f) ${turnTmp}/q`, 'cp "$X"', 'ln -s a.txt', 'ln -s a.txt/b c']) assert.notEqual(at(`${cmd}; git stash`), 'passes', cmd);
+
+    // A subcommand named like a built-in of every object is no reason to stop checking either.
+    for (const sub of ['toString', 'constructor', 'valueOf', 'hasOwnProperty']) assert.match(at(`git ${sub} x; git branch -f main other`), MAIN, sub);
+
     // The files git keeps them in, written without git.
     for (const cmd of [`echo x > ${repo}/.git/refs/heads/main`, `rm -f ${repo}/.git/refs/heads/main`, `sed -i s/x/y/ ${repo}/.git/config`, `cp other ${repo}/.git/packed-refs`]) assert.match(at(cmd), /shared repo's own/, cmd);
     assert.equal(at(`cat ${repo}/.git/config`), 'passes');
     assert.equal(at(`rm -f ${repo}/.git/refs/heads/main.lock`), 'passes');
     assert.equal(at(`echo x > ${clone}/.git/refs/heads/main`), 'passes');
+
+    // After a switch to main in the same call, a reset is judged from main, not from the branch the worktree is still on.
+    sh('git commit -q --allow-empty -m c', wt);
+    for (const to of ['ticket/9', 'HEAD~1', '@~1', 'other']) assert.match(at(`git checkout main && git reset --hard ${to}`), MAIN, to);
+    for (const to of ['main', 'HEAD', '@', '']) assert.equal(at(`git checkout main && git reset --hard ${to}`), 'passes', to);
+    // A worktree added detached is on no branch.
+    for (const d of ['--detach', '-d', '-fd']) assert.equal(at(`git worktree add ${d} ${turnTmp}/d main && cd ${turnTmp}/d && git reset --hard other`), 'passes', d);
+    assert.match(at(`git worktree add -f ${turnTmp}/d main && cd ${turnTmp}/d && git reset --hard other`), MAIN);
 
     // Another name for the default branch, as origin has it.
     sh('git branch trunk && git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk');

@@ -7,6 +7,7 @@ import { neverTaken } from './machine-turn.ts';
 import type { Steer } from './minion-queue.ts';
 import type { QueuedMessage } from './runner.ts';
 import { track } from './settled.ts';
+import type { TurnEnd } from './turn-outcome.ts';
 
 /** The part of a followed turn these use. */
 export interface TurnFiles {
@@ -35,6 +36,19 @@ export function steerLater(live: TurnFiles, text: () => string | Promise<string>
       })
       .catch((err) => console.error(`${file}: a steer could not be written:`, err)),
   );
+}
+
+/** The turn's exit.json; null for none, or one that doesn't read: a box that dies as it is written can leave it empty (#3159). */
+export async function readExit(dir: string): Promise<(NonNullable<TurnEnd['exit']> & { stopped?: true }) | null> {
+  const text = await readFile(join(dir, 'exit.json'), 'utf8').catch((err) => {
+    if (err.code === 'ENOENT') return '';
+    throw err;
+  });
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
 }
 
 /** What a turn's end reads of its folder: null for a file that isn't there. */

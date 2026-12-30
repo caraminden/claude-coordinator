@@ -51,7 +51,7 @@ import { type TurnPlace } from './claude-link.ts';
 import { asData } from './quote.ts';
 import { type Chain } from './wake.ts';
 import { dropTurnDir, sweepTmpDirs, sweepTurnDirs } from './turn-tmp.ts';
-import { endFiles, STEER_PENDING, steerLater, unsentSteers, unsentSteersAtBoot, type EndFiles, type TurnFiles } from './turn-files.ts';
+import { endFiles, STEER_PENDING, steerLater, unsentSteers, unsentSteersAtBoot, readExit, type EndFiles, type TurnFiles } from './turn-files.ts';
 import { size } from './build-output.ts';
 import { gradleCacheDir } from './build-cache.ts';
 import { codexResetAt, codexUsageKey, isCodexModel, type CodexUsage } from './codex.ts';
@@ -1744,7 +1744,7 @@ export class Runner {
    */
   private async gone(live: LiveTurn): Promise<boolean> {
     if ((await (await runningTurnOff(live)).aliveOff()) ?? Date.now() - live.startedAt < START_GRACE_MS) return false;
-    live.exitSeen = await exists(join(live.dir, 'exit.json'));
+    live.exitSeen = !!(await readExit(live.dir));
     return !live.exitSeen;
   }
 
@@ -1784,11 +1784,10 @@ export class Runner {
               if (failLine) this.resumes.cancelFailWait(ticketId);
               return this.queue.owe(ticketId, null);
             }
-            // A network resume needs its wait still there: a person's message, a stop or an earlier resume took it.
-            if (via === 'net' && !this.netWait(ticketId)) return;
-            // So does one from the kill line (#1364).
+            // A network resume needs its wait still there, a switch its debt: a person's message, a stop or an earlier resume took it.
+            if ((via === 'net' && !this.netWait(ticketId)) || (via === 'switch' && !this.queue.owed(ticketId))) return;
+            // So does one from the kill line (#1364), and a failed turn's retry (#2258).
             if (killLine && !this.killWait(ticketId)) return;
-            // And a failed turn's retry (#2258).
             const failed = failLine ? this.failWait(ticketId) : null;
             if (failLine && !failed) return;
             // So does a limit resume: a stop or a person's message (which tries now) ended it meanwhile.
@@ -2473,7 +2472,8 @@ export class Runner {
       }
       // Waiting on the usage limit: a stop ends the wait, and as with a turn, its held messages go too.
       const limited = this.resumes.cancelLimitWait(ticketId);
-      if (!limited && !lined && !card && !starting) return false;
+      if (!limited && !lined && !card && !starting && !(this.lanes.busy(ticketId) && (this.queue.size(ticketId) || this.queue.owed(ticketId)))) return false; // last: waiting behind its finished turn's save (#3159)
+      if (!limited && this.queue.owed(ticketId)) this.setStatus(ticketId, 'idle'); // its move to another account is off, as a stop during its turn
       this.queue.drop(ticketId);
       if (!limited) {
         // Waiting for a worker (#1868): as a running turn's stop, and a cut-off one's batch is done with.
@@ -3478,7 +3478,7 @@ export class Runner {
     if (over()) return;
     await this.readStream(ticketId, live, exited);
     if (over()) return;
-    const exit = exited ? JSON.parse(await readFile(join(live.dir, 'exit.json'), 'utf8')) : null;
+    const exit = exited ? await readExit(live.dir) : null;
     // Whether its claude has started (pid.json), looked up only while a stop or a rescue waits on it.
     const started = !!(live.stopPending || live.restart) && (await exists(join(live.dir, 'pid.json')));
     if (over()) return;
@@ -3644,7 +3644,7 @@ export class Runner {
     const stopped = !!turn?.stopped;
     // Steers that came in as the turn's reply went out never reached claude: they start the next turn. Moved back into
     // the queue before the turn's record goes, which is what says which were passed on.
-    const unsent = turn && !stopped ? unsentSteers({ steered: this.queue.steers(ticketId), dir: turn.dir }, files.sent) : [];
+    const unsent = turn && !stopped ? unsentSteers({ steered: this.queue.steers(ticketId), dir: turn.dir }, turn.offset ? files.sent : null) : []; // no line from claude: none heard (#3159)
     this.queue.endSteers(ticketId, unsent);
     // The save is owed before the turn's record goes, so a crash between finds one of them and never gives back the
     // batch this turn already answered (#1378): recover redoes the save, which takes it out of the queue.
@@ -3850,6 +3850,7 @@ export class Runner {
       // One set to run on that computer goes back in the line, which starts it once it is signed in to there.
       out = outcome({ ...end, account: pick && 'resetAt' in pick ? 'all-limited' : pick || bound || lost?.elsewhere ? 'ready' : null });
     }
+    if (!turn?.offset) this.queue.giveBack(ticketId, !this.queue.size(ticketId), true); // no line from claude: its session may lack the batch. First of what waits, or held, which starts no turn (#3159)
     const says: LostTurn = { who: this.store.getUser(turn?.person ?? -1)?.name ?? 'This person', key: turn?.account === API_ACCOUNT, at, lost };
     const next = pick && !('resetAt' in pick) ? pick : null;
     if (out.kind === 'switch-account' && out.retry && (next || bound || lost?.elsewhere)) {

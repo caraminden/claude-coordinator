@@ -129,7 +129,7 @@ export class HeldMail {
     this.d.emit(ticketId, 'note', { text: `${by} unsealed this minion.` });
     if (!quiet && !this.d.isRunning(ticketId)) {
       this.d.dropDisabled(ticketId); // so the count below says only what follows (#1509)
-      const n = this.heldCount(ticketId);
+      const n = this.d.queue.heldMail(ticketId).filter((m) => !m.rerun).length; // a cut-off turn's own message wasn't left while sealed (#3159)
       const held = n ? `${n === 1 ? 'The message' : `The ${n} messages`} left for you while you were sealed ${n === 1 ? 'follows' : 'follow'}.` : 'Nothing was left for you while you were sealed.';
       // Queued before the state clears (#1378): a crash between the two leaves a turn to start, not held mail nothing releases.
       this.d.send(ticketId, author, `${author === by ? 'Unsealed' : `${by} unsealed`} you. ${held} Pick up where you left off.`, [], { quick: false, ...(author === by ? { go: true as const } : {}) });

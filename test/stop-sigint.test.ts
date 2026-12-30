@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -138,4 +138,15 @@ test('a second Stop does not push the SIGKILL out', async () => {
   clock.advance(stopKillMs - stopGraceMs - 700);
   assert.deepEqual(sent, ['SIGINT', 'SIGTERM', 'SIGKILL']);
   await ended(id);
+});
+
+test('a turn that left an empty exit.json ends as one that was killed', async () => {
+  const id = await started('plain');
+  const { dir } = store.getSetting<{ dir: string }>(`turn:${id}`)!;
+  const { wrapper } = JSON.parse(readFileSync(join(dir, 'pid.json'), 'utf8'));
+  process.kill(wrapper, 'SIGKILL');
+  writeFileSync(join(dir, 'exit.json'), '');
+  await until('the turn to end', () => !runner.isRunning(id));
+  assert.ok(store.listEvents(id).some((e) => e.kind === 'note' && e.data.includes('killed')));
+  runner.stop(id);
 });

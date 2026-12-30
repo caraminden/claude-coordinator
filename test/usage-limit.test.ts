@@ -525,6 +525,30 @@ test('a restart after a switch to the next account, before its resume starts, st
   }
 });
 
+test('a Stop while the limited turn is still being saved calls off its move to the next account', async () => {
+  const pat = store.findUser('name', 'Pat')!;
+  accountsFor(pat.id, 'ok');
+  const save = Promise.withResolvers<void>();
+  const saveSession = runner.saveSession;
+  runner.saveSession = async () => save.promise;
+  try {
+    const id = minion();
+    const before = turnsRun();
+    setRelease(LIMIT);
+    runner.send(id, 'Pat', 'go');
+    await until('the switch to account 2', () => events(id, 'note').some((n) => n.includes('Carrying on with two@x')) && !runner.isRunning(id));
+    assert.equal(runner.stop(id), true);
+    save.resolve();
+    await until('the lane to be free', () => !runner.busy(id));
+    assert.equal(turnsRun(), before + 1, 'no turn on account 2');
+    assert.equal(store.getTicket(id)!.status, 'idle', 'as a stop during its turn');
+  } finally {
+    save.resolve();
+    runner.saveSession = saveSession;
+    noAccounts();
+  }
+});
+
 test('accounts that keep hitting the limit stop switching after RETRIES.switch.cap in a row and wait out the limit (#1379)', async () => {
   const pat = store.findUser('name', 'Pat')!;
   const s = accountsFor(pat.id, LIMIT);
@@ -673,6 +697,22 @@ test("the server's own login expiring with no other account says how to sign in 
     assert.equal(notes.length, 1);
     assert.match(notes[0], /To carry on, sign in again by running `[^`]*claude auth login` in a terminal on .+, then send a message\./);
     assert.equal(store.getTicket(id)!.status, 'error');
+  } finally {
+    c.done();
+  }
+});
+
+test('a turn whose sign-in dies before claude says a word moves accounts with its message (#3159)', async () => {
+  const c = linkedRunner([{ n: 1 }, { n: 2 }], { 1: 'ok', 2: `stderr:${AUTH}` }, 2);
+  try {
+    const id = minion();
+    const before = turnsRun();
+    runner.send(id, c.who.name, 'the unheard message');
+    await until('the turn on account 1', () => turnsRun() === before + 2 && !runner.isRunning(id) && !runner.busy(id));
+    assert.ok(c.ran.includes(2), 'it began on account 2');
+    assert.equal(c.ran.at(-1), 1);
+    assert.match(lines(prompts).at(-1)!, /the unheard message/);
+    assert.equal(store.getTicket(id)!.status, 'idle');
   } finally {
     c.done();
   }

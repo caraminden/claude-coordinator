@@ -32,6 +32,7 @@ writeFileSync(
 const { appendFileSync, existsSync } = require('node:fs');
 require('node:readline').createInterface({ input: process.stdin }).once('line', (input) => {
   appendFileSync(${JSON.stringify(prompts)}, process.env.TEST_MINION + ' ' + input + '\\n');
+  if (input.includes('says nothing') && !input.includes('was killed')) return setInterval(() => {}, 1000);
   console.log(JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'working' }] } }));
   if (input.includes('crash')) {
     console.error('TypeError: something inside claude broke');
@@ -133,6 +134,24 @@ test('a turn whose wrapper is SIGKILLed is resumed by the server, with one chat 
   assert.equal(pushes.length, 0, 'nobody is pushed for a kill the server absorbed');
   assert.equal(promptsOf('queued behind it').length, 1, 'the queued message rode in the resume, not a turn of its own');
 });
+
+for (const behind of ['', 'queued', 'steered']) {
+  test(`a turn killed before claude says a word is resumed with its message, which its session may lack${behind && `, ahead of the one ${behind} behind it`}`, async () => {
+    const id = minion();
+    runner.send(id, 'Cara', 'says nothing');
+    await until('claude to have its prompt', () => turnsOf(id) === 1 && existsSync(join(runner['turns'].get(id)!.dir, 'pid.json')));
+    const { dir } = runner['turns'].get(id)!;
+    if (behind) runner.send(id, 'Cara', 'sent after', [], {}, behind === 'steered');
+    if (behind === 'steered') await until('claude to be passed the steer', () => existsSync(join(dir, 'steer.sent')) && readFileSync(join(dir, 'steer.sent'), 'utf8') !== '0');
+    const { wrapper, claude } = JSON.parse(readFileSync(join(dir, 'pid.json'), 'utf8'));
+    for (const pid of [wrapper, -claude]) process.kill(pid, 'SIGKILL');
+    await until('the resume to finish', () => turnsOf(id) === 2 && !runner.isRunning(id) && !runner.busy(id));
+    const [resume] = promptsOf('was killed').filter((l) => l.startsWith(`${id} `));
+    assert.match(resume, /was killed[\s\S]*says nothing/);
+    if (behind) assert.match(resume, /says nothing[\s\S]*sent after/);
+    assert.equal(store.getTicket(id)!.status, 'idle');
+  });
+}
 
 test('a second kill in a row stops with the error and one push, and is not resumed again', async () => {
   pushes.length = 0;

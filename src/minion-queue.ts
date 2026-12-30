@@ -153,7 +153,8 @@ export class MinionQueue {
     const r = this.get(id);
     const rides = this.riding(id, paid, r);
     const stay = r.refused?.filter((m) => !rides.includes(m));
-    const batch = [...(r.msgs ?? []), ...(r.held ?? []), ...rides];
+    const held = r.held ?? [];
+    const batch = [...held.filter((m) => m.rerun), ...(r.msgs ?? []), ...held.filter((m) => !m.rerun), ...rides]; // a cut-off turn's came before the rest
     if (!batch.length && !r.owed && !r.coldAt) return [];
     this.edit(id, (r) => {
       r.taken = [...(r.taken ?? []), ...batch];
@@ -178,10 +179,10 @@ export class MinionQueue {
   giveBack(id: number, held = false, rerun = false): QueuedMessage[] {
     const taken = this.get(id).taken ?? [];
     if (!taken.length) return [];
-    const back = taken.filter((m) => !m.refused);
+    const back = taken.filter((m) => !m.refused).map((m) => (rerun ? { ...m, rerun: true as const } : m));
     this.edit(id, (r) => {
       if (held) r.held = [...back, ...(r.held ?? [])];
-      else r.msgs = [...(rerun ? back.map((m) => ({ ...m, rerun: true as const })) : back), ...(r.msgs ?? [])];
+      else r.msgs = [...back, ...(r.msgs ?? [])];
       r.refused = [...taken.filter((m) => m.refused), ...(r.refused ?? [])].sort(written);
       delete r.taken;
     });

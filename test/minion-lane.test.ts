@@ -572,3 +572,24 @@ test('Stop while a restore holds up a kill resume, a fresh start or a dismissal 
   assert.equal(shipped.view(r).closing, false);
   assert.equal(turnsRun(), 0);
 });
+
+for (const waiting of [true, false]) {
+  test(`a Stop while the finished turn is still being saved ${waiting ? 'drops the message waiting behind it' : 'has nothing to stop when no message waits'}`, async () => {
+    reset();
+    const r = makeRunner();
+    const save = heldSaves(r);
+    const { id } = minion();
+    writeFileSync(go, '');
+    r.send(id, 'Cara', 'one');
+    await until('the turn to end and start saving', () => save.saves() === 1);
+    if (waiting) r.send(id, 'Cara', 'two');
+    assert.equal(r.stop(id), waiting);
+    const notes = store.listEvents(id).filter((e) => e.kind === 'note' && e.data.includes('Stopped by user.'));
+    assert.equal(notes.length, waiting ? 1 : 0);
+    r.send(id, 'Cara', 'three, after the stop');
+    save.open();
+    await until('the message sent after the stop to run', () => lines(prompts).some((l) => l.includes('three')) && !r.isRunning(id) && !r.busy(id));
+    assert.equal(turnsRun(), 2);
+    assert.doesNotMatch(lines(prompts).join(''), /two/);
+  });
+}

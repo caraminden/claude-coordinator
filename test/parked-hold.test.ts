@@ -166,7 +166,7 @@ test('a start_after minion holds messages, and its start delivers them after its
 });
 
 test("through the server: Unpark, the Taskmaster's unpark option, and update_ticket state null", async () => {
-  const { call: asMe, as, stop } = await bootServer({ root: join(root, 'server') });
+  const { call: asMe, as, stop } = await bootServer({ root: join(root, 'server'), env: { CLAUDE_BIN: fake } }); // one that hears its brief: an unheard one is held too (#3159)
   try {
     const auth = new Auth(PASSWORD, SECRET);
     // bootServer's client, which asks a read again on the front's "try again" 503 as the page does (#2012): this

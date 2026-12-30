@@ -262,6 +262,7 @@ const wait = setInterval(() => {
   clearInterval(wait);
   appendFileSync(${JSON.stringify(prompts)}, input);
   const result = process.env.FAKE_RESULT ?? readFileSync(${JSON.stringify(release)}, 'utf8');
+  if (result.startsWith('stderr:')) return process.stderr.write(result.slice(7) + '\\n', () => process.exit(1)); // dies before its first line
   console.log(JSON.stringify({ type: 'system', subtype: 'init', model: 'm-main' }));
   const reply = existsSync(${JSON.stringify(release + '.reply')}) ? [{ type: 'text', text: readFileSync(${JSON.stringify(release + '.reply')}, 'utf8') }] : [];
   console.log(JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: reply, usage: { input_tokens: 5, cache_read_input_tokens: 120000, cache_creation_input_tokens: 2000 } } }));

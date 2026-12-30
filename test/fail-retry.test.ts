@@ -42,6 +42,7 @@ const wait = setInterval(() => {
   }
   // "once:<words>": these words this turn, "ok" for the next.
   if (result.startsWith('once:')) { result = result.slice(5); writeFileSync(${JSON.stringify(release)}, 'ok'); }
+  if (result === 'mute') process.exit(1); // dies without a word
   console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: result !== 'ok', result }));
   process.exit(result === 'ok' ? 0 : 1);
 }, 20);
@@ -142,6 +143,19 @@ test("a turn one of Claude's safeguards stopped is told in one line, counted, an
   assert.deepEqual([store.getTicket(id)!.state, store.getTicket(id)!.note], [null, null]);
 });
 
+test('a message no turn heard goes ahead of the one sent after it, once the retry has failed too', async () => {
+  setRelease('mute');
+  const id = minion();
+  const before = turnsRun();
+  runner.send(id, 'Cara', 'the unheard message');
+  await until('the retry to fail', () => turnsRun() === before + 2 && !runner.isRunning(id) && !runner.busy(id));
+  assert.equal(store.getTicket(id)!.status, 'error');
+  setRelease('ok');
+  runner.send(id, 'Cara', 'no, do this instead');
+  await until('the next turn', () => turnsRun() === before + 3 && !runner.isRunning(id) && !runner.busy(id));
+  assert.match(lastPrompt(), /the unheard message[\s\S]*no, do this instead/);
+});
+
 test('a turn a safeguard moved to another model says so and ends as a finished one (#2815)', async () => {
   const id = minion();
   setRelease(recorded('switch'));
@@ -160,6 +174,16 @@ test('a turn a safeguard moved to another model says so and ends as a finished o
     [['switched', 'cyber', 'claude-opus-5-6', 'claude-opus-4-8']],
   );
   assert.equal(pushes.filter((p) => p.ticket === id).length, 0);
+});
+
+test('a turn that fails before claude says a word is retried with its message, which its session may lack', async () => {
+  setRelease('once:mute');
+  const id = minion();
+  const before = turnsRun();
+  runner.send(id, 'Cara', 'the unheard message');
+  await until('the retry to finish', () => turnsRun() === before + 2 && !runner.isRunning(id) && !runner.busy(id));
+  assert.match(lastPrompt(), /the unheard message/);
+  assert.equal(store.getTicket(id)!.status, 'idle');
 });
 
 test("a second failure in a row stops, stays in error and wakes the owner's Taskmaster once", async () => {

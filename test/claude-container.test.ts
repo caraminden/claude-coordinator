@@ -359,7 +359,8 @@ test('a container turn whose wrapper process is gone and whose heartbeat stopped
   const id = newTicket();
   const r = runner(inContainer);
   r.killStarved = async () => ({ starved: false, why: '' });
-  r.send(id, 'Josh', `hold ${join(root, 'never')}`);
+  const release = join(root, 'release-gone');
+  r.send(id, 'Josh', `hold ${release}`);
   const turn = () => store.getSetting<{ dir?: string }>(`turn:${id}`)?.dir;
   await until('the wrapper has said its pid', () => !!turn() && existsSync(join(turn()!, 'pid.json')));
   const dir = turn()!;
@@ -374,7 +375,8 @@ test('a container turn whose wrapper process is gone and whose heartbeat stopped
     notes(id).some((e) => /killed before it finished[\s\S]*its container was killed/.test(e)),
     'named as killed',
   );
-  // A first kill is resumed by the server (#1364); the resume's prompt has no hold, so it ends well.
+  // A first kill is resumed by the server (#1364), with the message this claude said nothing to (#3159): let go of its hold, it ends well.
+  writeFileSync(release, '');
   await until('the resume ends', () => status(id) === 'idle' && !r.isRunning(id) && !r.killWait(id));
   assert.deepEqual(errors(id), []);
 });

@@ -65,12 +65,16 @@ export const owedWhy = (store: Pick<Store, 'eventsOfKinds'>, ticketId: number): 
     .map((o) => o.why)
     .join('; ') || null;
 
+/** How the minion says a step isn't owed any more, or '' when it owes none: the card is answered, so settling it takes `done`. */
+export function owedHint(store: Pick<Store, 'eventsOfKinds'>, ticketId: number): string {
+  const ids = [...new Set(owedSteps(store, ticketId).map((o) => o.card))].join(', ');
+  return ids && ` If the step is done or no longer wanted, call settle_question with question_id (${ids}) and done: one line on who said so.`;
+}
+
 /** hand_off_land's refusal: a clean ship would close the minion over these. */
 export function owedRefusal(store: Pick<Store, 'eventsOfKinds'>, ticketId: number): string | null {
-  const owed = owedSteps(store, ticketId);
-  if (!owed.length) return null;
-  const ids = [...new Set(owed.map((o) => o.card))].join(', ');
-  return `${owed.map((o) => o.why).join('; ')}, and this ship would close you over it. Hand it off again with stay_open: true and waiting_on naming the step: you are woken once it is live. If it is done or no longer wanted, first call settle_question with question_id (${ids}) and done: one line on who said so`;
+  const why = owedWhy(store, ticketId);
+  return why && `${why}, and this ship would close you over it. Hand it off again with stay_open: true and waiting_on naming the step: you are woken once it is live.${owedHint(store, ticketId)}`;
 }
 
 /** settle_question's `done`: the minion says an owed card's steps are done or no longer wanted, and who said so. Shown in the chat. */
@@ -78,7 +82,7 @@ export function stepDone(app: { store: Store; runner: { emit(id: number, kind: s
   const note = str(said, 'done', 300);
   const owed = owedSteps(app.store, ticketId);
   const want = String(cardId ?? '').trim();
-  const event = Number(/[?&]e=(\d+)/.exec(want)?.[1] ?? NaN);
+  const event = Number(/(?:[?&]e=|^)(\d+)(?!\w)/.exec(want)?.[1] ?? NaN);
   const mine = owed.filter((o) => o.card === want || o.event === event);
   if (!mine.length) throw new HttpError(404, `No card with that id owes a step.${owed.length ? ` Owed: ${owed.map((o) => `${o.card} ("${o.what}")`).join('; ')}` : ' None of yours does.'}`);
   const row = app.store.eventsOfKinds(ticketId, ['question'], mine[0].event - 1)[0];

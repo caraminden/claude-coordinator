@@ -134,7 +134,7 @@ export const SETTLE_QUESTION = {
     type: 'object',
     properties: {
       question_id: { type: 'string', description: "The card's id (from ask_question, propose_plan or edit_instructions), or its link; needed for a plan-type card; leave out only when one question card is open" },
-      done: { type: 'string', maxLength: 300, description: 'For an answered card whose step by hand is owed (Doing it now, Later): who said it is done or not wanted, once all its steps are' },
+      done: { type: 'string', maxLength: 300, description: "For a card that ended with a step by hand still owed (Doing it now, Later, Something's off): who said it is done or not wanted, once all its steps are" },
     },
   },
 };

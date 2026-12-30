@@ -165,6 +165,9 @@ test('a steps card that ended with something off keeps it open, and so does a se
   byHand(two, 'q1', 'Google setup', 'Doing it now');
   byHand(two, 'q2', 'Reboot', 'Done', ['Done', 'Later']);
   assert.match(String(runner.keptOpen(two, true)), /Google setup/);
+  store.updateTicket(two, { state: 'complete' });
+  store.markSeen('Cara', two);
+  assert.equal(runner.closeIfSeen(two, 'Cara'), false, 'read, but a step is still owed');
 });
 
 test('a person who wrote after the deploy keeps it open, and its state is cleared', () => {

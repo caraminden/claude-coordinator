@@ -6,7 +6,7 @@ import { type CardQuestion, choicesDoc, cleanQuestions, type SecretAsk, secretAs
 import { azureSpeech } from '../azure-speech.ts';
 import { CARD_STOP, money, SPLIT, splitCeiling, START, startHoldKey } from '../minion-budget.ts';
 import { bookSpend, parseSpend } from '../outside-spend.ts';
-import { stepDone } from '../owed-steps.ts';
+import { owedHint, stepDone } from '../owed-steps.ts';
 import { existsSync } from 'node:fs';
 import { isAbsolute, join, sep } from 'node:path';
 import { cleanPluginPicks, lines } from '../approvals.ts';
@@ -1841,7 +1841,7 @@ export const ticketRoutes: Route[] = [
       const reason = typeof body.reason === 'string' && body.reason.trim() ? str(body.reason.trim(), 'Reason', 500) : null;
       // A state ready is cleared rather than refused (#480): a finished minion sets it by habit before close_self.
       const kept = runner.keptOpen(id, true);
-      if (kept) throw new HttpError(409, `Not dismissed: ${kept}. Leave the minion open for them; if nothing is left for people (the card was answered in the chat, or there is nothing to try), settle the card or clear the state first. If it stays open, say why in your reply`);
+      if (kept) throw new HttpError(409, `Not dismissed: ${kept}. Leave the minion open for them; if nothing is left for people (the card was answered in the chat, or there is nothing to try), settle the card or clear the state first. If it stays open, say why in your reply.${owedHint(app.store, id)}`);
       const cleared = app.store.getTicket(id)!.state === 'ready';
       // Checked before the close, written after it: a refused one leaves no word.
       if (body.as != null) app.store.props.check(ticket.project_id, { closedAs: body.as });

@@ -515,6 +515,7 @@ test('hand_off_land comes back while a step by hand is owed, and goes through wi
 
   const done = await minion();
   answered(done.id, 'Google setup', 'Later');
+  assert.match((await srv.as({ token: agentToken(srv.data, done.id) })(`/api/tickets/${done.id}/close`, {})).data.error, /settle_question with question_id \(hand\d+\) and done/, 'close_self says how too');
   assert.equal((await settle(done, { questionId: `hand${done.id}`, done: '' })).status, 400, 'it says who said so');
   assert.equal((await settle(done, { questionId: 'nope', done: 'Cara: done' })).status, 404);
   assert.equal((await settle(done, { questionId: `hand${done.id}`, done: 'Cara, 11:20: the secret is saved' })).status, 200);

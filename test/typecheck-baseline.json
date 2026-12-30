@@ -35,7 +35,6 @@
   "src/db/read-warm.ts": [0, 1],
   "src/db/releases.ts": [0, 8],
   "src/db/schemes.ts": [0, 2],
-  "src/db/slow-moments.ts": [0, 1],
   "src/db/turns.ts": [0, 6],
   "src/db/views.ts": [0, 1],
   "src/http.ts": [0, 1],

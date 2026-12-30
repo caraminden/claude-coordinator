@@ -272,6 +272,8 @@ test("a ship's page is a button where it can be, else its name", () => {
   assert.deepEqual(pageLink('Releases', own), { label: 'Releases', href: '#/p/2/releases' });
   assert.deepEqual(pageLink('Home', own), { label: 'Home', href: '#/' });
   assert.deepEqual(pageLink('a minion with a card', own), { label: 'a minion with a card', href: null });
+  assert.deepEqual(pageLink('fast mode', own), { label: 'fast mode', href: '#/p/2/approvals' }, 'a named part');
+  assert.deepEqual(pageLink('Windows screen', own), { label: 'Windows screen', href: null }, "which computer isn't known");
   assert.equal(pageLink('', own), null);
   assert.deepEqual(pageLink('Today', { ...own, name: 'Mandate', kind: 'contraption', link: '/apps/mandate/' }), { label: 'Today', href: '/apps/mandate/' });
 });

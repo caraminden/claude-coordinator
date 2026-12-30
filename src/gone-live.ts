@@ -5,7 +5,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { Store } from './db.ts';
 import type { LiveCard, LiveFailure, LiveItem, LiveWords } from '../public/types/live-card.d.ts';
 import type { ShipWordsRow } from './ship-words.ts';
-import { findParts } from './show-parts.ts';
+import { PARTS } from './show-parts.ts';
 
 /** How long after a deployment went live its words may still be marked shipped: a landing writes them within minutes, a pull request once GitHub is asked. */
 const LATE = { ship: 5 * 60_000, pr: 90 * 60_000 };
@@ -58,12 +58,14 @@ const PAGES: [RegExp, string][] = [
   [/\bsettings\b/i, '/settings'],
 ];
 
+const bare = (s: string) => s.toLowerCase().replace(/^the /, '').trim();
+
 /** The page a ship named, as a button: a page of Citadel's, a route inside the app, or the app itself. */
 export function pageLink(page: string, r: Pick<Row, 'project_id' | 'name' | 'kind' | 'link'>): LiveWords['page'] {
   if (r.kind === OWN) {
     if (!page) return null;
     if (page.startsWith('#/')) return { label: 'its page', href: page };
-    const path = PAGES.find(([re]) => re.test(page))?.[1] ?? findParts(page).find((p) => p.page.startsWith('/'))?.page;
+    const path = PAGES.find(([re]) => re.test(page))?.[1] ?? PARTS.find((p) => /^\/[^{]*$/.test(p.page) && bare(p.label) === bare(page))?.page;
     return { label: page, href: /^home\b/i.test(page) ? '#/' : path ? `#/p/${r.project_id}${path}` : null };
   }
   const label = page && !/^[#/]/.test(page) ? page : r.name;

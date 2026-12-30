@@ -148,6 +148,24 @@ test('the box fits its text when its width changes, and when it is first shown',
   assert.equal(await page.eval('box.textarea.clientHeight'), tall);
 });
 
+test('the box is no line taller than its text, which its own scrollbar must not narrow while it is measured', { skip }, async () => {
+  const page = await open();
+  const extra = await page.eval<number[]>(`settle().then(() => Array.from({ length: 60 }, (_, n) => {
+    const t = box.textarea;
+    box.value = '';
+    box.value = 'words '.repeat(n + 10);
+    const height = t.clientHeight;
+    const real = t.cloneNode();
+    Object.assign(real.style, { height: '0', overflowY: 'hidden', flex: 'none', width: t.offsetWidth + 'px', position: 'absolute' });
+    real.value = t.value;
+    t.after(real);
+    const over = height - Math.max(real.scrollHeight, 32);
+    real.remove();
+    return over;
+  }).filter((over) => over > 2))`);
+  assert.deepEqual(extra, []);
+});
+
 test('a long unbroken word in an error or a chip wraps on a phone', { skip }, async () => {
   const page = await open(390);
   await page.eval(`chat.load([{ ask: 'go', events: [{ type: 'error', data: { code: 'failed', message: '/a/long/path'.repeat(30) } }] }]); settle()`);

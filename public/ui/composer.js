@@ -87,9 +87,11 @@ export function fitHeight(box) {
   // and keep a chat that was at its end there, so the growing box doesn't cover the last message.
   const scrolled = /** @type {Element[]} */ ([document.scrollingElement, box.closest('.chat')].filter(Boolean)).map((el) => /** @type {[Element, number, boolean]} */ ([el, el.scrollTop, el.scrollTop >= el.scrollHeight - el.clientHeight - 2]));
   box.style.height = 'auto';
+  box.style.overflowY = 'hidden'; // a scrollbar here would narrow the text it measures
   // Not laid out (a collapsed panel, or a phone's drawer still tucked away): keep the CSS height.
   if (!box.scrollHeight) box.style.height = '';
   else box.style.height = `${box.scrollHeight + box.offsetHeight - box.clientHeight}px`;
+  box.style.overflowY = '';
   for (const [el, top, atEnd] of scrolled) el.scrollTop = atEnd ? el.scrollHeight : top;
 }
 

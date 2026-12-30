@@ -191,8 +191,8 @@ for (const [label, size] of [
     await page.eval(`document.querySelector('#log .qcard .opt').click(); document.querySelector('#log .qcard .qsend').click()`);
     await waitFor(page, 'the answer', `document.querySelector('#log .qcard').classList.contains('answered')`);
     await quiet(page, c);
-    // Asked two frames later: a line that has just landed is followed on the next frame.
-    await settles(page, 'the end of the chat', `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(${toEnd} < 60))))`);
+    // Its rest, not every frame: a line that has just landed is followed a frame or two later.
+    await waitFor(page, 'the end of the chat', `${toEnd} < 60`);
     await shoot(page, `far-answer-${label}`);
   });
 }

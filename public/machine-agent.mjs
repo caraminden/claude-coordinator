@@ -2280,7 +2280,7 @@ export class JobRunner {
         if (id) this.jobs.delete(id);
         this.log(`${what} deleted to make room (${sizeText(size)})`);
       }
-      if (this.stuck.size === before) return true;
+      if (this.stuck.size === before && this.block === block) return true;
     }
   }
 

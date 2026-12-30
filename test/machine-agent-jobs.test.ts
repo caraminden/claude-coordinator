@@ -824,6 +824,15 @@ test('a cap lowered while a start adds up is the cap it is held to (#3150)', asy
   assert.deepEqual(left(), ['old', 'older'], 'no room under the new cap even with both gone, so neither goes');
 });
 
+test('a cap lowered during the last delete is the cap a start is held to (#3150)', async () => {
+  const { dir, left } = withCaches({ old: 10_000 }, { old: 1 });
+  const r = runner(block({ dir, max_disk_gb: kb(15) }));
+  await r.ready;
+  Object.defineProperty(r, 'deleting', { get: () => false, set: (on) => on && (r.block = block({ dir, max_disk_gb: kb(2) })) });
+  assert.equal(await r.makeRoom(6000), false);
+  assert.deepEqual(left(), []);
+});
+
 test('a finished folder whose delete was cut off part way is still known, and goes at the next look (#3150)', { skip: process.getuid?.() === 0 && 'root deletes anything' }, async () => {
   const dir = mkdtempSync(join(root, 'part-'));
   const locked = join(dir, '1', 'in', 'z');

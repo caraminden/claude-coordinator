@@ -2,6 +2,7 @@
 // (tools/always-tests.txt): they read every file of the repo, so no map picks them, and they take well under a second.
 // The tests that boot a server stay in host-signals.test.ts, on the map.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -45,6 +46,12 @@ test('every test that starts server.ts itself pins its host signals, skips the d
     .filter((f) => f.endsWith('.ts') && f !== 'host-signals.test.ts' && f !== 'host-signals-guards.test.ts')
     .flatMap((f) => unpinnedStarts(join('test', f), readFileSync(join(REPO, 'test', f), 'utf8')));
   assert.deepEqual(missing, [], "start it with bootServer, or put CITADEL_HOST_SIGNALS: 'fixed', CITADEL_TEST_NO_SYNC: '1' and CITADEL_ZONE: TEST_ZONE in its env");
+});
+
+test('nothing outside test/ turns the database syncs off: not the live server, a deploy, the boot check or a dev copy', () => {
+  // src/db-sync.ts reads the switch; src/previews.ts hands a test server's own on to its previews.
+  const files = execFileSync('git', ['grep', '-liE', 'CITADEL_TEST_NO_SYNC|synchronous *= *(OFF|0)', '--', '.', ':!test', ':!docs', ':!*.json', ':!*.md'], { cwd: REPO, encoding: 'utf8' });
+  assert.deepEqual(files.trim().split('\n'), ['src/db-sync.ts', 'src/previews.ts']);
 });
 
 // #2914 (#2895): the server imports a few public/ modules, and whatever those import loads with them. One that names the real

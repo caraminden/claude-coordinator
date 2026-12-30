@@ -34,7 +34,7 @@ dependency: offer it once, with the test you would write, and leave the call to 
   makes a new mismatch. (Citadel: `bootServer` pins pressure, load, memory and cgroups through
   `src/host-signals.ts`, and hands the server `TEST_ZONE` for its day and hour; a fixture that
   reads the server's day or hour uses `zoneDay()` or `pacificClock(now, srv.zone)`. A test that
-  spawns the server itself sets `CITADEL_HOST_SIGNALS: 'fixed'` and `CITADEL_ZONE: TEST_ZONE`.)
+  spawns the server itself sets `CITADEL_HOST_SIGNALS: 'fixed'`, `CITADEL_TEST_NO_SYNC: '1'` and `CITADEL_ZONE: TEST_ZONE`.)
 - **Its expected value comes from somewhere else**: the rule, the spec, a worked literal. Never
   recompute it the way the code does.
 - **One behaviour per test, named for the behaviour** (`rejects a reply with no body`), not for

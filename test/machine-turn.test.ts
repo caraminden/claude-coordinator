@@ -453,6 +453,19 @@ test("a turn's end is told only once its last checkpoint is home; out of reach i
   }
 });
 
+test("two of a scheme's turns starting at once on one computer have their files brought one after the other", async () => {
+  let inside = 0;
+  let most = 0;
+  const s = await seededWorker(async () => {
+    most = Math.max(most, ++inside);
+    await new Promise(setImmediate);
+    inside--;
+    return { ok: true };
+  });
+  await Promise.all([s.w.bring(s.t), s.w.bring({ ...s.t, dir: '/data/turns/t2' })]);
+  assert.deepEqual([s.ran.length, most], [2, 1]);
+});
+
 test('a checkpoint is made on a commit, when the server asks, and every couple of minutes, and not otherwise', async () => {
   const s = await seededWorker(() => ({ ok: true }));
   const tick = async () => {

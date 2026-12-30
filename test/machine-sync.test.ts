@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFile, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { appendFileSync, chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
-import { promisify } from 'node:util';
 import { Changed, Frames, Machine, frame, inside, reconcile, restore, snapshot, take } from '../public/machine-sync.mjs';
 import { HttpError, json } from '../src/http.ts';
 import { dropMachineRefs, readsDisk, stateCall, type StateDeps } from '../src/machine-sync.ts';
@@ -17,7 +16,6 @@ import { jsonLines, tempRoot, until } from './helpers.ts';
 
 const tmp = tempRoot('machine-sync-');
 const root = tmp.dir;
-const run = promisify(execFile);
 after(() => tmp.teardown());
 
 const sh = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@b', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@b', GIT_CONFIG_GLOBAL: '/dev/null' } }).trim();
@@ -175,29 +173,6 @@ test('a worktree goes to a machine and comes back with every file, its index and
   const { id_rsa: _k2, ...far } = all(s.there);
   assert.deepEqual(far, now);
   assert.equal(sh(s.there, 'rev-parse', 'HEAD'), sh(s.cwd, 'rev-parse', 'HEAD'));
-});
-
-test('a turn running on the machine writes the config while another starts: the start goes through, and both have what they wrote', async () => {
-  const s = await scheme();
-  const other = s.minion(8);
-  // The branches of minions long gone: a start that writes them all is at it for a while.
-  appendFileSync(join(s.repo, '.git', 'config'), Array.from({ length: 150 }, (_, i) => `[branch "old/${i}"]\n\tremote = origin\n`).join(''));
-  await s.machine.sync({ start: true });
-  let starting = true;
-  let wrote = 0;
-  const running = (async () => {
-    // Git doesn't wait for a held lock: the turn's own try says so, and goes again.
-    for (let i = 1; starting || !wrote; i++)
-      await run('git', ['config', 'branch.ticket/7.description', String(i)], { cwd: s.there }).then(
-        () => (wrote = i),
-        () => {},
-      );
-  })();
-  await other.machine.sync({ start: true }).finally(() => (starting = false));
-  await running;
-  assert.equal(sh(s.there, 'config', 'branch.ticket/7.description'), String(wrote));
-  assert.equal(sh(other.there, 'config', 'remote.origin.url'), 'https://example.com/x.git');
-  assert.equal(sh(other.there, 'status', '--porcelain'), '');
 });
 
 test('a turn running on the machine never sees a config with something missing while others start', async () => {

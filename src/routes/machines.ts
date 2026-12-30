@@ -29,7 +29,7 @@ import { hostReach, startedLine } from '../host-reach.ts';
 import { cleanCaps, isRole, ROLE_NAMES, ROLES, type Role, type RoleRow, roleCannot } from '../machine-roles.ts';
 import { endPauseIn, PC_PAUSES, pausedRoles, pausesOver, setPaused, unpause, type PcPauseFor } from '../machine-pause.ts';
 import { KIT_FILE } from '../front.ts';
-import { HttpError, json, publicOrigin, ownWrites, readJson, str, type App, type Ctx, type Route } from '../http.ts';
+import { HttpError, json, nameTaken, publicOrigin, ownWrites, readJson, str, type App, type Ctx, type Route } from '../http.ts';
 import { uploadsDir } from './files.ts';
 import { ensureCoordinatorFor } from './projects.ts';
 import { pickFor } from '../../public/model-table.js';
@@ -1100,8 +1100,8 @@ export const machineRoutes: Route[] = [
       try {
         // The real hash goes in once the id (part of the token) is known.
         machine = app.store.createMachine(name, '', session.name, session.uid);
-      } catch {
-        throw new HttpError(409, 'A machine with that name already exists');
+      } catch (err) {
+        throw nameTaken(err, 'A machine with that name already exists');
       }
       const token = app.machines.issueToken(machine.id);
       if (body.always_on === false) app.store.updateMachine(machine.id, { always_on: 0 });

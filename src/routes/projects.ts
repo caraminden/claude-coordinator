@@ -64,7 +64,7 @@ import { shipUnfixed } from '../ship-unfixed.ts';
 import { holdView } from './ship-hold.ts';
 import { spokenText } from '../chat-reads.ts';
 import { createMinion, minionHits } from '../minion-create.ts';
-import { afterAllWrites, HttpError, json, jsonText, oneOf, ownWrites, readJson, send, str, ticketView, writes, type App, type Ctx, type Route } from '../http.ts';
+import { afterAllWrites, HttpError, json, jsonText, nameTaken, oneOf, ownWrites, readJson, send, str, ticketView, writes, type App, type Ctx, type Route } from '../http.ts';
 
 // The coordinator only reads and calls its MCP tools; the work happens in the tickets it creates.
 /** Each scheme's chains, kept 5 s: every chat open asks for them (#1679). */
@@ -627,8 +627,8 @@ export const projectRoutes: Route[] = [
       let project;
       try {
         project = app.store.createProject(name, upstream, session.uid ?? null);
-      } catch {
-        throw new HttpError(409, 'A scheme with that name already exists');
+      } catch (err) {
+        throw nameTaken(err, 'A scheme with that name already exists');
       }
       if (source !== 'none') {
         const dir = join(projectDir(app.dataDir, project.id), 'repo');

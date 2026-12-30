@@ -149,6 +149,8 @@ export const landedWithin = async (ms: number): Promise<boolean> => {
 };
 /** A write on the server's thread that gave up on a stuck disk (src/db-writer.ts): nothing of it was saved. */
 export class NotSaved extends HttpError {}
+/** Why an insert whose name must be new failed: `taken`, unless the disk refused it (#3080). */
+export const nameTaken = (err: unknown, taken: string) => (err instanceof NotSaved ? err : new HttpError(409, taken));
 /**
  * `f`, one write on the server's thread that nobody would ask for again (a ship landed, a machine connected): run now, and
  * if a stuck disk refuses it, again once the queue has moved, off the event loop. All of `f` runs again, so it holds that
@@ -185,7 +187,8 @@ const held = new WeakSet<ServerResponse>();
 export function send(res: ServerResponse, status: number, headers: Record<string, string>, body: string | Buffer) {
   if (held.has(res)) return;
   // A read only notes things (a visit, a first look), so its answer never waits for the disk to take them (#3080).
-  const own = res.req?.method === 'GET' ? null : writes.landed?.();
+  // Nor does a 503, which says nothing was done: it waited its 2 s already.
+  const own = res.req?.method === 'GET' || status === 503 ? null : writes.landed?.();
   const req = writes.request.getStore();
   if (req) req.done = true;
   if (own) {

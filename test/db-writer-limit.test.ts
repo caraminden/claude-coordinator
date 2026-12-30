@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { after, test } from 'node:test';
 import { SERVING_DRAIN_MS, writeOffThread, type Writer } from '../src/db-writer.ts';
 import { Store } from '../src/db.ts';
-import { HttpError, json, ownWrites, untilSaved, writes } from '../src/http.ts';
+import { HttpError, json, nameTaken, ownWrites, untilSaved, writes } from '../src/http.ts';
 import { until } from './wait.ts';
 
 // #3080: once the server answers people, a write on its thread that can't be made gives up in about 2 s, says so, and
@@ -96,11 +96,18 @@ test('shutting down, a write waits the queue out again, even right after one was
 
 test('an answer whose saves are still queued when its wait ends says so, never OK, and they are saved after', async () => {
   const { store, w } = open(300);
+  w.serving();
   const server = createServer((req, res) =>
     writes.request.run({ seq: 0 }, async () => {
       try {
         store.setSetting(req.url!, 'sent');
         if (req.url === '/reads-back') await ownWrites();
+        if (req.url === '/create')
+          try {
+            store.createProject('new', null);
+          } catch (e) {
+            throw nameTaken(e, 'A scheme with that name already exists');
+          }
         json(res, 200, { ok: true });
       } catch (e) {
         json(res, (e as HttpError).status, { error: (e as Error).message });
@@ -114,6 +121,10 @@ test('an answer whose saves are still queued when its wait ends says so, never O
     const res = await fetch(`${url}/plain`, { method: 'POST' });
     assert.equal(res.status, 500);
     assert.match(((await res.json()) as { error: string }).error, /^Not saved yet: .*It may still go through/);
+    // A refusal goes out at once, with its own reason, though a save the request made first is still queued.
+    const refused = await fetch(`${url}/create`, { method: 'POST' });
+    assert.equal(refused.status, 503);
+    assert.match(((await refused.json()) as { error: string }).error, /^Not saved: the disk is slow/);
     // One with more to do once its rows are saved waits on, and does it.
     const landed = writes.landed!;
     let waits = 0;
@@ -129,6 +140,7 @@ test('an answer whose saves are still queued when its wait ends says so, never O
   await until('both are saved', () => !w.queued());
   assert.equal(store.getSetting('/plain'), 'sent');
   assert.equal(store.getSetting('/reads-back'), 'sent');
+  assert.equal(nameTaken(new Error('UNIQUE constraint failed'), 'taken').status, 409);
 });
 
 test("a write nobody would ask for again waits a stuck disk out off the server's thread, and is made once", async () => {

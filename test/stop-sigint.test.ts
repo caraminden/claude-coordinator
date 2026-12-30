@@ -7,6 +7,7 @@ import { Store } from '../src/db.ts';
 import { Runner } from '../src/runner.ts';
 import { stopTurns, testPins } from './helpers.ts';
 import { FakeClock } from './fake-clock.ts';
+import { holds } from './holds.ts';
 import { until } from './wait.ts';
 testPins();
 
@@ -175,12 +176,34 @@ for (const how of ['stopped', 'paused'] as const) {
     old.detachAll();
     const { r: next, itsClock } = server();
     next.recover();
-    assert.equal(next.isRunning(id), true, 'claude outlived the server');
+    const live = next['turns'].get(id);
+    assert.ok(live, 'claude outlived the server');
     await until('the grace and the kill to be set again', () => itsClock.pending().length === 2);
     itsClock.advance(stopGraceMs);
-    await until('the turn to end', () => !next.isRunning(id));
-    next.stop(id); // a paused turn's place in the line
-    assert.equal(store.getTicket(id)!.status, 'idle');
+    await until('the turn to end', () => next['turns'].get(id) !== live); // a paused one may already carry on: nothing here is paused
+    next.stop(id);
+    await until('the minion to be idle', () => !next.isRunning(id) && !next.busy(id) && store.getTicket(id)!.status === 'idle');
     next.detachAll();
+  });
+}
+
+for (const where of ['ended while the server was down', 'runs on another computer'] as const) {
+  test(`a stopped turn that ${where} is sent nothing by the next server`, async () => {
+    const old = server().r;
+    const id = await started('plain', old);
+    const { dir } = old['turns'].get(id)!;
+    const { claude } = JSON.parse(readFileSync(join(dir, 'pid.json'), 'utf8'));
+    old.detachAll();
+    store.setSetting(`turn:${id}`, { ...store.getSetting<object>(`turn:${id}`), stopped: true, machine: undefined });
+    if (where === 'runs on another computer') writeFileSync(join(dir, 'machine'), JSON.stringify({ id: 1, name: 'pc', wrapper: [] }));
+    else writeFileSync(join(dir, 'exit.json'), JSON.stringify({ code: 0, signal: null }));
+    const { r: next, itsClock } = server();
+    const signals: string[] = [];
+    next.signal = async (_live, sig) => void signals.push(sig);
+    next.recover();
+    assert.ok(next['turns'].has(id));
+    await holds('nothing is signalled', () => !signals.length && !itsClock.pending().length, { ms: 300 });
+    next.detachAll();
+    process.kill(-claude, 'SIGKILL');
   });
 }

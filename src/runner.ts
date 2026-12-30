@@ -1693,9 +1693,9 @@ export class Runner {
         live.machine?.id ?? (turn.cloud ? CLOUD_PLACE : 0),
       ),
     );
-    if (turn.card || turn.stopped || turn.paused) this.endLive(live, ticketId); // its kill timers went with the last server (#3159)
-    const { where } = runningTurn(live);
-    console.log(`Ticket ${ticketId}: re-attached to its running turn${where ? ` in ${where}` : ''}.`);
+    // A stop's kill timers went with the last server (#3159). One that ended since has none to signal, and one on another computer is its agent's, not back yet.
+    if ((turn.card || ((turn.stopped || turn.paused) && !live.machine)) && !existsSync(join(live.dir, 'exit.json'))) this.endLive(live, ticketId);
+    console.log(`Ticket ${ticketId}: re-attached to its running turn${runningTurn(live).where ? ` in ${runningTurn(live).where}` : ''}.`);
     return true;
   }
 

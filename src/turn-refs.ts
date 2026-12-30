@@ -45,6 +45,7 @@ export class TurnRefs {
       what: cardWhat(kind, data),
       label: cardLabel(kind, data, ticket.project_id),
       href: cardHref(ticket, eventId),
+      ...((data as { hold?: object })?.hold ? { held: true as const } : {}),
       ...((data as { to?: string })?.to ? { to: (data as { to: string }).to } : {}),
       ...((data as { doc?: { path: string } })?.doc ? { doc: (data as { doc: { path: string } }).doc.path } : {}),
       // Only question and plan cards are held under the turn's words (public/thread.js heldCards).

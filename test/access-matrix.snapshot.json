@@ -4899,6 +4899,16 @@
   "m1": "200",
   "m2": "403 A minion may only update itself"
  },
+ "POST /api/tickets/:minion1/ship-card": {
+  "anon": "401 Not logged in",
+  "person": "400 action must be one of: hold, withdraw, lift",
+  "member": "400 action must be one of: hold, withdraw, lift",
+  "outsider": "404 No such minion",
+  "tmA": "400 action must be one of: hold, withdraw, lift",
+  "tmB": "403 Outside this Taskmaster's scheme",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
  "POST /api/tickets/:minion1/ship-now": {
   "anon": "401 Not logged in",
   "person": "409 #1 is not on hold any more",
@@ -6106,6 +6116,16 @@
   "outsider": "403 Only the minion itself can settle its question cards",
   "tmA": "200",
   "tmB": "403 Only the minion itself can settle its question cards",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "POST /api/tickets/:taskmasterA/ship-card": {
+  "anon": "401 Not logged in",
+  "person": "400 action must be one of: hold, withdraw, lift",
+  "member": "400 action must be one of: hold, withdraw, lift",
+  "outsider": "404 No such minion",
+  "tmA": "403 The Taskmaster cannot act on itself",
+  "tmB": "403 Outside this Taskmaster's scheme",
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },

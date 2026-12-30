@@ -120,7 +120,7 @@ const openOff = (path: string) => new Promise<number>((res, rej) => open(path, '
 const fstatOff = (fd: number) => new Promise<Stats>((res, rej) => fstat(fd, (err, st) => (err ? rej(err) : res(st))));
 const readOff = (fd: number, buf: Buffer, at: number) => new Promise<number>((res, rej) => read(fd, buf, 0, buf.length, at, (err, n) => (err ? rej(err) : res(n))));
 /** The chat event kinds that post or settle a card waiting on people (a person's message answers one). */
-const CARD_KINDS = new Set(['question', 'question_more', 'question_step', 'plan', 'approval', 'question_result', 'plan_result', 'approval_result', 'user_message']);
+const CARD_KINDS = new Set(['question', 'question_more', 'question_step', 'question_hold', 'plan', 'approval', 'question_result', 'plan_result', 'approval_result', 'user_message']);
 const EVERYONES = new Set(['question', 'plan', 'approval']);
 
 export type Broadcast = (msg: object) => void;

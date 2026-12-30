@@ -15,6 +15,12 @@
  "src/backup.ts": {
   "serveBackup": ["owed",1,"the newest LINES rows with text of the Taskmaster chat, but a long run without text is read through to find them"]
  },
+ "src/routes/card-hold.ts": {
+  "noCard": ["few",2,"two kinds of row of one minion by the kind index: its cards (tens at most), and messages after the newest ship card"]
+ },
+ "src/card-hold.ts": {
+  "tapRefusal": ["few",1,"one kind of row of one minion by the kind index (its cards: tens at most)"]
+ },
  "src/card-answer.ts": {
   "answerableCard": ["few",2,"one kind of row of one minion by the kind index (its cards: tens at most)"]
  },

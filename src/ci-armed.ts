@@ -12,6 +12,7 @@ import type { Delivery, NewDelivery } from './db/deliveries.ts';
 import type { Outbox, Outcome } from './outbox.ts';
 import { plainNotice } from './login-notices.ts';
 import { runsOnPullRequest, type PrSnapshot } from './github.ts';
+import { heldBy } from './card-hold.ts';
 import { HttpError, type App } from './http.ts';
 import { NOTIFY_STATES } from './push.ts';
 import { ensureCoordinator } from './routes/projects.ts';
@@ -82,10 +83,13 @@ export function postCard(app: App, ticket: TicketFields, card: Card): { id: stri
   const { runner } = app;
   const { questions, kind, into, to, notice, doc, secret, steps, asker, job, recipe, mergeable, kitSync, budget, startCost, runsOn, handoff, cabalForm, probe, url } = card;
   const id = randomBytes(6).toString('hex');
+  // The minion's ship card is on hold (#3125): one posted beside it starts on hold too.
+  const hold = kind && ticket.kind === 'ticket' ? heldBy(app.store, ticket.id) : undefined;
   const data = {
     id,
     questions,
     ...(kind ? { kind } : {}),
+    ...(hold ? { hold } : {}),
     ...(into ? { into } : {}),
     ...(job ? { job, ...(recipe ? { recipe } : {}) } : {}),
     ...(kitSync ? { kitSync } : {}),

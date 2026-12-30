@@ -255,7 +255,7 @@ function cardMenu(card) {
     const said = [...card.querySelectorAll('.muted')].map((e) => e.textContent).find((x) => /^(Answered|Dismissed|Saved) by |^Settled/.test(x));
     const who = said?.match(/^Answered by (.+)/)?.[1];
     answers = [{ label: picked.length ? `Answered: ${picked.join(', ')}${who ? ` · ${who}` : ''}` : (said ?? 'Answered'), icon: '✓', disabled: true }];
-  } else if (card.matches('[data-single]')) {
+  } else if (card.matches('[data-single]:not(.held)')) {
     // One pick-one question: pick the option, then the card's own Send.
     answers = [.../** @type {NodeListOf<HTMLElement>} */ (card.querySelectorAll('[data-q="0"] .opt[data-label]:not(.pic)'))].map((opt, i) =>
       needsServer({

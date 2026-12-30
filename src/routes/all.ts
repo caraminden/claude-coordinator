@@ -35,6 +35,7 @@ import { goneLiveRoutes } from './gone-live.ts';
 import { urgentRoutes } from './urgent.ts';
 import { schemePauseRoutes } from './scheme-pause.ts';
 import { shipHoldRoutes } from './ship-hold.ts';
+import { cardHoldRoutes } from './card-hold.ts';
 import { workerRoutes } from './workers.ts';
 import { roleSetupRoutes } from './role-setup.ts';
 import { settingsAskRoutes } from './settings-ask.ts';
@@ -85,6 +86,7 @@ export const apiRoutes = [
   ...goneLiveRoutes,
   ...schemePauseRoutes,
   ...shipHoldRoutes,
+  ...cardHoldRoutes,
   ...judgeRoutes,
   ...youtubeRoutes,
 ];

@@ -3764,7 +3764,7 @@ const server = createServer({ shouldUpgradeCallback: (req) => upgrades(req, APPS
       // Ids in the path would split one failing route into many readings.
       if (countsAsServerFault(status, err)) deployWatch?.record('server-5xx', `${req.method} ${(req.url ?? '').split('?')[0].replace(/\d+/g, '#')}: ${String(thrown(err).message ?? err).slice(0, 200)}`);
       // An HttpError's words were written for the caller, a 500 too; only an unexpected throw stays vague.
-      if (!res.headersSent) json(res, status, { error: err instanceof HttpError ? err.message : 'Internal error' });
+      if (!res.headersSent) json(res, status, err instanceof HttpError ? { error: err.message, ...err.extra } : { error: 'Internal error' });
       else res.end();
     }
   }),
@@ -4092,7 +4092,7 @@ if (MACHINES_URL) {
         const status = err instanceof HttpError ? err.status : 500;
         if (status === 500) console.error(err);
         // An HttpError's words were written for the caller, a 500 too; only an unexpected throw stays vague.
-        if (!res.headersSent) json(res, status, { error: err instanceof HttpError ? err.message : 'Internal error' });
+        if (!res.headersSent) json(res, status, err instanceof HttpError ? { error: err.message, ...err.extra } : { error: 'Internal error' });
         else res.end();
       }
     }),

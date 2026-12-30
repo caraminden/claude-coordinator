@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { APP_NAME } from './appname.ts';
 import { ROLE_NAMES, ROLES } from './machine-roles.ts';
 import { thrown } from './thrown.ts';
-import { C, WHEN_CI_PASSES, call, NOT_HERE } from './mcp-call.ts';
+import { C, TICKET_ID, WHEN_CI_PASSES, call, id, NOT_HERE } from './mcp-call.ts';
 
 // A card addressed to one person (#687): the shared parts of ask_question's and propose_plan's schemas.
 const DIRECT_TO = {
@@ -133,6 +133,22 @@ export const SETTLE_QUESTION = {
   inputSchema: {
     type: 'object',
     properties: { question_id: { type: 'string', description: "The card's id (from ask_question, propose_plan or edit_instructions), or its link; needed for a plan-type card; leave out only when one question card is open" } },
+  },
+};
+
+export const HOLD_SHIP_CARD = {
+  name: 'hold_ship_card',
+  description:
+    "Hold, withdraw or lift a minion's open Ship It card in this scheme, without waking the minion. hold: a press ships nothing and points the person at your newer question; call it in the same turn you post that question. Its answer lifts nothing by itself: in the turn the answer comes, lift the card (ship as it is) or withdraw it (fix first). withdraw: the card stops waiting on people, for when the work under it will change. Refused if someone already pressed it, saying what they picked.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      ticket_id: TICKET_ID,
+      action: { type: 'string', enum: ['hold', 'withdraw', 'lift'] },
+      why: { type: 'string', maxLength: 300, description: 'For hold and withdraw: why, as people read it on the card, e.g. "the review found five faults in it"' },
+      question: { type: 'string', description: "The newer question card's link, from ask_question. Needed for hold" },
+    },
+    required: ['ticket_id', 'action'],
   },
 };
 
@@ -421,6 +437,12 @@ export async function runCardsTool(name: string, args: Record<string, unknown>):
     case 'settle_question': {
       const { settled } = await call<{ settled: unknown[] }>('POST', `/api/tickets/${C().TICKET}/settle`, { questionId: args.question_id ?? null });
       return settled.length ? `Settled ${settled.join(', ')}: shown as answered (a plan-type card as withdrawn) in the chat.` : 'No card of yours was open.';
+    }
+    case 'hold_ship_card': {
+      await call('POST', `/api/tickets/${await id(args)}/ship-card`, { action: args.action, why: args.why, question: args.question });
+      if (args.action === 'lift') return `#${args.ticket_id}'s card is off hold: a press ships it again.`;
+      if (args.action === 'withdraw') return `#${args.ticket_id}'s card is withdrawn. It reads that on its next turn; nothing woke it.`;
+      return `#${args.ticket_id}'s card is on hold: a press ships nothing and links your question. When the answer comes, lift or withdraw it that same turn. It reads this on its next turn; nothing woke it.`;
     }
     case 'strike_text':
       await call('POST', `/api/tickets/${C().TICKET}/strike`, { text: args.text, reason: args.reason });

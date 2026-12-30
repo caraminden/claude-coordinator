@@ -14,6 +14,7 @@ import { fableMeter } from './costs.ts';
 import { restoreSession, transcriptPath } from './sessions.ts';
 import { buildBranchLater, landsBuilds, shotTool, surveyReports } from './workspace.ts';
 import { thrown } from './thrown.ts';
+import { leftoverLine } from './card-hold.ts';
 import { publicAddress } from './http.ts';
 import { buildPreviewPath } from './previews.ts';
 import { type TurnPlace } from './claude-link.ts';
@@ -264,6 +265,9 @@ export class TurnLaunches {
       // What went live since a Taskmaster's last turn (#3104); a side question's fork isn't that turn.
       const wentLive = ticket.kind === 'coordinator' && !f.side ? this.d.store.goneLive.taskmasterLine(ticket) : null;
       if (wentLive) parts.turn.wentLive = [wentLive];
+      // Ship cards it left on hold (#3125).
+      const cardHolds = ticket.kind === 'coordinator' && !f.side ? leftoverLine(this.d.store, ticket) : null;
+      if (cardHolds) parts.turn.cardHolds = [cardHolds];
       // What changed since the held prompt, last in the turn's [System] note. A side question's fork gets the prompt, not the note.
       if (hold?.note) parts.turn.rulesChanged = [hold.note];
       const context = promptText(parts.turn);

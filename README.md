@@ -191,6 +191,7 @@ uses the built-in `node:sqlite`. Nothing in `src/` imports a package: the devDep
 | `src/mcp-apps.ts` | MCP tools for apps and contraptions: definitions and handlers (make_app, deploys, releases, app reads and turns) |
 | `src/mcp-ship.ts` | MCP tools for shipping and CI: definitions and handlers (hand_off_land, wakes, the ship line, runners, CI files, ship lessons and unfixed faults) |
 | `src/mcp-cards.ts` | MCP tools that put a card in front of a person: definitions and handlers (questions, steps, plans, proposals, approvals) |
+| `src/card-hold.ts`, `src/routes/card-hold.ts`, `public/card-hold.js` | A Taskmaster's hold on a minion's Ship It card (`hold_ship_card`): what refuses a press, its one route, and what the card says |
 | `src/step-card.ts`, `src/routes/steps.ts`, `public/steps-card.js` | The steps card (`ask_steps`): a test a person does by hand, one step open at a time; its rules and words, its two routes, and the card on the page |
 | `src/mcp-scheme.ts` | MCP tools for a scheme's settings, instructions, properties, schedules and review set: definitions and handlers |
 | `src/mcp-minions.ts` | MCP tools for minions and messages: definitions and handlers (create, read, message, close, claims, plan) |

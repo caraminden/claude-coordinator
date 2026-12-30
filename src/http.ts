@@ -89,11 +89,14 @@ export class HttpError extends Error {
   status: number;
   /** A 5xx the server gives on purpose about something outside it (a lent machine that's offline): not a server fault, so the deploy watch doesn't count it. */
   expected: boolean;
+  /** Fields sent beside `error`, for the page to act on. */
+  extra?: Record<string, unknown>;
 
-  constructor(status: number, message: string, expected = false) {
+  constructor(status: number, message: string, expected = false, extra?: Record<string, unknown>) {
     super(message);
     this.status = status;
     this.expected = expected;
+    this.extra = extra;
   }
 }
 

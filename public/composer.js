@@ -13,6 +13,7 @@ import { openDialog } from './ui/dialog.js';
 import { lightbox } from './ui/media.js';
 import { annotator } from './annotate.js';
 import { optimistic } from './ui/optimistic.js';
+import { heldToast, holdOf } from './card-hold.js';
 import { toast } from './ui/status.js';
 import { pastedFiles } from './paste.js';
 import { sideColdCost } from './payer.js';
@@ -536,8 +537,8 @@ export function composer(chatId, ticket) {
    * retried (src/send-ids.ts). One that fails stays in the chat marked not sent, with Retry and Edit, and
    * the ones after it still go. The promise settles as optimistic()'s does.
    */
-  /** @param {string} text @param {AttachItem[]} [sent] @param {boolean} [queue] @param {boolean} [unpark] */
-  const send = (text, sent = [], queue = false, unpark = false) => {
+  /** @param {string} text @param {AttachItem[]} [sent] @param {boolean} [queue] @param {boolean} [unpark] @param {boolean} [tap] */
+  const send = (text, sent = [], queue = false, unpark = false, tap = false) => {
     // What was pointed at (#1141) goes as text after the message.
     text = [text, ...sent.filter((i) => i.note).map((i) => /** @type {{ text: string }} */ (i.note).text)].filter(Boolean).join('\n\n');
     const images = sent.filter((i) => i.data).map(({ mediaType, data }) => ({ mediaType: /** @type {string} */ (mediaType), data: /** @type {string} */ (data) }));
@@ -556,8 +557,9 @@ export function composer(chatId, ticket) {
     );
     /** @type {PendingMessage} */
     const entry = { el, urls, text, sendId: crypto.randomUUID(), saved: [...images, ...uploads.map((upload) => ({ upload }))], state: 'new' };
-    const body = { text, images, ...(files.length ? { files } : {}), ...(queue ? { after: true } : {}), ...(unpark ? { unpark: true } : {}), sendId: entry.sendId };
+    const body = { text, images, ...(files.length ? { files } : {}), ...(queue ? { after: true } : {}), ...(unpark ? { unpark: true } : {}), ...(tap ? { tap: true } : {}), sendId: entry.sendId };
     let tries = 0;
+    const went = () => void ((entry.state = 'sent'), setSending(sending - 1));
     setSending(sending + 1); // until it's in or taken back: a reload now would lose it
     entry.retry = () =>
       optimistic({
@@ -589,8 +591,7 @@ export function composer(chatId, ticket) {
               try {
                 const ticket = await api(`api/tickets/${chatId}/messages`, { method: 'POST', body: tries++ ? { ...body, again: true } : body, ms: SEND_MS });
                 if (entry.state === 'sending') {
-                  entry.state = 'sent';
-                  setSending(sending - 1);
+                  went();
                 }
                 // Show the message now even if the live stream is down; duplicates are skipped by id.
                 if (chatOpen(chatId)) {
@@ -600,12 +601,18 @@ export function composer(chatId, ticket) {
                 }
                 return ticket;
               } catch (err) {
+                // A one-tap "Ship it" whose card is on hold (#3125): nothing to try again, so its bubble goes and the toast says why.
+                if (holdOf(err) && entry.state === 'sending' && outbox(chatId).includes(entry)) {
+                  outbox(chatId).splice(outbox(chatId).indexOf(entry), 1);
+                  went();
+                  el.remove();
+                  return heldToast(err);
+                }
                 // Hung (#3084): not sent, with its Retry. The server takes a sendId once, so sending again is safe even if this one went.
                 const { timedOut } = /** @type {{ timedOut?: boolean }} */ (err);
                 if (timedOut && entry.state === 'sending' && !outbox(chatId).includes(entry)) {
                   // Its reply hung but the server's copy is in the chat (thread.js swapped it in): it went.
-                  entry.state = 'sent';
-                  setSending(sending - 1);
+                  went();
                   return null;
                 }
                 if (timedOut) throw new Error("no answer from %APP_NAME%. Sending it again won't post it twice");
@@ -640,14 +647,13 @@ export function composer(chatId, ticket) {
           if (entry.state !== 'sending') return;
           if (outbox(chatId).includes(entry)) return notSent(chatId, entry);
           // The server's copy came back already (thread.js swapped it in): it went, whatever the reply said.
-          entry.state = 'sent';
-          setSending(sending - 1);
+          went();
         },
       });
     return /** @type {() => Promise<unknown>} */ (entry.retry)();
   };
   // A one-tap reply (replies.js) sends its text the same way, leaving any draft in the box alone.
-  form.sendText = (/** @type {string} */ text) => send(text);
+  form.sendText = (/** @type {string} */ text, tap = false) => send(text, [], false, false, tap);
   /**
    * A queued message taken back to edit (thread.js): its text goes in ahead of any draft, its attachments with it.
    * Returns how to take them back out (the take-back was refused): its attachments, and its text unless edited since.

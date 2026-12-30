@@ -49,7 +49,8 @@ bug classes of its own; read them before step 1.
    name to a wildcard, one call to its family, one folder to the whole repo), reading
    every hit after each step, and stop once more than half the hits are noise. A sibling
    with the same cause is the same bug: give it a test case that goes red, then fix it
-   here. A sibling with a different cause, or one you're unsure of, goes in the report.
+   here. A sibling with a different cause, or one you're unsure of, goes in the report (step 4's exception
+   covers one in code you're already changing).
    Hunts miss when they search only the module that was fixed, keep the pattern so tight
    it finds only the original, or loosen several parts at once so real hits drown.
 6. **Prove it.** The new tests pass, the whole suite passes (CI's run at the ship, where

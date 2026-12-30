@@ -153,7 +153,7 @@ export function proposalLine(text: string): string | null {
     // A link to a proposal doc ([Proposal: X](path)) shares it rather than proposing work in prose.
     if (line.startsWith('[')) continue;
     // A report's own "Not fixed …:" and "Risk …:" lines list what was left and why, often naming follow-ups (#3100).
-    if ((heading || leadIn !== null) && /^[-#*_\s]*(?:not fixed\b|risk\b[^:]*:)/i.test(line)) continue;
+    if ((heading || leadIn !== null) && /^[-#*_\s]*(?:not fixed\b|risk\s*(?:\([^)]*\))?\s*:)/i.test(line)) continue;
     // "Follow-ups: none." reports there is nothing to propose: only a bare none, nothing or no after the colon is excused.
     if (/^(?:[-*]\s+)?[^:]{1,80}:\s*\**\s*(?:none|nothing|no)\s*[.!]?\s*\**$/i.test(line)) continue;
     if ((heading && word.test(line)) || (leadIn !== null && word.test(leadIn))) return line;

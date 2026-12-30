@@ -43,7 +43,7 @@ function cloneInto(from: string, to: string): string[] {
   }
   const head = git(from, 'rev-parse', 'HEAD');
   // --no-local copies the objects: no hard links and no alternates.
-  git(from, 'clone', '-q', '--no-local', '--no-checkout', from, to);
+  git(from, 'clone', '-q', '--no-local', '--no-checkout', '-o', 'origin', from, to);
   writeFileSync(join(to, MARK), '');
   const branch = git(from, 'rev-parse', '--abbrev-ref', 'HEAD');
   git(to, 'checkout', '-q', ...(branch === 'HEAD' ? ['--detach'] : ['-B', branch]), head);

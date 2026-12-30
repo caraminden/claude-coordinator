@@ -175,7 +175,7 @@ function minion() {
   git(worktree, 'add', '.');
   git(worktree, 'commit', '-qm', 'change');
   const dir = join(root, 'scratch');
-  const copy = (into = dir) => spawnSync(process.execPath, [join(worktree, 'tools/review-escapes/verifier-copy.ts'), into], { env, encoding: 'utf8', timeout: 60_000 });
+  const copy = (into = dir, extra: Record<string, string> = {}) => spawnSync(process.execPath, [join(worktree, 'tools/review-escapes/verifier-copy.ts'), into], { env: { ...env, ...extra }, encoding: 'utf8', timeout: 60_000 });
   const state = () => ({
     head: git(worktree, 'symbolic-ref', 'HEAD'),
     at: git(worktree, 'rev-parse', 'HEAD'),
@@ -229,6 +229,18 @@ test('a scratch folder set up before gets a fresh clone: an old link is removed,
     writeFileSync(join(repo, 'left-behind'), 'x');
     assert.equal(m.copy().status, 0);
     assert.ok(!existsSync(join(repo, 'left-behind')));
+  } finally {
+    m.done();
+  }
+});
+
+test('a clone has no remote back to the source, whatever git config names it', () => {
+  const m = minion();
+  try {
+    writeFileSync(join(m.root, '.gitconfig'), '[clone]\n\tdefaultRemoteName = upstream\n');
+    const r = m.copy(m.dir, { HOME: m.root });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(m.git(join(m.dir, 'repo'), 'remote'), '');
   } finally {
     m.done();
   }

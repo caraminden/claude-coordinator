@@ -165,6 +165,11 @@ test('a steps card that ended with something off keeps it open, and so does a se
   byHand(two, 'q1', 'Google setup', 'Doing it now');
   byHand(two, 'q2', 'Reboot', 'Done', ['Done', 'Later']);
   assert.match(String(runner.keptOpen(two, true)), /Google setup/);
+  const same = newTicket();
+  const hand = (question: string) => ({ question, header: 'Setup', options: [{ label: 'Done' }, { label: 'Later' }] });
+  store.addEvent(same, 'question', { id: 'q1', questions: [hand('Make the client?'), hand('Turn on 2FA?')] });
+  store.addEvent(same, 'user_message', { author: 'Cara', text: 'x', answer: { questionId: 'q1', answers: [{ selected: ['Later'] }, { selected: ['Done'] }] } });
+  assert.match(String(runner.keptOpen(same, true)), /"Later" on "Setup"/, 'one title, two questions on a card: two steps');
   store.updateTicket(two, { state: 'complete' });
   store.markSeen('Cara', two);
   assert.equal(runner.closeIfSeen(two, 'Cara'), false, 'read, but a step is still owed');

@@ -6,7 +6,7 @@ import { type CardQuestion, choicesDoc, cleanQuestions, type SecretAsk, secretAs
 import { azureSpeech } from '../azure-speech.ts';
 import { CARD_STOP, money, SPLIT, splitCeiling, START, startHoldKey } from '../minion-budget.ts';
 import { bookSpend, parseSpend } from '../outside-spend.ts';
-import { owedHint, stepDone } from '../owed-steps.ts';
+import { asksByHand, owedHint, stepDone } from '../owed-steps.ts';
 import { existsSync } from 'node:fs';
 import { isAbsolute, join, sep } from 'node:path';
 import { cleanPluginPicks, lines } from '../approvals.ts';
@@ -933,7 +933,7 @@ export const ticketRoutes: Route[] = [
         }
       }
       if (picked.length) runner.broadcastTicket(id);
-      return json(res, 200, { settled: picked.map((e) => JSON.parse(e.data).id) });
+      return json(res, 200, { settled: picked.map((e) => JSON.parse(e.data).id), ...(picked.some((e) => asksByHand(JSON.parse(e.data))) && { by_hand: true }) });
     },
   },
   {

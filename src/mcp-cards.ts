@@ -438,9 +438,9 @@ export async function runCardsTool(name: string, args: Record<string, unknown>):
       return `The steps card (id ${cardId}) is in the chat${args.to ? ` for ${args.to}` : ''}; its link is ${href}. Link every mention of it, e.g. [the steps below](${href}), and don't repeat the steps in your reply. End your turn now with a short reply: you get one message when every step has worked, or as soon as something's off.`;
     }
     case 'settle_question': {
-      const { settled } = await call<{ settled: unknown[] }>('POST', `/api/tickets/${C().TICKET}/settle`, { questionId: args.question_id ?? null, done: args.done });
+      const { settled, by_hand } = await call<{ settled: unknown[]; by_hand?: boolean }>('POST', `/api/tickets/${C().TICKET}/settle`, { questionId: args.question_id ?? null, done: args.done });
       if (args.done != null) return `Noted in the chat: ${settled.join(', ')} owes no step now.`;
-      return settled.length ? `Settled ${settled.join(', ')}: shown as answered (a plan-type card as withdrawn) in the chat.` : 'No card of yours was open.';
+      return settled.length ? `Settled ${settled.join(', ')}: shown as answered (a plan-type card as withdrawn) in the chat.${by_hand ? ' It asked for a step by hand: if they said they are doing it, or later, it is still owed, so ship with stay_open and waiting_on naming it.' : ''}` : 'No card of yours was open.';
     }
     case 'hold_ship_card': {
       const { also } = await call<{ also?: string }>('POST', `/api/tickets/${await id(args)}/ship-card`, { action: args.action, why: args.why, question: args.question });

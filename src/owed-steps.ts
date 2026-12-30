@@ -26,37 +26,41 @@ export interface Owed {
 const BY_HAND = /^(doing it now|done|can['’]t)\b/i;
 const OWED = /^(doing it now|later)\b/i;
 
+/** Whether a card asks for a step by hand: the answers it offers say so. */
+export const asksByHand = (card: Pick<Card, 'questions'>) => !!card.questions?.some((q) => q.options?.some((o) => BY_HAND.test(o.label)));
+
 /** The steps still owed on this minion's cards, oldest first. The newest answer about a step (a card's header, a steps card's title) counts. */
 export function owedSteps(store: Pick<Store, 'eventsOfKinds'>, ticketId: number): Owed[] {
   const cards = store.eventsOfKinds(ticketId, ['question']).map((e) => ({ event: e.id, card: JSON.parse(e.data) as Card }));
-  const mine = cards.filter(({ card }) => card.steps || card.questions?.some((q) => q.options?.some((o) => BY_HAND.test(o.label))));
+  const mine = cards.filter(({ card }) => card.steps || asksByHand(card));
   if (!mine.length) return [];
   const answers = new Map<string, { by: string; picks: { selected?: string[] }[] }>();
   for (const e of store.eventsOfKinds(ticketId, ['user_message'], mine[0].event)) {
     const d = JSON.parse(e.data);
     if (d.answer?.questionId && d.answer.answers) answers.set(d.answer.questionId, { by: d.author ?? 'Someone', picks: d.answer.answers });
   }
-  const owed = new Map<string, Owed>();
+  let owed: Owed[] = [];
   for (const { event, card } of mine) {
+    // What this card asks, as answered; it replaces what earlier cards said of the same step, never another question of its own.
+    let asked: { what: string; why: string; over: boolean }[];
     if (card.steps) {
-      for (const [key, o] of owed) if (o.card === card.continues) owed.delete(key);
-      const key = `steps: ${card.steps.title}`;
-      owed.delete(key);
+      const { title, list } = card.steps;
       // Settled with no name is the minion's own: it withdrew the card, or a typed reply answered it.
-      const over = card.stepDone || card.settled?.dismissed || (card.settled && !card.settled.by) || currentStep(card.steps) === card.steps.list.length;
-      if (!over) owed.set(key, { event, card: card.id, what: card.steps.title, why: `the steps card "${card.steps.title}" isn't finished (${stepsProgress(card.steps)})` });
-      continue;
+      const over = !!card.settled?.dismissed || (!!card.settled && !card.settled.by) || currentStep(card.steps) === list.length;
+      asked = [{ what: title, why: `the steps card "${title}" isn't finished (${stepsProgress(card.steps)})`, over }];
+    } else {
+      const answer = answers.get(card.id);
+      asked = (card.questions ?? []).flatMap((q, i) => {
+        const pick = answer?.picks[i]?.selected?.[0];
+        if (!pick || !asksByHand({ questions: [q] })) return [];
+        const what = q.header || q.question;
+        return [{ what, why: `${answer.by} picked "${pick}" on "${what}" and nothing since says it's done`, over: !OWED.test(pick) }];
+      });
     }
-    const answer = answers.get(card.id);
-    for (const [i, q] of (card.questions ?? []).entries()) {
-      const pick = answer?.picks[i]?.selected?.[0];
-      if (!pick || !q.options?.some((o) => BY_HAND.test(o.label))) continue;
-      const what = q.header || q.question;
-      owed.delete(what);
-      if (!card.stepDone && OWED.test(pick)) owed.set(what, { event, card: card.id, what, why: `${answer!.by} picked "${pick}" on "${what}" and nothing since says it's done` });
-    }
+    owed = owed.filter((o) => o.card !== card.continues && !asked.some((a) => a.what === o.what));
+    if (!card.stepDone) owed.push(...asked.filter((a) => !a.over).map(({ what, why }) => ({ event, card: card.id, what, why })));
   }
-  return [...owed.values()];
+  return owed;
 }
 
 /** Why a ship leaves this minion open, or null when it owes nothing. */

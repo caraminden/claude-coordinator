@@ -526,6 +526,10 @@ test('hand_off_land comes back while a step by hand is owed, and goes through wi
   assert.equal((await hand(done)).status, 202);
   await until('it closes', () => done.state().status === 'closed');
 
+  const typed = await minion();
+  store.addEvent(typed.id, 'question', { id: 'typed', questions: [{ question: 'Google setup?', header: 'Google setup', options: [{ label: 'Doing it now' }, { label: 'Later' }] }] });
+  assert.equal((await settle(typed, { questionId: 'typed' })).data.by_hand, true, 'a typed answer: the minion is reminded the step may still be owed');
+
   const steps = await minion();
   store.addEvent(steps.id, 'question', { id: 'st', questions: [], steps: { title: 'Peek', why: 'w', list: [{ title: 'a', do: 'd', see: 's' }] } });
   assert.match((await hand(steps)).data.error, /"Peek".*0 of 1 done/);

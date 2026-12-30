@@ -104,7 +104,8 @@ src/http.ts: test/access-matrix.test.ts
 src/auth.ts: test/access-matrix.test.ts
 src/apps.ts: test/access-matrix.test.ts
 src/contraptions.ts: test/access-matrix.test.ts
-src/routes/**: test/access-matrix.test.ts
+src/routes/**: test/access-matrix.test.ts test/list-bounds.test.ts
+public/core.js: test/list-bounds.test.ts
 # What each persona sees comes from the store and what access.ts and auth.ts import.
 src/db.ts: test/access-matrix.test.ts
 src/db/*.ts: test/access-matrix.test.ts

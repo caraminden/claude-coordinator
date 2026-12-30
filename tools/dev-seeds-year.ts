@@ -10,10 +10,11 @@ import { projectSlug } from '../src/sessions.ts';
 import { chat, minion, route, taskmaster, type SeedCtx } from './dev-seeds.ts';
 
 const SCALE = Number(process.env.SEED_SCALE ?? 1); // a smaller year, for the test that runs every seed
+const FLOOR = Number(process.env.SEED_FLOOR ?? 0); // at least this many of everything, for test/list-bounds.test.ts
 const GROWTH = 6.8 * SCALE;
 const DAY = 86_400_000;
-const live = (n: number) => Math.round(n * GROWTH);
-const scaled = (n: number) => Math.ceil(n * SCALE); // a size picked for the test chats, not counted on live
+const live = (n: number) => Math.max(FLOOR, Math.round(n * GROWTH));
+const scaled = (n: number) => Math.max(FLOOR, Math.ceil(n * SCALE)); // a size picked for the test chats, not counted on live
 const WORDS = 'the ship page reads every minion once and keeps what it drew so a later look costs nothing while a card waits for an answer from people'.split(' ');
 const words = (n: number, at = 0) => Array.from({ length: n }, (_, i) => WORDS[(at + i * 7) % WORDS.length]).join(' ');
 const pick = <T>(xs: T[], i: number) => xs[i % xs.length];

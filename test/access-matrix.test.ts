@@ -4,7 +4,7 @@
 // UPDATE_ACCESS_MATRIX=1 to add its block, and read the 8 answers before committing them. Never
 // rewrite the snapshot to turn a changed answer green without knowing why it changed.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -12,7 +12,7 @@ import { Auth } from '../src/auth.ts';
 import { Store } from '../src/db.ts';
 import { json } from './typed.ts';
 import { Contraptions } from '../src/contraptions.ts';
-import type { Route } from '../src/http.ts';
+import { mountedRoutes } from './mounted-routes.ts';
 import { askAgain, bootServer, PASSWORD, SECRET, tempRoot } from './helpers.ts';
 
 const SNAPSHOT = join(import.meta.dirname, 'access-matrix.snapshot.json');
@@ -167,22 +167,6 @@ const EXTRA: Probe[] = [
   { method: 'GET', path: '/apps/nope/' },
 ];
 
-/** Every route server.ts hands to router(), read from its source: importing it would boot the server. */
-async function mountedRoutes(): Promise<Route[]> {
-  const routeNames = (file: string, call: RegExp) => [...readFileSync(join(import.meta.dirname, '..', file), 'utf8').matchAll(call)].flatMap((m) => m[1].match(/\w+Routes\b/g) ?? []);
-  // apiRoutes is src/routes/all.ts's one table of them, which the readers match too (#1628).
-  const names = routeNames('server.ts', /\brouter\(([^)]*)\)/g).flatMap((n) => (n === 'apiRoutes' ? routeNames('src/routes/all.ts', /apiRoutes = \[([^\]]*)\]/g) : [n]));
-  const exported: Record<string, Route[]> = {};
-  for (const f of readdirSync(join(import.meta.dirname, '..', 'src', 'routes'))) Object.assign(exported, await import(`../src/routes/${f}`));
-  assert.ok(names.length >= 9, `server.ts should hand its route arrays to router(); found ${names.join(', ') || 'none'}`);
-  // An array server.ts mounts that isn't one of src/routes' exports would go unprobed.
-  assert.deepEqual(
-    names.filter((n) => !Array.isArray(exported[n])),
-    [],
-    'route arrays server.ts mounts that src/routes/ does not export',
-  );
-  return names.flatMap((n) => exported[n]);
-}
 const TICKET_ROUTES: Probe[] = [];
 const OTHER_ROUTES: Probe[] = [];
 const LAST_ROUTES: Probe[] = [];

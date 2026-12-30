@@ -1,6 +1,7 @@
 // The one way a list route sends a page of its rows (#3110): `?limit=` (at most PAGE_MAX), with `?after=` or `?before=` a row
 // the page already has, or `?at=` for the page that holds one row. By row, not by position: rows that came, left or moved
 // between two pieces would make a position skip some and repeat others. The browser draws it with public/growlist.js.
+// test/list-bounds.test.ts asks every route and opens every page with 400 of everything, and fails on one that isn't paged.
 
 /** Rows a page can ask for at once. */
 export const PAGE_MAX = 200;

@@ -419,10 +419,28 @@ export function openSchedule(projectId, id) {
   return true;
 }
 
+// Every run that starts says so, and many are due on the same minute: the first is read at once, the rest together a second later (#3110).
+let resting = false;
+/** @type {number | null} */
+let changedAgain = null;
+
 /** Someone added, changed or ran a schedule: refetch if its scheme's Schedules page is open. */
 /** @param {number} projectId */
 export function onSchedulesChanged(projectId) {
-  if ((pageEl?.isConnected || paneEl?.isConnected) && view?.projectId === projectId) load(projectId);
+  if (!(pageEl?.isConnected || paneEl?.isConnected) || view?.projectId !== projectId) return;
+  if (resting) {
+    changedAgain = projectId;
+    token++; // an answer still on its way is older than this change
+    return;
+  }
+  load(projectId);
+  resting = true;
+  setTimeout(() => {
+    resting = false;
+    const again = changedAgain;
+    changedAgain = null;
+    if (again) onSchedulesChanged(again);
+  }, 1000);
 }
 
 /** A minion's card was answered or closed: a schedule that waited on it says so no more. @param {Ticket} t */

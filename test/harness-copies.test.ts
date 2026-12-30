@@ -223,6 +223,8 @@ const KEPT: Record<string, Record<string, number>> = {
     'test/inbox-order.test.js': 2,
     'test/inbox.test.js': 3,
     'test/instant-open-browser.test.ts': 2,
+    'test/grow-list-browser.test.ts': 1, // as list-bounds: reads are counted, the real server answers
+    'test/list-bounds.test.ts': 1, // no stub: the real server answers, and the page's fetch only notes what it asked for
     'test/machine-remove-browser.test.ts': 1,
     'test/openrouter.test.ts': 1,
     'test/rail-browser.test.ts': 2,

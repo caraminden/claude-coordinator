@@ -77,7 +77,7 @@ test('Ideas draws its first rows, more as the end comes into view, and all of th
   const page = await open('ideas');
   await waitFor(page, 'the ideas', `document.querySelectorAll('.idea-list > details').length > 0`);
   assert.ok((await drawn(page, '.idea-list')) <= 100, 'a piece, not the whole list');
-  assert.match(await page.eval<string>(`document.querySelector('.ideas-main .meta').textContent`), new RegExp(`^${MANY} ideas`), 'the count is of all of them');
+  await waitFor(page, 'the count of all of them', `document.querySelector('.ideas-main .meta').textContent.startsWith('${MANY} ideas')`);
   await waitFor(page, 'the button for more, and none for newer rows there are not', `[...document.querySelectorAll('.idea-list ~ .show-more, .show-more:has(~ .idea-list)')].map((b) => b.offsetHeight > 0).join() === 'false,true'`);
   for (let n = 0; n < MANY; ) {
     await toEnd(page, '.idea-list');
@@ -232,4 +232,28 @@ test('Memory draws 25 notes of a kind at a time; its count and its search cover 
     Array.from({ length: 50 }, (_, i) => i),
   );
   assert.match(await page.eval<string>(`document.activeElement.textContent`), /Note 25/);
+});
+
+test('Schedules starting one after another are read twice, not once each', { skip }, async () => {
+  const page = await open('schedules');
+  await waitFor(page, 'the Schedules page', "!!document.querySelector('.schedules-pick')");
+  await page.eval(`(async () => {
+    window.reads = 0;
+    window.held = []; // the page's one-second waits, let go below
+    const wait = window.setTimeout;
+    window.setTimeout = (fn, ms, ...a) => (ms === 1000 ? held.push(fn) : wait(fn, ms, ...a));
+    const ask = window.fetch;
+    window.fetch = (...a) => (String(a[0]).endsWith('/schedules') && reads++, ask(...a)); // counted, still the server's answer
+    const { onSchedulesChanged } = await import(document.querySelector('script[type=module][src]').src.replace(/[^/]+$/, 'schedules.js'));
+    for (let i = 0; i < 5; i++) {
+      const was = document.querySelector('.schedules-pick');
+      onSchedulesChanged(${scheme});
+      // The first is read and drawn before the next one starts, as two runs a moment apart are.
+      for (let n = 0; n < (i ? 20 : 1000) && document.querySelector('.schedules-pick') === was; n++) await new Promise((r) => wait(r, 10));
+    }
+    window.first = reads;
+    for (const fn of held.splice(0)) fn();
+  })()`);
+  await waitFor(page, 'the last read', 'window.reads > window.first || window.first > 1');
+  assert.deepEqual(await page.eval('[first, reads]'), [1, 2]);
 });

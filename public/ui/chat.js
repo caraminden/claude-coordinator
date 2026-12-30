@@ -458,8 +458,10 @@ export function mountChat(el, opts = {}) {
           unseen.set(node, 0);
         }
         const c = /** @type {CardSlot} */ (cardEls.get(b.tool));
-        if (b.result && !c.done) Object.assign(c, { el: opts.block?.(b.name, b.input, b.result) ?? null, done: true });
-        if (b.result && tall?.pressed && tall.node === node) followEnd(); // answered in the card itself
+        if (b.result && !c.done) {
+          Object.assign(c, { el: opts.block?.(b.name, b.input, b.result) ?? null, done: true });
+          if (tall?.pressed && tall.node === node) followEnd(); // answered in the card itself
+        }
         if (node.firstChild !== c.el) node.replaceChildren(...(c.el ? [c.el] : []));
       } else {
         const html = blockHtml(b, o, false);
@@ -510,29 +512,38 @@ export function mountChat(el, opts = {}) {
     follow = true;
     tall = null;
   };
+  const markLatest = () => {
+    // Held at a tall block's top, "Latest ↓" is for what came under it: over the block's own words it would only cover them.
+    const under = tall?.hold && log.getBoundingClientRect().bottom - tall.node.getBoundingClientRect().bottom > TOP_GAP;
+    latest.hidden = follow || (!!tall?.hold && !under);
+  };
+  let width = 0;
   // At the end, a block taller than the chat shows its top, not its bottom (#3152). Only as it arrives or fills in: one that
-  // streamed in, that you opened up yourself, or that the chat shrank under (a phone keyboard) stays at the end.
+  // streamed in, that you opened up yourself, or that a resize made too tall stays at the end.
   const findTall = () => {
     if (!el.clientHeight) return; // not on screen yet
+    const rewrapped = width && width !== el.offsetWidth;
+    width = el.offsetWidth;
     for (const [node, before] of unseen) {
       const height = node.offsetHeight;
       unseen.set(node, height);
-      if (!(height > before && height > el.clientHeight)) continue;
+      if (!follow || rewrapped || !(height > before && height > el.clientHeight)) continue;
       const { top } = el.getBoundingClientRect();
       const at = node.getBoundingClientRect();
       if (at.top < top - BOTTOM_SLACK && at.bottom > top) tall = { node, hold: true, pressed: false };
     }
-    if (!tall) return;
+    if (!follow || !tall) return;
     unseen.delete(tall.node);
-    follow = latest.hidden = false;
+    follow = false;
   };
   const stick = () => {
     if (follow) {
       tall = null;
       el.scrollTop = el.scrollHeight;
-      findTall();
     }
+    findTall();
     if (tall?.hold) el.scrollTop += tall.node.getBoundingClientRect().top - el.getBoundingClientRect().top - el.clientTop - TOP_GAP;
+    markLatest();
   };
   const onScroll = () => {
     const now = performance.now();
@@ -542,7 +553,7 @@ export function mountChat(el, opts = {}) {
     else if (follow && byPerson && el.scrollTop < lastTop) follow = false;
     else stick();
     lastTop = el.scrollTop;
-    latest.hidden = follow;
+    markLatest();
   };
   /** @param {Event} e */
   const gesture = (e) => {

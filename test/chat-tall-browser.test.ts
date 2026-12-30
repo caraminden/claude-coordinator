@@ -68,7 +68,8 @@ after(async () => {
 });
 
 type At = { top: number; end: number; latest: boolean };
-const atTop = (a: At, what: string) => assert.ok(a.top >= 0 && a.top <= 16 && a.latest, `${what}: ${JSON.stringify(a)}`);
+// "Latest ↓" shows only for what is under the block, not over the block itself.
+const atTop = (a: At, what: string, latest = false) => assert.ok(a.top >= 0 && a.top <= 16 && a.latest === latest, `${what}: ${JSON.stringify(a)}`);
 const atEnd = (a: At, what: string) => assert.ok(a.end <= 1 && !a.latest, `${what}: ${JSON.stringify(a)}`);
 
 for (const width of [1440, 390]) {
@@ -81,7 +82,7 @@ for (const width of [1440, 390]) {
     const run = await open();
     atEnd(await run(`chat.load(past); chat.ask('go'); chat.push(text('Two questions.'))`), 'before it');
     atTop(await run(`chat.push(card('a', 1400))`), 'arrived');
-    atTop(await run(`chat.push(text('Answer above.', 'n')); chat.push(end)`), 'a line after it');
+    atTop(await run(`chat.push(text('Answer above.', 'n')); chat.push(end)`), 'a line after it', true);
     atEnd(await run(`chat.ask('my answer'); chat.push(text('Thanks', 'o'))`), 'answered');
     atTop(await run(`chat.push(card('b', 1400))`), 'the next one');
     atEnd(await run(`document.querySelectorAll('.cui-card button')[1].click(); chat.push(result('b')); chat.push(text('Got it', 'p'))`), 'answered in the card');
@@ -91,14 +92,14 @@ for (const width of [1440, 390]) {
     const run = await open();
     atEnd(await run(`chat.load(past); chat.ask('go'); chat.push(card('a', 20))`), 'still empty');
     atTop(await run(`fill('a', 1400)`), 'filled in');
-    atTop(await run(`fill('a', 1800); chat.push(result('a')); chat.push(text(long(20), 'n'))`), 'more under it, unanswered');
+    atTop(await run(`fill('a', 1800); chat.push(result('a')); chat.push(text(long(20), 'n'))`), 'more under it, unanswered', true);
     atEnd(await run(`chat.ask('next'); chat.push(card('b', 100))`), 'a short card');
     atEnd(await run(`document.querySelectorAll('.cui-card button')[1].click(); fill('b', 1400)`), 'opened up by a click');
   });
 
   test(`opening a chat shows its last block from the top when it is taller than the chat (${width} px)`, { skip }, async () => {
     const run = await open();
-    atTop(await run(`chat.load([...past, { ask: 'go', events: [card('a', 1400), result('a'), text('Answer above.'), end] }])`), 'a card');
+    atTop(await run(`chat.load([...past, { ask: 'go', events: [card('a', 1400), result('a'), text('Answer above.'), end] }])`), 'a card', true);
     atTop(await run(`chat.load(past)`, '.cui-reply > div'), 'a long reply');
     atEnd(await run(`chat.load([...past, { ask: 'go', events: [text('Short.'), end] }])`), 'a short reply');
     atEnd(await run(`chat.load([{ ask: 'go', events: [card('b', 1400), result('b'), end] }, { ask: 'my answer', events: [] }])`), 'an answered card');
@@ -110,6 +111,18 @@ for (const width of [1440, 390]) {
     const down = await run(`wheel(300); await at(); fill('a', 1500)`);
     assert.ok(down.top < -250 && down.end > 100, `stays where they scrolled: ${JSON.stringify(down)}`);
     atEnd(await run(`wheel(5000); await at(); chat.push(text(long(10), 'n'))`), 'at the end by hand');
+  });
+
+  test(`a click in a card that has its result, "Latest ↓" and a narrower window don't move you (${width} px)`, { skip }, async () => {
+    const run = await open();
+    atTop(await run(`chat.load(past); chat.ask('go'); chat.push(card('a', 1400)); chat.push(result('a'))`), 'arrived with its result');
+    atTop(await run(`document.querySelector('.cui-card button').click(); chat.push(text('More', 'n'))`), 'sorted it, then more came', true);
+    atEnd(await run(`chat.ask('next')`), 'the next message');
+    const up = await run(`wheel(-300); await at(); chat.push(card('b', 1400))`);
+    assert.ok(up.end > 1000 && up.latest, `reading further up: ${JSON.stringify(up)}`);
+    atEnd(await run(`document.querySelector('.cui-latest').click(); await at(); chat.push(text('More', 'o'))`), 'Latest, then more came');
+    atEnd(await run(`chat.ask('again'); chat.push(card('c', 450))`), 'a card that just fits');
+    atEnd(await run(`document.getElementById('chat').style.width = '300px'; fill('c', 600)`), 'wrapped taller by a narrower window');
   });
 
   test(`a streaming reply and a chat that shrinks keep the end (${width} px)`, { skip }, async () => {

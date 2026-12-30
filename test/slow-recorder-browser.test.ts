@@ -13,7 +13,13 @@ const skip = !bin && skipMessage;
 const RECORDER = readFileSync(join(import.meta.dirname, '..', 'public', 'slow-moments.js'), 'utf8');
 // The recorder's 2 s line and 5 s send-after-load turned down (its knob), so the waits below are a fraction of a second.
 const SLOW = 300;
-const PAGE = `<!doctype html><meta charset="utf-8"><script>globalThis.citadelSlowKnobs = { slow: ${SLOW}, sendAfterLoad: 200 }</script><script src="/slow-moments.js"></script><script>addEventListener("load", () => setTimeout(() => { window.ready = true; }))</script><body><p>page</p></body>`;
+const SEND_AFTER = 200;
+const TICK = 250; // the recorder's heartbeat
+// The page is ready once that send has run and a heartbeat has passed since, so neither is inside what a test measures: on a
+// loaded runner the send's first read of localStorage took 0.33 s. Timers of one length run in the order they were set, and
+// the recorder sets its own first, in these same steps.
+const READY = `addEventListener("load", () => setTimeout(() => setTimeout(() => setTimeout(() => { window.ready = true; }, ${TICK}), ${SEND_AFTER})))`;
+const PAGE = `<!doctype html><meta charset="utf-8"><script>globalThis.citadelSlowKnobs = { slow: ${SLOW}, sendAfterLoad: ${SEND_AFTER} }</script><script src="/slow-moments.js"></script><script>${READY}</script><body><p>page</p></body>`;
 
 // Three ways to hold the tab, each run from its own task: a script, a script that lays the page out, and a page slow to lay out itself.
 const HOG = `
@@ -32,11 +38,12 @@ const HOG = `
   function bigPage() { document.body.insertAdjacentHTML('beforeend', '<p>words <b>and</b> words</p>'.repeat(120_000)); }
 `;
 
-type Row = { kind: string; what: string; page: string; total: number; server: number | null; network: number; tab_ms: number; tab: string; held?: { by?: [string, number, number][]; script?: number; render?: number; busy?: number; other?: number; mostly?: [string, number]; drawn?: number; view?: string } };
+type Row = { at: number; kind: string; what: string; page: string; total: number; server: number | null; network: number; tab_ms: number; tab: string; held?: { by?: [string, number, number][]; script?: number; render?: number; busy?: number; other?: number; mostly?: [string, number]; drawn?: number; view?: string } };
 let app: App;
 let browser: Browser;
 let reports: { device: string; tab: string; moments: Row[] }[] = [];
 let refuse = false;
+let since = 0; // when the open page was ready, by its own clock
 
 before(async () => {
   if (skip) return;
@@ -67,12 +74,23 @@ after(async () => {
   await app?.close();
 });
 
-/** A page with the recorder running and its load moment past (window.ready), so what follows is all a test does. */
+/** A page with the recorder running, its load moment past and its send after the load done (window.ready), so what follows is all a test does. */
 async function open(): Promise<Page> {
   reports = [];
-  return browser.page(app.base);
+  const page = await browser.page(app.base);
+  since = await page.eval(NOW);
+  return page;
 }
-const rows = (kind: string) => reports.flatMap((r) => r.moments).filter((m) => m.kind === kind);
+const NOW = 'Math.floor(performance.timeOrigin + performance.now())';
+/** Reload with `source` run first, and wait for the page that has it: the old one is ready too until it goes. */
+async function reloadWith(page: Page, source: string) {
+  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `${source}; window.reloaded = true;` });
+  await page.eval('location.reload()');
+  await until('the page came back', () => page.eval(`window.ready === true && window.reloaded === true`).catch(() => false));
+  since = await page.eval(NOW);
+}
+/** The rows of a kind that began once the page was ready: a slow start on a loaded computer is a freeze too, but not the test's. */
+const rows = (kind: string) => reports.flatMap((r) => r.moments).filter((m) => m.kind === kind && m.at >= since);
 /** Go to `hash` and wait for its hashchange, which is when the recorder notes the page. */
 const go = (hash: string) => `new Promise((r) => { addEventListener('hashchange', r, { once: true }); location.hash = '${hash}'; })`;
 const SLOW_FETCH = `(async () => { const start = performance.now(); const res = await fetch('/api/slow'); globalThis.citadelSlow.request('GET', '/api/slow?x=1', start, res); })()`;
@@ -126,7 +144,7 @@ test('a report the server could not take is kept and sent on the next load', { s
   try {
     const page = await open();
     await page.eval(`(() => { const t = performance.now(); while (performance.now() - t < ${SLOW + 600}) {} })()`);
-    await until('the freeze was kept on the device', () => page.eval(`JSON.parse(localStorage.getItem('cc-slow-moments') || '[]').length === 1`));
+    await until('the freeze was kept on the device', () => page.eval(`JSON.parse(localStorage.getItem('cc-slow-moments') || '[]').filter((m) => m.kind === 'freeze' && m.at >= ${since}).length === 1`));
     assert.deepEqual(reports, []);
     refuse = false;
     await page.eval('location.reload()');
@@ -198,9 +216,7 @@ test('a stall no frame of ours explains is said to be nothing of ours', { skip }
 test('a browser that cannot say what held the tab still sends the freeze', { skip }, async () => {
   const page = await open();
   // Neither the frames nor the sampler, as in Firefox and Safari.
-  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `Object.defineProperty(PerformanceObserver, 'supportedEntryTypes', { value: [] }); delete globalThis.Profiler;` });
-  await page.eval('location.reload()');
-  await until('the page came back', () => page.eval(`window.ready === true && !PerformanceObserver.supportedEntryTypes.length`).catch(() => false));
+  await reloadWith(page, `Object.defineProperty(PerformanceObserver, 'supportedEntryTypes', { value: [] }); delete globalThis.Profiler`);
   await page.eval(`(() => { const t = performance.now(); while (performance.now() - t < ${SLOW + 600}) {} })()`);
   const freeze = await until('the freeze was reported', () => rows('freeze')[0]);
   assert.deepEqual(freeze.held, {});
@@ -208,12 +224,9 @@ test('a browser that cannot say what held the tab still sends the freeze', { ski
 
 test('a freeze is kept before the sampler answers, so a reload then does not lose it', { skip }, async () => {
   const page = await open();
-  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `globalThis.Profiler = class extends EventTarget { sampleInterval = 100; stop() { return new Promise(() => {}); } };` });
-  await page.eval('location.reload()');
-  await until('the page came back', () => page.eval(`window.ready === true && !String(Profiler).includes('native')`).catch(() => false));
+  await reloadWith(page, `globalThis.Profiler = class extends EventTarget { sampleInterval = 100; stop() { window.keptFirst ||= Object.values(localStorage).some((v) => v.includes('"freeze"')); return new Promise(() => {}); } }`);
   await page.eval(`(() => { const t = performance.now(); while (performance.now() - t < ${SLOW + 600}) {} })()`);
-  await until('it was kept', () => page.eval(`Object.values(localStorage).some((v) => v.includes('"freeze"'))`));
-  assert.equal(rows('freeze').length, 0);
+  await until('it was already kept as the sampler was asked', () => page.eval('window.keptFirst === true'));
   await page.eval('location.reload()');
   await until('the next page sent it', () => rows('freeze')[0]);
 });
@@ -249,9 +262,7 @@ test('work that never blocked the tab is not in what held it', { skip }, async (
 
 test('scripts of ours too short for a frame to list are still ours when the sampler saw them', { skip }, async () => {
   const page = await open();
-  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `Object.defineProperty(PerformanceLongAnimationFrameTiming.prototype, 'scripts', { get: () => [] }); window.unlisted = true;` });
-  await page.eval('location.reload()');
-  await until('the page came back', () => page.eval(`window.ready === true && window.unlisted === true`).catch(() => false));
+  await reloadWith(page, `Object.defineProperty(PerformanceLongAnimationFrameTiming.prototype, 'scripts', { get: () => [] })`);
   await page.eval(`new Promise((r) => { const s = document.createElement('script'); s.src = '/hog.js'; s.onload = r; document.head.append(s); })`);
   await page.eval('void setTimeout(busyWork)'); // timing-ok: no wait, only a task of its own
   const { held } = await until('the freeze was reported', () => rows('freeze')[0]);

@@ -239,7 +239,7 @@ const KEPT: Record<string, Record<string, number>> = {
     'test/settings-saves-browser.test.ts': 3,
     'test/status-ci-pages-browser.test.ts': 1,
     'test/test-habits.test.ts': 1,
-    'test/unsent-words-browser.test.ts': 2, // as send-queue's: the real server answers, and the page's fetch only fails or notes a send
+    'test/unsent-words-browser.test.ts': 4, // as send-queue's: the real server answers, and the page's fetch only fails or notes a send
     'test/upload-browser.test.ts': 2,
   },
 };

@@ -21,7 +21,7 @@ import { looksSecret } from './secret-check.js';
 import { noteChip, savedNote } from './last-minute-note.js';
 import { startPick } from './pick.js';
 /** @import { SlashCommand } from './slash-commands.js' */
-import { noteHeld, sendAs } from './unsent-words.js';
+import { keepIds, noteHeld, sendAs } from './unsent-words.js';
 import { chatCommandList, matchCommands, mentionQuery, menuQuery, parseCommand } from './slash-commands.js';
 import { CLAUDE_MODELS, EFFORT_LEVELS } from './model-table.js';
 
@@ -174,7 +174,7 @@ function notSent(chatId, entry, waiting = false) {
             if (entry.state !== 'failed' && entry.state !== 'waiting') return;
             entry.state = 'taken back';
             setSending(sending - 1);
-            el.remove();
+            keepIds(chatId, entry).el.remove();
             for (const url of entry.urls ?? []) URL.revokeObjectURL(url);
             const box = outbox(chatId);
             if (box.includes(entry)) box.splice(box.indexOf(entry), 1);

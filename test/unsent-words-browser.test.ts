@@ -220,3 +220,50 @@ test('once the server shows a timed-out message, its picture leaves the box too'
   await reload(page);
   assert.equal(await page.eval(thumbs), 0, 'and it stays gone');
 });
+
+const retry = `document.querySelector('.unsent-tag [aria-label="Send it again"]').click()`;
+const sendIds = (page: Page) => page.eval<string[]>('window.sent.map((b) => b.sendId)');
+
+test('one retried behind a send that hangs keeps its id over a reload', { skip }, async () => {
+  const { page } = await chat('Queued retry');
+  await hang(page);
+  await send(page, 'first try');
+  await waitFor(page, 'not sent', `!!document.querySelector('.unsent-tag:not(.waiting-tag)')`);
+  const [id] = await sendIds(page);
+  await page.eval(`(() => { window.fetch = () => new Promise(() => {}); })()`);
+  await send(page, 'hangs');
+  await page.eval(retry);
+  await reload(page);
+  await note(page);
+  await send(page, 'first try');
+  await waitFor(page, 'the send', 'window.sent.length === 1');
+  assert.deepEqual(await sendIds(page), [id]);
+});
+
+test('one taken back to edit keeps its id over a reload', { skip }, async () => {
+  const { page } = await chat('Taken back');
+  await hang(page);
+  await send(page, 'take me back');
+  await waitFor(page, 'not sent', `!!document.querySelector('.unsent-tag:not(.waiting-tag)')`);
+  const [id] = await sendIds(page);
+  await page.eval(`document.querySelector('.unsent-tag [aria-label="Take back to edit"]').click()`);
+  await reload(page);
+  assert.equal(await page.eval(`${box}.value`), 'take me back');
+  await note(page);
+  await send(page, 'take me back');
+  await waitFor(page, 'the send', 'window.sent.length === 1');
+  assert.deepEqual(await sendIds(page), [id]);
+});
+
+test('a reload while the draft’s resend hangs keeps the words and the id', { skip }, async () => {
+  const { page, sendId } = await timedOut('Resend hangs', 'still here');
+  await page.eval(`(() => { window.sent = []; window.fetch = (u, o) => (String(u).endsWith('/messages') && window.sent.push(JSON.parse(o.body)), new Promise(() => {})); })()`);
+  await send(page, 'still here');
+  await waitFor(page, 'the resend', 'window.sent.length === 1');
+  await reload(page);
+  assert.equal(await page.eval(`${box}.value`), 'still here');
+  await note(page);
+  await send(page, 'still here');
+  await waitFor(page, 'the send', 'window.sent.length === 1');
+  assert.deepEqual(await sendIds(page), [sendId]);
+});

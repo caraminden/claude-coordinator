@@ -20,6 +20,17 @@ const maybeSent = (chatId) => /** @type {MaybeSent[]} */ (loadDraft(`cc-draft-se
 /** @param {number} chatId @param {MaybeSent[]} list */
 const keepMaybeSent = (chatId, list) => saveDraft(`cc-draft-sent:${chatId}`, list.length ? list.slice(-20) : null);
 
+/**
+ * Keep the sendIds of those already posted: their words are going back to the box. Returns the first.
+ * @template {{ sendId: string, text: string, tries?: number, saved?: unknown[] }} E
+ * @param {number} chatId @param {E[]} entries
+ */
+export function keepIds(chatId, ...entries) {
+  const posted = entries.filter((m) => m.tries).map(({ sendId, text, saved }) => ({ sendId, text, files: filesOf(/** @type {{ data?: string }[]} */ (saved ?? [])) }));
+  if (posted.length) keepMaybeSent(chatId, [...maybeSent(chatId).filter((o) => !posted.some((m) => m.sendId === o.sendId)), ...posted]);
+  return entries[0];
+}
+
 /** A send's id: that of the unanswered message with these words and files, which the server takes once, else a new one. */
 /** @param {number} chatId @param {string} text @param {{ data?: string, upload?: { name: string } }[]} items */
 export function sendAs(chatId, text, items) {
@@ -69,14 +80,14 @@ function toDraft(chatId, words) {
 addEventListener('pagehide', (e) => {
   if (e.persisted) return; // kept whole by the browser, bubbles and all
   for (const [chatId, box] of outboxes) {
-    // One already posted is most likely in: only what is waiting, refused, or still behind one that is.
-    const unsent = box.filter((m) => m.state === 'waiting' || m.state === 'failed' || (m.state === 'sending' && !m.posted));
+    // One posted for the first time is most likely in: only what is waiting, refused, still behind one that is, or on a
+    // second try (its first went unanswered, and the id kept with it stops it landing twice).
+    const unsent = box.filter((m) => m.state === 'waiting' || m.state === 'failed' || (m.state === 'sending' && (!m.posted || (m.tries ?? 0) > 1)));
     toDraft(
       chatId,
       unsent.map((m) => m.text),
     );
-    const posted = unsent.filter((m) => m.posted).map(({ sendId, text, saved }) => ({ sendId, text, files: filesOf(/** @type {{ data?: string }[]} */ (saved ?? [])) }));
-    if (posted.length) keepMaybeSent(chatId, [...maybeSent(chatId).filter((o) => !posted.some((m) => m.sendId === o.sendId)), ...posted]);
+    keepIds(chatId, ...unsent);
     const files = unsent.flatMap((m) => m.saved ?? []);
     if (files.length) chatAttachments(chatId).restore(/** @type {import("./types/chat.d.ts").SavedItem[]} */ (files));
   }

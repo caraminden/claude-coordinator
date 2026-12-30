@@ -17,7 +17,8 @@ import { pickRoot } from './shm-root.ts';
 
 // In memory: node:sqlite's backup() syncs each copy and can't be told not to, about 500 in this file, which on a busy disk
 // held a turn's copy past its 30 s (#3131). The writer below pauses 1 ms a write: with no disk to wait for, its log grew to 500 MB.
-const tmp = tempRoot('app-copy-', pickRoot('app-copy-', 256 * 1024 * 1024));
+// 11 GiB: the route refuses a copy that leaves under 10 GiB free where it writes, so a machine with a smaller /dev/shm uses its disk.
+const tmp = tempRoot('app-copy-', pickRoot('app-copy-', 11 * 1024 ** 3));
 const root = tmp.dir;
 const home = join(root, 'home');
 const data = join(home, '.local/share/trips');

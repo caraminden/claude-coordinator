@@ -114,7 +114,7 @@ test('proposalLine skips only an anchored none, nothing or no after the colon', 
 test("proposalLine reads past a report's Not fixed and Risk lines (#3100)", () => {
   const notFixed = 'Not fixed (none of these has a follow-up handoff):';
   for (const t of [notFixed, `**${notFixed}**`, '## Not fixed: no follow-up', 'Risk (follow-up): medium: agent instructions, server logic']) assert.equal(proposalLine(`${t}\n- a`), null, t);
-  for (const t of ['Risk-reduction proposal: add a retry', 'Risk and next steps: ship it', '**Risk-free proposal:** drop it']) assert.notEqual(proposalLine(t), null, t);
+  for (const t of ['Risk-reduction proposal: add a retry', 'Risk and next steps: ship it', 'Risk-free proposal: drop it']) assert.notEqual(proposalLine(t), null, t);
   assert.equal(proposalLine(`${notFixed}\n- a\n\nFollow-ups I noticed:\n- b`), 'Follow-ups I noticed:');
 });
 

@@ -254,12 +254,15 @@ test('a public/ change picks the show-parts guard, and a lens change the review-
 
 test('a test that directly imports a src/, public/ or tools/ module is picked when that module changes (#1809)', () => {
   const missed: string[] = [];
-  for (const t of tracked.filter((f) => map.tests.some((re) => re.test(f)))) {
-    for (const dep of directImports(repo, t)) {
-      if (!/^(src|public|tools)\//.test(dep) || !tracked.includes(dep)) continue;
-      if (!lines([dep]).run.some((r) => r.test === t)) missed.push(`${t} imports ${dep}`);
-    }
-  }
+  const pairs = tracked
+    .filter((f) => map.tests.some((re) => re.test(f)))
+    .flatMap((t) => directImports(repo, t).map((dep) => [t, dep]))
+    .filter(([, dep]) => /^(src|public|tools)\//.test(dep) && tracked.includes(dep));
+  assert.ok(pairs.length > 1000, 'the tests import modules');
+  // One pick for all of them names each import it went by; only a pair it didn't name gets a pick of its own. A pick per pair
+  // read every test file each time: 135 s of the daily run (#3163).
+  const why = new Map(lines([...new Set(pairs.map(([, dep]) => dep))]).run.map((r) => [r.test, new Set(r.why)]));
+  for (const [t, dep] of pairs) if (!why.get(t)?.has(`imports ${dep}`) && !lines([dep]).run.some((r) => r.test === t)) missed.push(`${t} imports ${dep}`);
   assert.deepEqual(missed, [], "add the file to the map's @imports glob, or a rule line for it");
 });
 

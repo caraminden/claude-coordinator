@@ -122,6 +122,9 @@ test("a scheme's review set: new on trial, switches, a minion's learning, Histor
   // Phase 3: a round's verdict, and a person's disagreement, recorded with the tools.
   assert.equal((await tool({ slug: 'claims', run: { round: 1, verdict: 'fail' } })).text, 'Recorded round 1 of claims: fail.');
   assert.ok((await tool({ slug: 'claims', run: { round: 1, verdict: 'meh' } })).error);
+  // #3128: a critic's pass says where its unfixed notes go; a reviewer's pass doesn't.
+  assert.match((await tool({ slug: 'ui-screenshots', run: { round: 1, verdict: 'pass' } })).text, /^Recorded round 1 of ui-screenshots: pass\. A note you leave unfixed goes under "Not fixed" /);
+  assert.equal((await tool({ slug: 'pre-ship-review', run: { round: 1, verdict: 'pass' } })).text, 'Recorded round 1 of pre-ship-review: pass.');
   assert.equal((await tool({ slug: 'claims', person: 'Cara', words: 'Hedging is fine here.' }, 'record_verdict')).text, 'Recorded on claims: Cara, "Hedging is fine here.". Its later runs read it.');
   assert.match((await tool({})).text, /\nclaims \(critic, on, trial, 0% first-round pass\): diff: src\/\*\*$/);
   assert.match((await tool({ slug: 'claims' })).text, /## Verdicts[^]*Cara, \d{4}-\d\d-\d\d, on #\d+: "Hedging is fine here\."/);

@@ -585,7 +585,9 @@ export async function runSchemeTool(name: string, args: Record<string, unknown>)
       const slug = encodeURIComponent(String(args.slug));
       if (args.run !== undefined) {
         const r = await call('POST', `/api/projects/${C().PROJECT}/reviews/${slug}/runs`, { round: (args.run as { round?: unknown; verdict?: unknown } | null)?.round, verdict: (args.run as { round?: unknown; verdict?: unknown } | null)?.verdict });
-        return `Recorded round ${r.round} of ${args.slug}: ${r.verdict}.`;
+        // #3128: a pass with notes is where a critic's note gets dropped, so say what to do with one here.
+        const notes = r.verdict === 'pass' && (r.kind === 'critic' || r.kind === 'referee');
+        return `Recorded round ${r.round} of ${args.slug}: ${r.verdict}.${notes ? ' A note you leave unfixed goes under "Not fixed" as what the person will see, in the critic\'s words.' : ''}`;
       }
       if (args.refuted !== undefined) {
         if (args.slug !== 'pre-ship-review') throw new Error('refuted goes with slug pre-ship-review: the lessons are for its reviewer');

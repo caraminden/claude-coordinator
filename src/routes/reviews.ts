@@ -342,11 +342,12 @@ export const reviewRoutes: Route[] = [
     async handler({ req, res, app, caller, project, params }) {
       const { round, verdict } = (await readJson(req)) ?? {};
       await ensure(app, project);
-      const r = await app.store.reviews.recordRun(project.id, decodeURIComponent(params.slug), { ticketId: caller!.kind === 'coordinator' ? null : caller!.id, minion: minionName(caller!), round, verdict }).catch((err) => {
+      const slug = decodeURIComponent(params.slug);
+      const r = await app.store.reviews.recordRun(project.id, slug, { ticketId: caller!.kind === 'coordinator' ? null : caller!.id, minion: minionName(caller!), round, verdict }).catch((err) => {
         throw refused(err);
       });
       broadcast(app, project);
-      return json(res, 201, r);
+      return json(res, 201, { ...r, kind: app.store.reviews.get(project.id, slug)!.kind });
     },
   },
   {

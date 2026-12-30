@@ -108,7 +108,8 @@ running every rubric at once:
 
 ## 4. Act on each verdict
 
-- **pass:** done for this item.
+- **pass:** fix each `note:`, or list it under "Not fixed" as what the person will see, in the
+  critic's words ("nothing above the fold hints that account 1 expired"). Then the item is done.
 - **another round:** fix the blockers, remake the artifacts, and run round n+1 on these items only.
   A finding you think wrong goes to a fresh Grunt with the finding and the evidence, not your
   argument: `citadel:finding-checker` for code, a fresh critic for anything else. Drop it only on
@@ -187,6 +188,7 @@ ran: `professor: <cause> → <fix 1 in a few words>; applied: all / part / none 
 The result goes to people as one line per rubric, in the ready note when it fits and in the reply:
 
 - `<name> critic: pass (round 1)`
+- `<name> critic: pass (round 1), 1 note not fixed: <what the person will see>`
 - `<name> critic: 2 blockers fixed, 1 not fixed: <why>`
 - `<name> critic: after 3 rounds, still: <finding>` (the item went to the person)
 - `<name> critic: skipped: <why>`

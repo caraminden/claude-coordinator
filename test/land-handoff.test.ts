@@ -26,7 +26,10 @@ const LIVE = 'land: main is now at abc1234 "#9: usage bar"\ndeploy: live now: th
 const RESTART = 'land: main is now at def5678 "#9: server bit"\ndeploy: restart queued as citadel-restart: running turns carry on through it, and it reports here\ndeploy: not live yet after 75 s; the restart reports here when it is\n';
 
 /** A Landings in a data dir of its own, a minion worktree whose land.sh prints `out` and exits `code`, and fake deps that record what the server did. */
-function setup(name: string, opts: { owner?: number | null; ownerState?: string | null; running?: boolean; kept?: string | null; runners?: boolean; liveAlready?: boolean; liveAtWait?: boolean; apps?: string[]; deployOps?: DeployOps; requeue?: HandoffDeps['requeue']; redOwner?: HandoffDeps['redOwner'] } = {}) {
+function setup(
+  name: string,
+  opts: { owner?: number | null; ownerState?: string | null; running?: boolean; kept?: string | null; runners?: boolean; liveAlready?: boolean; liveAtWait?: boolean; apps?: string[]; deployOps?: DeployOps; requeue?: HandoffDeps['requeue']; redOwner?: HandoffDeps['redOwner']; room?: () => boolean } = {},
+) {
   const data = join(root, name, 'data');
   const cwd = join(root, name, 'wt');
   mkdirSync(join(cwd, 'tools'), { recursive: true });
@@ -37,6 +40,7 @@ function setup(name: string, opts: { owner?: number | null; ownerState?: string 
   const light: boolean[] = [];
   const lane: boolean[] = [];
   const fyi: boolean[] = [];
+  const here: boolean[] = [];
   const notes: string[] = [];
   const owned: any[] = [];
   const waits: { commit: string | null; text: string }[] = [];
@@ -58,6 +62,7 @@ function setup(name: string, opts: { owner?: number | null; ownerState?: string 
         lane.push(quickMessage({ author: from, text, images: [], quick: extra?.quick }));
         light.push(!!extra?.light);
         fyi.push(!!extra?.fyi);
+        here.push(!!extra?.here);
       },
       unpark: (id, by) => {
         did.push(`unpark ${id} by ${by}`);
@@ -96,6 +101,7 @@ function setup(name: string, opts: { owner?: number | null; ownerState?: string 
       did.push(`runnersBack: ${reason}${starved ? ' (starved)' : ''}`);
       return opts.runners ?? true;
     },
+    hereNow: () => opts.room?.() ?? true,
     liveAlready: async () => !!opts.liveAlready,
     wakeWhenLive: async (_id, commit, text) => {
       if (opts.liveAtWait) return false;
@@ -111,7 +117,7 @@ function setup(name: string, opts: { owner?: number | null; ownerState?: string 
     assert.ok(await landings.handOff(1, cwd, { PATH: process.env.PATH! }, args, { ...H, ...h }));
     await until('land.sh ends', async () => (await landings.look(1))?.code !== null);
   };
-  return { owned, waits, landings, ticket, did, sent, light, lane, fyi, notes, deps, land, handoffs: new LandHandoffs(deps), data, cwd };
+  return { owned, waits, landings, ticket, did, sent, light, lane, fyi, here, notes, deps, land, handoffs: new LandHandoffs(deps), data, cwd };
 }
 
 test("a ship that went through ticks the plan's ship step once; a refused or queued one ticks nothing (#2278)", async () => {
@@ -1620,14 +1626,19 @@ test('a prep line from a running land wakes the minion once, with the scratch-wo
   assert.doesNotMatch(prepMessage(prepConflict(tpl)!), /ship train|the train/);
   assert.equal(prepConflict(`${tpl}\nland: prep: ticket/7-x conflicts with 1234567 by its rebase, but the fix recorded ahead of time (git rerere) resolves it\n`), null);
   assert.equal(prepConflict(`${line}\nland: prep: ticket/7-x conflicts with ticket/3-y on ticket/2-z's ship train (a.txt), but the fix recorded ahead of time (git rerere) resolves it, so its rebase goes through once that train ships\n`), null, 'recorded already');
-  const s = setup('prep');
+  let room = false;
+  const s = setup('prep', { room: () => room });
   const gate = join(s.cwd, 'gate');
   writeFileSync(join(s.cwd, 'tools', 'land.sh'), `echo 'queue: 2nd in line (ahead: #2)' >&2\necho ${JSON.stringify(line)} >&2\nuntil [ -e ${JSON.stringify(gate)} ]; do sleep 0.05; done\nexit 1\n`);
   assert.ok(await s.landings.handOff(1, s.cwd, { PATH: process.env.PATH! }, [], H));
   await until('the prep line', async () => /land: prep:/.test((await s.landings.look(1))?.output ?? ''));
   await s.handoffs.poll();
+  assert.equal(s.sent.length, 0, 'not while perigee, where land.sh reads the record, has no room for the turn (#3116)');
+  room = true;
+  await s.handoffs.poll();
   await s.handoffs.poll();
   assert.equal(s.sent.length, 1, 'once per train top');
+  assert.deepEqual(s.here, [true], 'and its turn runs at perigee, whatever computer its others run on');
   assert.match(s.sent[0], /conflict with ticket\/3-y in a\.txt, src\/b\.ts/);
   assert.match(s.sent[0], new RegExp(`git worktree add --detach "\\$TMPDIR/train-prep" ${top}`));
   assert.match(s.sent[0], new RegExp(`-c rerere\\.enabled=true cherry-pick ${base}\\.\\.${head}`));

@@ -821,7 +821,7 @@ export interface HandoffDeps {
     emit(id: number, kind: string, data: unknown): unknown;
     /** Tick the plan's ship step once a ship went through (#2278). */
     tickShipped?(id: number): void;
-    send(id: number, author: string, text: string, images?: never[], extra?: { fyi?: boolean; light?: boolean; quick?: boolean }): void;
+    send(id: number, author: string, text: string, images?: never[], extra?: { fyi?: boolean; light?: boolean; quick?: boolean; here?: true }): void;
     close(id: number, text: string): Promise<void>;
     unpark(id: number, by: string, author: string, quiet?: boolean): boolean;
     relayMinion(from: number, to: number, author: string, text: string, urgent?: boolean, wake?: boolean, unparked?: boolean): unknown;
@@ -833,6 +833,8 @@ export interface HandoffDeps {
     deployLive(id: number): boolean;
     broadcastTicket(id: number): void;
   };
+  /** Whether perigee would start a turn of this minion's now, with nothing else waiting for it. */
+  hereNow(id: number): boolean;
   /** Who the server's messages are from. */
   from: string;
   /** A finished land's output, for the flakes it names (#1063). */
@@ -918,12 +920,13 @@ export class LandHandoffs {
     this.d.runner.broadcastTicket(id);
   }
 
-  /** A ship in line that will conflict once the train ahead ships (#1366): its minion records the fix now, once per train top and head. */
+  /** A ship in line that will conflict once the train ahead ships (#1366): its minion records the fix now, once per train top and head.
+   *  At perigee, as git keeps the record in the .git of the computer it is made on and land.sh reads this one's (#3116); not sent until a poll finds perigee free to take it. */
   private async tellPrep(id: number, run: Landing) {
     const p = prepConflict(run.output);
-    if (!p || !(await this.d.landings.prepNew(id, `${p.top} ${p.head}`))) return;
+    if (!p || !this.d.hereNow(id) || !(await this.d.landings.prepNew(id, `${p.top} ${p.head}`))) return;
     // fyi: it still runs a turn, but isn't someone writing in line (Landings.talked), so a clean ship still closes it.
-    this.d.runner.send(id, this.d.from, prepMessage(p), [], { fyi: true });
+    this.d.runner.send(id, this.d.from, prepMessage(p), [], { fyi: true, here: true });
   }
 
   /** A ship whose CI the runner pool has held for room ROOM_ASK_MIN min (#2523) has its Taskmaster check nothing is wrong, once a run. */

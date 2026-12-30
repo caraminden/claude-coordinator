@@ -369,6 +369,7 @@ function handoff(opts: { running?: boolean } = {}) {
         }),
         broadcastTicket: () => {},
       },
+      hereNow: () => true,
       from: 'Citadel',
       buildOwner: () => 2,
       runnersBack: alive(() => true),

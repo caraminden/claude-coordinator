@@ -77,6 +77,7 @@ export interface QueuedMessage {
   rerun?: true; // a cut-off turn's, given back to run again (#1958): it wakes nobody, so a seal set since stays
   refused?: true; // its payer's Claude sign-in wasn't working when it was sent (#3092): it rides with the next turn (QueueRecord.refused)
   quick?: boolean; // its sender's own word on the quick lane (#1986): a plan's answer or red CI that failed a ship may use it, an agent's Unseal not
+  here?: true; // its turn runs at perigee, whatever its minion's others do: what it asks for is read there (a conflict prep's record, #3116)
   light?: true; // a machine's notice of success (a land that landed, CI passed, a job done): a turn of only these runs at low effort (#951)
 }
 

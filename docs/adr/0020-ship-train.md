@@ -221,6 +221,9 @@ wakes its minion with the steps (`prepMessage` in `src/land.ts`). The minion che
 a scratch worktree with `git rerere` on, resolves them, and finishes the pick there. Its own branch never takes the
 unshipped commits.
 
+That turn runs at perigee, whatever computer the minion's others run on (#3116): git keeps the record in the `.git` it
+was made in, and land.sh reads perigee's. While perigee has no worker free for it, the wake isn't sent.
+
 The land's rebases (its own onto main, and a rider's onto a train) run with rerere on and continue past conflicts the
 record resolves. Every merge-tree check (the hand-off's `--check` too) counts a conflict the record resolves as clean, by replaying
 it in a scratch worktree (`rerere_covers`), so the waiting check doesn't eject the ship once main moves. If the train

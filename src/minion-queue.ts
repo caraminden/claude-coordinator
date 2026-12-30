@@ -98,6 +98,14 @@ export class MinionQueue {
     return [...(this.get(id).msgs ?? [])];
   }
 
+  /**
+   * The next turn runs at perigee for a message in it (QueuedMessage.here).
+   * shortcut: a turn cut off after it started is resumed where the minion's others run; keep the mark with the resume if one is ever lost so.
+   */
+  here(id: number): boolean {
+    return !!this.get(id).msgs?.some((m) => m.here);
+  }
+
   size(id: number): number {
     return this.get(id).msgs?.length ?? 0;
   }

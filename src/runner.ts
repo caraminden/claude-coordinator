@@ -2106,12 +2106,12 @@ export class Runner {
     author: string,
     text: string,
     images: MessageImage[] = [],
-    extra: { comment?: { about: string; path?: string }; from?: number; typed?: boolean; asker?: number | null; fyi?: boolean; light?: boolean; quick?: boolean; hold?: boolean; brief?: boolean; everyone?: boolean; ask?: object; answer?: object; go?: true } & object = {},
+    extra: { comment?: { about: string; path?: string }; from?: number; typed?: boolean; asker?: number | null; fyi?: boolean; light?: boolean; quick?: boolean; here?: true; hold?: boolean; brief?: boolean; everyone?: boolean; ask?: object; answer?: object; go?: true } & object = {},
     steer = false,
     files: MessageFile[] = [],
   ): { event: EventRow; parked?: true } {
     // Whose ask it is, when that isn't its author's or relay's now: a contraption's person, or a held relay's asker.
-    const { asker: askedBy, fyi, light, quick, hold, go: sent, ...shown } = extra;
+    const { asker: askedBy, fyi, light, quick, here, hold, go: sent, ...shown } = extra;
     extra = shown;
     const go = !!(sent || extra.comment); // a person's click: a paused scheme lets it through (#2803)
     if (!fyi) this.onMessage?.(ticketId);
@@ -2152,7 +2152,7 @@ export class Runner {
       ...(go ? { go: true as const } : {}),
       ...(fyi ? { fyi: true } : {}),
       ...(light ? { light: true as const } : {}),
-      ...(quick === undefined ? {} : { quick }),
+      ...(quick === undefined && !here ? {} : { quick, here }),
       asker,
     };
     for (const m of this.queue.sentAgain(ticketId, msg)) if (ticket && m.id != null) this.approvals.unsaid(ticket.project_id, m.id);
@@ -2758,7 +2758,7 @@ export class Runner {
   /** What the line asks of the machines, with what each minion's next turn is. */
   readonly machineHost: MachineHost = {
     machines: () => this.pools?.machines() ?? [],
-    mark: (id) => nextMark(this.runsOn.needs(id), this.queue.owed(id)?.away, () => this.fresh.freshStep(id)),
+    mark: (id) => (this.queue.here(id) ? 0 : nextMark(this.runsOn.needs(id), this.queue.owed(id)?.away, () => this.fresh.freshStep(id))),
     nameOf: (machineId, id) => (id !== undefined && this.runsOn.get(id)?.machine === machineId ? this.runsOn.get(id)!.name : (this.pools?.nameOf(machineId) ?? `machine ${machineId}`)),
     takes: (machineId, id, via, payer) => {
       const ticket = this.store.getTicket(id);

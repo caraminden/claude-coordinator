@@ -775,6 +775,12 @@ export class TurnLine {
     return this.isFirst(me, this.laneReady(), true);
   }
 
+  /** Whether perigee would start a turn of an idle minion now for a message the server sends it: a worker free in its pool or its quick lane. */
+  hereNow(ticketId: number): boolean {
+    if (this.paused() || this.closed || this.host.busy(ticketId) || this.has(ticketId) || this.bound(ticketId) || this.homeLacks(ticketId)) return false;
+    return !this.full(this.host.asks(ticketId).person) && (this.used() < this.size() || this.laneUsed() < POOL.lane[this.level]);
+  }
+
   private isFirst(me: LineEntry, ready: LineEntry[], home = false): boolean {
     const rest = ready.filter((e) => e.ticket !== me.ticket);
     return !rest.length || this.best([me, ...rest], home)?.ticket === me.ticket;
@@ -1000,7 +1006,7 @@ export class TurnLine {
       const g = { steps: 1, person: asks.person, place, forced, ...(lane && !place ? { lane: { since: Date.now() } } : {}), ...(over ? { over } : {}), key: key ?? keyOfTurn({ ticket: ticketId, since }) };
       this.granted.set(ticketId, g);
       if (place > 0) this.warm.set(ticketId, place);
-      else this.warm.delete(ticketId);
+      else if (this.host.pools?.mark(ticketId) !== 0) this.warm.delete(ticketId); // a turn held to perigee says nothing of where its others go
       const now = Date.now();
       this.book({ key: g.key, ticket_id: ticketId, person_id: asks.person, rank: asks.rank, ...placeRow(place), asked_at: key ? null : since, started_at: key ? null : now, over: over ?? (lane && past ? 'lane' : past && !key ? 'over' : null), size: place === CLOUD_PLACE ? null : SCHED.sizes.turn });
     }

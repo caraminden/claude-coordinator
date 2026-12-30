@@ -1177,6 +1177,67 @@ test('a turn whose machine went as it started runs at perigee; one marked for it
   assert.match(turnsOf(c)[0], /kept words/);
 });
 
+// #3116: git keeps a recorded conflict fix in the .git of the computer it was made on, and land.sh reads perigee's.
+test("a conflict prep's turn runs at perigee, and the minion's others where they did before", async (t) => {
+  t.after(() => (runner.pools = null));
+  const { desk, m } = await shipsAsItStarts();
+  const prep = (id: number) => runner.send(id, 'Citadel', 'record the fix', [], { fyi: true, here: true });
+  const place = (id: number) => runner.machineHost.mark(id);
+  const warm = (runner.turnLine as unknown as { warm: Map<number, number> }).warm;
+  const [full, pinned, free] = [minion(), minion(), minion()];
+  // Marked for a machine: that one turn is perigee's, the mark stays.
+  runner.runsOn.set(pinned, desk, 'Cara');
+  const mark = runner.runsOn.view(pinned);
+  prep(pinned);
+  await started(pinned);
+  assert.equal(runner.turnLine.placeOf(pinned), 0);
+  assert.deepEqual([runner.runsOn.view(pinned), place(pinned)], [mark, m.id], 'its next turn waits for its machine again');
+  end(pinned);
+  await idle(pinned);
+  // Not marked, perigee full and its person's machine free: the quick lane, not the machine; the machine it last ran on is still its first choice.
+  say(free);
+  await started(free);
+  end(free);
+  await idle(free);
+  unend(free);
+  say(full);
+  await started(full);
+  runner.turnLine.setSize(1, 'Cara');
+  warm.set(free, m.id);
+  assert.equal(runner.turnLine.hereNow(free), true, 'the quick lane has a worker');
+  prep(free);
+  await until('the prep turn', () => turnsOf(free).length === 2);
+  assert.deepEqual([runner.turnLine.placeOf(free), warm.get(free), place(free)], [0, m.id, null]);
+  assert.equal(runner.turnLine.hereNow(free), false, 'its own turn is running');
+});
+
+test('perigee takes no conflict prep while the line is paused, its pool and quick lane are full, or it lacks what the minion needs', async (t) => {
+  const [a, b, c, d] = [minion(), minion(), minion(), minion()];
+  assert.equal(runner.turnLine.hereNow(d), true);
+  runner.turnLine.setPause(true, 'Cara');
+  assert.equal(runner.turnLine.hereNow(d), false);
+  runner.turnLine.setPause(false, 'Cara');
+  t.mock.method(runner.machineHost, 'home', () => ({ why: 'perigee has no gpu' }));
+  assert.equal(runner.turnLine.hereNow(d), false);
+  t.mock.restoreAll();
+  for (const id of [b, c]) {
+    say(id);
+    await started(id);
+    end(id);
+    await idle(id);
+    unend(id);
+  }
+  say(a);
+  await started(a);
+  runner.turnLine.setSize(1, 'Cara');
+  for (const id of [b, c]) {
+    assert.equal(runner.turnLine.hereNow(d), true, 'a lane worker is free');
+    say(id);
+    await until('a lane turn', () => turnsOf(id).length === 2);
+  }
+  assert.equal(runner.turnLine.hereNow(d), false);
+});
+
 test('a killed turn marked for a machine that went keeps its resume in the line', async (t) => {
   t.after(() => (runner.pools = null));
   const { desk, s } = await shipsAsItStarts();

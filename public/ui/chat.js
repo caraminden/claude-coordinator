@@ -379,6 +379,8 @@ function morph(a, b) {
 
 // Follow new output only within this many pixels of the bottom (Citadel's rule, core.js).
 const BOTTOM_SLACK = 24;
+// The room left over a block shown from its top.
+const TOP_GAP = 8;
 
 /**
  * Mount a chat in `el`, which scrolls: give it a height (flex: 1; min-height: 0 in a column).
@@ -407,6 +409,10 @@ export function mountChat(el, opts = {}) {
   /** @type {Map<string, CardSlot>} */
   const cardEls = new Map(); // tool id → { isCard, el, done }
   let follow = true;
+  /** @type {Map<HTMLElement, number>} */
+  const unseen = new Map(); // the newest turn's cards and whole replies not yet shown from their top → their height when last looked at
+  /** @type {{ node: HTMLElement, hold: boolean, pressed: boolean } | null} */
+  let tall = null; // the block shown from its top: held there until you scroll, `pressed` when your last act was a click in it
   let frame = 0;
   let tick = 0;
   let dirty = 0; // the first turn to redraw
@@ -433,19 +439,27 @@ export function mountChat(el, opts = {}) {
       if (t.ask != null) n.el.append(fromHtml(askHtml(t.ask)));
       n.el.append(n.reply);
       log.append(n.el);
+      unseen.clear();
     }
     const o = { stepLabel: opts.stepLabel, now: Date.now(), open, retry: !!opts.onReply };
     t.blocks.forEach((b, i) => {
       let node = n.blocks.get(b.id);
       if (b.kind === 'text') {
         const streaming = t.running && i === t.blocks.length - 1;
-        node ??= div('');
+        if (!node) {
+          node = div('');
+          if (!streaming) unseen.set(node, 0);
+        }
         if (node.src !== b.text || node.streaming !== streaming) updateMarkdown(node, b.text, mdOpts(opts.markdown, streaming));
         Object.assign(node, { src: b.text, streaming });
       } else if (b.kind === 'card') {
-        node ??= div('cui-card');
+        if (!node) {
+          node = div('cui-card');
+          unseen.set(node, 0);
+        }
         const c = /** @type {CardSlot} */ (cardEls.get(b.tool));
         if (b.result && !c.done) Object.assign(c, { el: opts.block?.(b.name, b.input, b.result) ?? null, done: true });
+        if (b.result && tall?.pressed && tall.node === node) followEnd(); // answered in the card itself
         if (node.firstChild !== c.el) node.replaceChildren(...(c.el ? [c.el] : []));
       } else {
         const html = blockHtml(b, o, false);
@@ -492,14 +506,39 @@ export function mountChat(el, opts = {}) {
   let pressed = false; // a finger or pointer is down on the log (a drag, the scrollbar)
   let personUntil = 0; // scrolls before this are a person's: just after a gesture, and a fling's tail
   const PERSON_MS = 500;
+  const followEnd = () => {
+    follow = true;
+    tall = null;
+  };
+  // At the end, a block taller than the chat shows its top, not its bottom (#3152). Only as it arrives or fills in: one that
+  // streamed in, that you opened up yourself, or that the chat shrank under (a phone keyboard) stays at the end.
+  const findTall = () => {
+    if (!el.clientHeight) return; // not on screen yet
+    for (const [node, before] of unseen) {
+      const height = node.offsetHeight;
+      unseen.set(node, height);
+      if (!(height > before && height > el.clientHeight)) continue;
+      const { top } = el.getBoundingClientRect();
+      const at = node.getBoundingClientRect();
+      if (at.top < top - BOTTOM_SLACK && at.bottom > top) tall = { node, hold: true, pressed: false };
+    }
+    if (!tall) return;
+    unseen.delete(tall.node);
+    follow = latest.hidden = false;
+  };
   const stick = () => {
-    if (follow) el.scrollTop = el.scrollHeight;
+    if (follow) {
+      tall = null;
+      el.scrollTop = el.scrollHeight;
+      findTall();
+    }
+    if (tall?.hold) el.scrollTop += tall.node.getBoundingClientRect().top - el.getBoundingClientRect().top - el.clientTop - TOP_GAP;
   };
   const onScroll = () => {
     const now = performance.now();
     const byPerson = pressed || now < personUntil;
     if (byPerson) personUntil = Math.max(personUntil, now + 150);
-    if (el.scrollTop + el.clientHeight >= el.scrollHeight - BOTTOM_SLACK) follow = true;
+    if (el.scrollTop + el.clientHeight >= el.scrollHeight - BOTTOM_SLACK) followEnd();
     else if (follow && byPerson && el.scrollTop < lastTop) follow = false;
     else stick();
     lastTop = el.scrollTop;
@@ -508,6 +547,7 @@ export function mountChat(el, opts = {}) {
   /** @param {Event} e */
   const gesture = (e) => {
     if (e.type === 'touchstart' || e.type === 'pointerdown') pressed = true;
+    if (tall) tall.hold = tall.pressed = false;
     personUntil = performance.now() + PERSON_MS;
   };
   const release = () => {
@@ -519,6 +559,8 @@ export function mountChat(el, opts = {}) {
   /** @param {MouseEvent} e */
   const onClick = (e) => {
     const target = /** @type {Element} */ (e.target);
+    for (const node of unseen.keys()) if (node.contains(target)) unseen.delete(node);
+    if (tall?.node.contains(target)) tall.pressed = true;
     const head = target.closest('.cui-run-head');
     if (head && el.contains(head)) {
       const key = /** @type {string} */ (/** @type {HTMLElement} */ (head.parentElement).dataset.key);
@@ -536,7 +578,7 @@ export function mountChat(el, opts = {}) {
   };
   const toLatest = () => {
     el.scrollTop = el.scrollHeight;
-    follow = true;
+    followEnd();
     latest.hidden = true;
   };
   el.addEventListener('scroll', onScroll, { passive: true });
@@ -566,7 +608,7 @@ export function mountChat(el, opts = {}) {
       dirty = 0;
       open.clear();
       log.replaceChildren();
-      follow = true;
+      followEnd();
       now();
     },
     /**
@@ -581,7 +623,7 @@ export function mountChat(el, opts = {}) {
         }
       }
       turns.push({ ask: text, events: [] });
-      follow = true;
+      followEnd();
       now();
     },
     /**

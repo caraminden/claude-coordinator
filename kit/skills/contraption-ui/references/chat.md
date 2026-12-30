@@ -34,7 +34,8 @@ It updates in place (text through `updateMarkdown`), so a selection, focus and a
 streaming; it stays at the end while the log grows (a `block` card filling in later) or its box
 shrinks (an undo bar, a phone keyboard), and only a person scrolling up (wheel, touch, keys, the
 scrollbar) lets go of it, which shows "Latest ↓"; scrolling back to within 24 px of the end follows
-again. So don't add your own ResizeObserver or scroll pinning around it. The working line is its
+again. A card taller than the chat, or a whole reply on opening one, shows from its top instead (a reply that
+streams in keeps the end), until the person scrolls or answers: `ask()`, or the card's result after a click in it. So don't add your own ResizeObserver or scroll pinning around it. The working line is its
 only live region, so a screen reader hears progress without the whole log.
 
 - `block(name, input, result)`: draw a top-level call as your own card (Theory of Crafting's

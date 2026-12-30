@@ -112,7 +112,8 @@ export interface Chat {
 /**
  * Mount a chat in `el`, which becomes the scroller: give it a height (`flex: 1; min-height: 0` in a
  * column). Link /apps/_citadel/theme.css and ui/base.css first. It follows new output only within
- * 24 px of the bottom, with a "Latest" button otherwise; the working line is its only live region.
+ * 24 px of the bottom, with a "Latest" button otherwise; a card or whole reply taller than the chat
+ * shows from its top. The working line is its only live region.
  */
 export function mountChat(el: HTMLElement, opts?: ChatOptions): Chat;
 

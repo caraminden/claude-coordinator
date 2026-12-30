@@ -805,7 +805,7 @@ export function keepToCopy(el, id, words) {
   const text = kept.join('\n\n');
   const copy = h('button', { type: 'button', class: 'small secondary', onclick: () => void copyText(text, copy) }, 'Copy');
   el.querySelector(':scope > .left-words')?.remove();
-  el.append(h('div', { class: 'left-words' }, h('div', { class: 'muted' }, "You typed this and it wasn't sent"), h('pre', {}, text), copy));
+  el.append(h('div', { class: 'left-words' }, h('div', {}, "You typed this and it wasn't sent"), h('pre', {}, text), copy));
 }
 
 /** Whether a question card still holds picks or pictures nobody has sent: a reload would lose them (#1852). */

@@ -83,6 +83,12 @@ export function holdAtEnd() {
   for (const type of USER_SCROLL) addEventListener(type, stop, { capture: true, passive: true });
 }
 
+// At the chat's end, a window that shrinks (the phone's keyboard, a turn to landscape) keeps the end in sight. A resize comes
+// before the scroll event it causes, which would otherwise read as yours and end the following.
+addEventListener('resize', () => {
+  if (followChat && view?.kind === 'project' && view.id && document.getElementById('log')) scrollToBottom();
+});
+
 /** Where each thread was scrolled to, so coming back lands in the same place. */
 export function saveScroll() {
   if (view?.kind !== 'project' || !view.id) return;

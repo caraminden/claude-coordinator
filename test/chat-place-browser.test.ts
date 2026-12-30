@@ -196,3 +196,21 @@ for (const [label, size] of [
     await shoot(page, `far-answer-${label}`);
   });
 }
+
+for (const [label, to] of [
+  ['the keyboard opens', { width: 390, height: 430 }],
+  ['the phone turns to landscape', { width: 780, height: 390 }],
+] as const) {
+  test(`at the end of a chat, the last message stays over the box when ${label}, and new ones are followed`, { skip }, async () => {
+    const c = chat('New phone');
+    const page = await open(c.hash, { width: 390, height: 780 });
+    await scrollUp(page, 0);
+    await page.send('Emulation.setDeviceMetricsOverride', { ...to, deviceScaleFactor: 2, mobile: true });
+    await waitFor(page, 'the new size', `innerHeight === ${to.height}`);
+    await waitFor(page, 'the end of the chat', `${toEnd} < 60`);
+    ok(await srv.call(`/api/tickets/${c.id}/messages`, { text: `said since ${label}`, sendId: label }));
+    await waitFor(page, 'the message', `document.getElementById('log').textContent.includes('said since ${label}')`);
+    await quiet(page, c);
+    await waitFor(page, 'the end of the chat again', `${toEnd} < 60`);
+  });
+}

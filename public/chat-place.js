@@ -83,9 +83,15 @@ export function holdAtEnd() {
   for (const type of USER_SCROLL) addEventListener(type, stop, { capture: true, passive: true });
 }
 
-// At the chat's end, a window that shrinks (the phone's keyboard, a turn to landscape) keeps the end in sight. The scroll it may
-// cause, before or after this event, is not yours either (core.js sizedAt).
+// The size the page is laid out in: a phone browser's toolbar sliding in as you scroll up, or a pinch, leaves it alone.
+const layoutSize = () => `${document.documentElement.clientWidth}x${document.documentElement.clientHeight}`;
+let sizedAt = layoutSize();
+addEventListener('scroll', () => void (sizedAt = layoutSize()), { passive: true }); // a scrollbar that came since is no resize
+
+// At the chat's end, a window that shrinks (the phone's keyboard, a turn to landscape) keeps the end in sight. A resize comes
+// before the scroll event it causes, which would otherwise read as yours and end the following.
 addEventListener('resize', () => {
+  if (sizedAt === (sizedAt = layoutSize())) return;
   if (followChat && view?.kind === 'project' && view.id && document.getElementById('log')) scrollToBottom();
 });
 

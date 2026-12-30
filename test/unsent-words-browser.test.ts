@@ -46,6 +46,7 @@ const box = `document.querySelector('.composer textarea')`;
 const send = (page: Page, text: string) => page.eval(`(() => { const b = ${box}; b.value = ${JSON.stringify(text)}; b.dispatchEvent(new Event('input', { bubbles: true })); b.form.requestSubmit(); })()`);
 async function shoot(page: Page, name: string) {
   if (!shots) return;
+  await waitFor(page, 'the splash lifted', `!document.querySelector('#splash')?.checkVisibility({ opacityProperty: true })`);
   const { data } = await page.send('Page.captureScreenshot', { format: 'png' });
   writeFileSync(join(shots, `${name}.png`), Buffer.from(data, 'base64'));
 }

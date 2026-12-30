@@ -242,15 +242,12 @@ export function letGo() {
   pinnedAt = Infinity;
   followChat = false;
 }
-const windowSize = () => `${innerWidth}x${innerHeight}`;
-let sizedAt = windowSize(); // at the last scroll: one that comes with a new size is the window's, not yours (#3142)
 let pinnedAt = Infinity; // where the last scrollToBottom left the chat: one that grew since still follows, till you move from it (#3108)
 // Captured, so the viewer's chat column (whose scroll events don't bubble) counts too.
 document.addEventListener(
   'scroll',
   (e) => {
     if (e.target !== document && e.target !== chatScroller()) return;
-    if (sizedAt !== (sizedAt = windowSize()) && followChat && document.getElementById('log')) return scrollToBottom();
     followChat = atBottom() || (followChat && Math.abs((chatScroller()?.scrollTop ?? window.scrollY) - pinnedAt) < 1);
     document.querySelector('.to-latest')?.toggleAttribute('hidden', followChat);
     renderCardJump();
@@ -262,7 +259,6 @@ export function scrollToBottom() {
   if (el) el.scrollTop = el.scrollHeight;
   else window.scrollTo(0, document.documentElement.scrollHeight);
   pinnedAt = el?.scrollTop ?? window.scrollY;
-  sizedAt = windowSize();
   followChat = true;
 }
 // Images finish loading after they are added; stay pinned to the bottom if you were following.

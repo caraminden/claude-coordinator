@@ -50,6 +50,7 @@ before(async () => {
     seed(c, `New ${label}`, 30);
     seed(c, `Far ${label}`, 30, true);
   }
+  for (const height of [430, 390]) seed(c, `End ${height}`, 30);
   seed(c, 'Big', 150, false, words.repeat(50));
   store.db.close();
   srv = await bootServer({ root: tmp.dir });
@@ -108,6 +109,7 @@ const read = (c: Chat, since = 0) =>
 
 async function shoot(page: Page, name: string) {
   if (!shots) return;
+  await waitFor(page, 'the splash lifted', `!document.querySelector('#splash')?.checkVisibility({ opacityProperty: true })`);
   const { data } = await page.send('Page.captureScreenshot', { format: 'png' });
   writeFileSync(join(shots, `${name}.png`), Buffer.from(data, 'base64'));
 }
@@ -119,7 +121,7 @@ async function quiet(page: Page, c: Chat) {
   await waitFor(page, 'its last line', `!!document.querySelector('#log [data-eid="${await last()}"]')`);
 }
 /** `expr` holds, and still does once the page has settled: a late scroll is what these bugs were. */
-const seen = (page: Page) => page.eval(`import('/core.js').then((m) => JSON.stringify({ reading: ${reading}, toEnd: ${toEnd}, y: scrollY, following: m.followChat }))`);
+const seen = (page: Page) => page.eval(`JSON.stringify({ reading: ${reading}, toEnd: ${toEnd}, y: scrollY })`);
 async function settles(page: Page, what: string, expr: string) {
   await waitFor(page, what, expr).catch(async (e) => assert.fail(`${e.message}: ${await seen(page)}`));
   await holds(`${what}, and it stays`, () => page.eval<boolean>(expr), { ms: 400 }).catch(async (e) => assert.fail(`${e.message}: ${await seen(page)}`));
@@ -205,8 +207,10 @@ for (const [label, to] of [
   ['the phone turns to landscape', { width: 780, height: 390 }],
 ] as const) {
   test(`at the end of a chat, the last message stays over the box when ${label}, and new ones are followed`, { skip }, async () => {
-    const c = chat('New phone');
+    const c = chat(`End ${to.height}`); // its own, read and scrolled to its end: one opened at its New line isn't followed
     const page = await open(c.hash, { width: 390, height: 780 });
+    await read(c);
+    await scrollUp(page, 300);
     await scrollUp(page, 0);
     await page.send('Emulation.setDeviceMetricsOverride', { ...to, deviceScaleFactor: 2, mobile: true });
     await waitFor(page, 'the new size', `innerHeight === ${to.height}`);
@@ -229,4 +233,15 @@ test('a chat too big to keep from where you are reading is kept with its newest 
   await reload(page);
   assert.equal(await page.eval(`JSON.parse(localStorage.getItem('cc-last-chat') || '{}').hash`), c.hash);
   await settles(page, 'the place after a reload', `(${reading})?.eid === '${at.eid}'`);
+});
+
+test("a phone browser's toolbar sliding in as you scroll up doesn't take you back to the end", { skip }, async () => {
+  const c = chat('Place phone');
+  const page = await open(c.hash, { width: 390, height: 780 });
+  await read(c);
+  await scrollUp(page, 300);
+  await scrollUp(page, 0);
+  await page.eval(`void Object.defineProperty(window, 'innerHeight', { value: innerHeight - 56 })`); // the toolbar shrinks this, not the layout
+  await page.eval(`dispatchEvent(new Event('wheel')); scrollTo(0, scrollY - 300); dispatchEvent(new Event('resize')); new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+  await holds('your place', () => page.eval<boolean>(`${toEnd} > 200`), { ms: 400 });
 });

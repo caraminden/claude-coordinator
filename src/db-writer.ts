@@ -90,6 +90,7 @@ export const WRITES = [
   'meterBookFacts',
   'meterSaveReplay',
   'setMachineProjects',
+  'noteMachine',
   'deleteMachine',
   'saveView',
   'setPushMuted',

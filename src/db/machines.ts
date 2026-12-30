@@ -190,6 +190,11 @@ export const machineQueries = {
     return this.getMachine(Number(lastInsertRowid))!;
   },
 
+  /** What a connected PC says about itself, which nothing acts on at once: queued for the write worker, so a beat lost on a slow disk holds nobody (#3156). */
+  noteMachine(this: Store, id: number, fields: Partial<Pick<Machine, 'last_seen_at' | 'report'>>) {
+    this.updateMachine(id, fields);
+  },
+
   updateMachine(this: Store, id: number, fields: Partial<Pick<Machine, 'name' | 'token_hash' | 'token_sealed' | 'last_seen_at' | 'notes' | 'workspace_tools' | 'mcp_kind' | 'mcp_command' | 'always_on' | 'last_check' | 'lend' | 'jobs' | 'job_settings' | 'report' | 'priority'>>) {
     const { lend, ...rest } = fields;
     const keys = Object.keys(rest) as (keyof typeof rest)[];

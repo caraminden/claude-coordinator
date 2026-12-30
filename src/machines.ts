@@ -905,7 +905,7 @@ export class MachineRelay {
     const drop = this.links.connected(machine.id, info, agent.since);
     if (drop) console.log(`Machines: ${machine.name}'s agent is back after ${Math.round((drop.at - drop.ended) / 1000)} s: ${drop.why}.`);
     this.sendAgentFiles(agent);
-    void untilSaved(() => this.store.updateMachine(machine.id, { last_seen_at: agent.since }));
+    this.store.noteMachine(machine.id, { last_seen_at: agent.since });
     this.onChange();
     agent.timers.push(setTimeout(() => this.checkIfDue(machine.id), CHECK_UNASKED_MS).unref(), setInterval(() => this.checkIfDue(machine.id), CHECK_EVERY_MS).unref());
     const ping = setInterval(() => {
@@ -938,7 +938,7 @@ export class MachineRelay {
     res.write(`data: ${JSON.stringify({ pool: this.poolFor(machine.id) })}\n\n`);
     const disk = this.diskFor(machine.id, os);
     if (disk) res.write(`data: ${JSON.stringify({ disk })}\n\n`);
-    void untilSaved(() => this.store.updateMachine(machine.id, { last_seen_at: runner.since }));
+    this.store.noteMachine(machine.id, { last_seen_at: runner.since });
     // Its CI role goes on the first time a runner agent connects, lent where the machine is; switched off after that, it stays off
     // (`runner_agent` marks that first time, and nothing else). As a role its owner switches on, it goes to every scheme they are
     // in (Josh's pick, "Every scheme you're in"); a row with no owner's to where the machine is.
@@ -971,7 +971,7 @@ export class MachineRelay {
     const machineId = Number(key.split(':')[0]);
     for (const [, j] of this.jobs) if (j.key === key) j.done({ ok: false, output: 'The runner agent went offline before it answered; what it did so far is on its PC (list shows it).' });
     runner.res.end();
-    if (this.store.getMachine(machineId)) void untilSaved(() => this.store.updateMachine(machineId, { last_seen_at: Date.now() }));
+    if (this.store.getMachine(machineId)) this.store.noteMachine(machineId, { last_seen_at: Date.now() });
     this.onChange();
   }
 
@@ -1056,7 +1056,7 @@ export class MachineRelay {
     // Their MCP servers are gone with the agent; ending the proxies' streams tells claude so.
     for (const id of agent.sessions) this.endSession(id, false);
     agent.res.end();
-    if (this.store.getMachine(machineId)) void untilSaved(() => this.store.updateMachine(machineId, { last_seen_at: Date.now() }));
+    if (this.store.getMachine(machineId)) this.store.noteMachine(machineId, { last_seen_at: Date.now() });
     this.onChange();
     this.jobHooks?.offline(machineId);
   }
@@ -1095,7 +1095,7 @@ export class MachineRelay {
     // What the PC can do (Build 7 M2), kept for its row while it is offline; an agent from before says nothing, so its row offers Update.
     agent.report = cleanReport(body.report);
     const report = agent.report && JSON.stringify(agent.report);
-    if (report && report !== machine.report) this.store.updateMachine(machine.id, { report });
+    if (report && report !== machine.report) this.store.noteMachine(machine.id, { report });
     // The Hyper-V VMs it reports that are machines of its owner's become its VMs (Build 10 H4).
     if (agent.report?.hyperv?.vms && vmsFound(this.store, machine, agent.report.hyperv.vms)) this.onChange();
     agent.servers = agent.managed ? [...(agent.found.length ? ['mcp' as const] : []), ...(agent.workspaces.length ? ['ws' as const] : [])] : (['mcp', 'ws'] as const).filter((s) => Array.isArray(body.servers) && body.servers.includes(s));

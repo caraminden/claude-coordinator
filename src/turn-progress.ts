@@ -165,14 +165,17 @@ export class TurnProgress {
 
   /**
    * The readout's ratio of what steps took to their guesses (#571), per scheme, read at most once a minute:
-   * every minion's view carries it.
+   * every minion's view carries it. Read on a worker (#3156): the answer is the last one read, 1 before the first.
    */
   stepRatio(projectId: number): number {
     const hit = this.stepRatios.get(projectId);
     if (hit && Date.now() - hit.at < 60_000) return hit.ratio;
-    const ratio = this.d.store.stepRatio(projectId);
-    this.stepRatios.set(projectId, { at: Date.now(), ratio });
-    return ratio;
+    const last = hit?.ratio ?? 1;
+    this.stepRatios.set(projectId, { at: Date.now(), ratio: last });
+    void readOff(this.d.store.db, 'stepRatio', { projectId })
+      .then((ratio) => this.stepRatios.set(projectId, { at: Date.now(), ratio }))
+      .catch((err) => console.error(`The steps' ratio of scheme ${projectId} wasn't read:`, err));
+    return last;
   }
 
   /**

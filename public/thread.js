@@ -31,7 +31,7 @@ import { chatJoin } from './join-check.js';
 import { chatWelcome, refreshWelcome } from './welcome.js';
 import { applyEvent, createProgress, nowDoing, planEstimate, runningFor } from './progress.js';
 import { asSpeaker, authorKind } from './avatars.js';
-import { clamp, drawToMatch, markQueued, messageBody, previewNodes, showTakenBack, strikeNote, unclamp, undrawnMatch, userBubble } from './bubbles.js';
+import { clamp, drawToMatch, fillAll, markQueued, messageBody, previewNodes, showTakenBack, strikeNote, unclamp, undrawnMatch, userBubble } from './bubbles.js';
 import { initSeen, leftText, narrow, phaseRows, progressUi, queuedCount, queuedTitle, renderProgress, scheduleProgress } from './progress-ui.js';
 import { answerRef, answerSummary, approvalCard, loopCard, messagesBelow, planCard, questionCard, settleSpend, speaker, speakerKind, spendCard } from './cards.js';
 import { stepsSaid } from './steps-card.js';
@@ -506,7 +506,7 @@ function chatFindBox() {
     const was = keep && state.at >= 0 ? state.was : null;
     if (state.marks.length) clearHighlights(log);
     const q = input.value.trim();
-    state.marks = q.length >= 2 ? [...log.querySelectorAll('.msg, .note')].filter((m) => !m.parentElement?.closest('.note')).flatMap((m) => highlight(m, q)) : [];
+    state.marks = q.length >= 2 ? [...fillAll(log).querySelectorAll('.msg, .note')].filter((m) => !m.parentElement?.closest('.note')).flatMap((m) => highlight(m, q)) : [];
     state.at = -1;
     const landed = state.goal == null ? -1 : state.marks.findLastIndex((m) => eidOf(m) === state.goal);
     // Start from the newest match, nearest where you usually are.

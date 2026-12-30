@@ -133,3 +133,71 @@ test('drawn to the end, a long message is exactly what it would be whole', { ski
   })()`);
   assert.equal(swapped, 'a card end', 'a link swapped for its file card while held is drawn as the card');
 });
+
+test('a huge message is formatted only to its fold at first, and ends the same as formatted whole', { skip }, async () => {
+  const page = await browser.page(`${app.base}#/p/1/t/7`, { width: 1200, height: 800 });
+  await waitFor(page, 'the message', `document.querySelector('#log .show-rest')`);
+  const rows = (each: string) => `Array.from({ length: 4000 }, (_, i) => \`${each}\`).join('\\n')`;
+  const shapes: Record<string, string> = {
+    'list, loose at its end': `${rows('- item **${i}** @Josh')} + '\\n\\n- last'`,
+    table: `'a | b\\n---|---\\n' + ${rows('r${i} | v')}`,
+    code: `'\`\`\`\\n' + ${rows('cmd ${i} and more')} + '\\n\`\`\`\\nAfter.'`,
+    paragraphs: `${rows('Said ${i} [a link](https://example.com/${i})\\n')}`,
+    'links longer than their words': `${rows('[${i}](https://example.com/${"x".repeat(200)})')}`,
+    'a comment past the cut': `'Hi\\n<!--\\n' + ${rows('hidden ${i}')} + '\\n-->\\n' + ${rows('shown ${i}')}`,
+    'one line': `'word '.repeat(20000)`,
+  };
+  for (const [name, text] of Object.entries(shapes)) {
+    const said = await page.eval<string>(`(async () => {
+      const { markdown } = await import(new URL('core.js', document.baseURI));
+      const { chipMentions, messageBody } = await import(new URL('bubbles.js', document.baseURI));
+      const text = ${text}, whole = markdown(text, 7), body = messageBody(text, null, 7, 1, ['Josh']);
+      chipMentions(whole, ['Josh']);
+      whole.normalize();
+      whole.dataset.body = '1';
+      const button = body.querySelector('.show-rest'), early = button.held.reduce((n, { piece }) => n + piece.textContent.length, 0), start = body.textContent.replace(button.textContent, '');
+      if (start.includes('hidden')) return 'shows the comment';
+      button.fill();
+      const jumped = body.textContent.replace(button.textContent, '') !== start;
+      for (let b; (b = body.querySelector('.show-rest')); ) b.click();
+      body.normalize();
+      return (early > whole.textContent.length / 2 ? 'formatted whole' : 'formatted to the fold') + (jumped ? ', changed when filled' : '') + (body.isEqualNode(whole) ? '' : ', differs');
+    })()`);
+    // A comment open at the cut is formatted whole; a list's spacing depends on all of it.
+    const want: Record<string, string> = { 'a comment past the cut': 'formatted whole', 'list, loose at its end': 'formatted to the fold, changed when filled' };
+    assert.equal(said, want[name] ?? 'formatted to the fold', name);
+  }
+});
+
+test('Copy on a code block, and Find, reach all of a huge message before its rest is formatted', { skip }, async () => {
+  const page = await browser.page(`${app.base}#/p/1/t/7`, { width: 1200, height: 800 });
+  await waitFor(page, 'the message', `document.querySelector('#log .show-rest')`);
+  const [copied, found] = await page.eval<[string, boolean]>(`(async () => {
+    const { messageBody, undrawnMatch } = await import(new URL('bubbles.js', document.baseURI));
+    let copied = '';
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { copied = t; } } });
+    const code = '\`\`\`\\n' + 'a line\\n'.repeat(9000) + 'heron\\n\`\`\`';
+    const el = messageBody(code, null, 7, 1);
+    el.querySelector('.cui-copy').click();
+    await 0;
+    return [copied, !!undrawnMatch(messageBody(code, null, 7, 2), 'heron')];
+  })()`);
+  assert.ok(copied.length > 62000 && copied.trimEnd().endsWith('heron'), `Copy took ${copied.length} characters`);
+  assert.ok(found, 'Find sees a word in the part not formatted yet');
+});
+
+test('a chat at its end stays there when formatting the rest changes the height of the start', { skip }, async () => {
+  const page = await browser.page(`${app.base}#/p/1/t/7`, { width: 1200, height: 800 });
+  await waitFor(page, 'the message', `document.querySelector('#log .show-rest')`);
+  await page.eval(`(async () => {
+    const { scrollToBottom } = await import(new URL('core.js', document.baseURI));
+    const { messageBody } = await import(new URL('bubbles.js', document.baseURI));
+    const text = Array.from({ length: 4000 }, (_, i) => '- item ' + i).join('\\n') + '\\n\\n- last';
+    window.body = messageBody(text, null, 7, 1);
+    document.querySelector('#log .msg.user').append(body);
+    scrollToBottom();
+    window.before = body.offsetHeight;
+  })()`);
+  await waitFor(page, 'the rest formatted, the height changed', `body.offsetHeight !== before`);
+  assert.ok(await page.eval(`(() => { const e = document.scrollingElement; return e.scrollHeight - e.scrollTop - innerHeight < 2; })()`), 'still at its end');
+});

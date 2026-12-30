@@ -4,7 +4,7 @@ import { GITHUB_NAME, machineAuthor, senderTone } from './chattext.js';
 import { api, fileHref, formatSize, h, me, openView, taskmasterName, view } from './base.js';
 import { askHeader } from './askcard.js';
 import { loadDraft, saveDraft } from './composer.js';
-import { markdown, threadRefs, holdPicSize } from './core.js';
+import { followChat, markdown, threadRefs, holdPicSize, scrollToBottom } from './core.js';
 import { noteStrike, struckSource } from './strike.js';
 import { optimistic } from './ui/optimistic.js';
 import { threadNumberHref } from './threadrefs.js';
@@ -28,7 +28,36 @@ export function unclamp(msg) {
 const DRAW_CHARS = 10_000;
 
 /** @typedef {{ parent: Node, piece: DocumentFragment }} Held Nodes of a long message not on the page yet, and where they go back. In a fragment, so a file card found meanwhile can still replace its link (checkFileLinks). */
-/** @typedef {HTMLButtonElement & { held: Held[], drawNext: (needle?: string, chars?: number) => boolean }} MoreButton A long message's "Show more". */
+/** @typedef {HTMLButtonElement & { held: Held[], fill: () => void, drawNext: (needle?: string, chars?: number) => boolean }} MoreButton A long message's "Show more"; `fill` formats what the opening left (messageBody). */
+
+/** Past this much source a message is formatted up to its fold as the chat opens, and the rest just after (#3130). */
+const FORMAT_CHARS = 2 * DRAW_CHARS;
+
+/** @param {HTMLElement} body */
+const tooLong = (body) => (body.textContent ?? '').length + 10 * body.querySelectorAll('*').length > DRAW_CHARS * 1.25;
+
+/** Long messages whose rest is still to be formatted. @type {MoreButton[]} */
+const unfilled = [];
+// One a frame, the newest first, each after a paint. One not on the page (collapsed, or its chat left) waits until it's asked for.
+const fillSoon = () =>
+  requestAnimationFrame(() =>
+    setTimeout(() => {
+      let button = unfilled.pop();
+      while (button && !button.isConnected) button = unfilled.pop();
+      const body = button?.parentElement;
+      const tall = body?.offsetHeight;
+      button?.fill();
+      // Its end can change how its start is spaced (a list turns out loose): a chat at its end stays there.
+      if (followChat && body?.offsetHeight !== tall) scrollToBottom();
+      if (unfilled.length) fillSoon();
+    }),
+  );
+
+/** Format the rest of the long messages in `el` now: Find does before it marks words, as formatting later would drop the marks. @template {Element} E @param {E} el @returns {E} */
+export function fillAll(el) {
+  for (const button of /** @type {NodeListOf<MoreButton>} */ (el.querySelectorAll('.show-rest'))) button.fill();
+  return el;
+}
 
 /** Take out of `el` what comes after its first `room` characters, into `held` in reading order. Returns the room left. @param {Node} el @param {number} room @param {Held[]} held */
 function holdBack(el, room, held) {
@@ -51,17 +80,42 @@ function holdBack(el, room, held) {
   return room;
 }
 
-/** Hold back all but the first part of a long message's drawn `body` behind "Show more"; a normal one stays as it is. @param {HTMLElement} body */
-export function drawInParts(body) {
-  if ((body.textContent ?? '').length + 10 * body.querySelectorAll('*').length <= DRAW_CHARS * 1.25) return;
+/**
+ * Hold back all but the first part of a long message's drawn `body` behind "Show more"; a normal one stays as it is.
+ * `rest`: `body` is only the message's start, and this formats all of it, about `chars` long.
+ * @param {HTMLElement} body @param {(() => HTMLElement) | null} [rest] @param {number} [chars]
+ */
+export function drawInParts(body, rest = null, chars = 0) {
+  if (!tooLong(body)) return;
   /** @type {Held[]} */
   const held = [];
   holdBack(body, DRAW_CHARS, held);
   const button = /** @type {MoreButton} */ (h('button', { type: 'button', class: 'show-all show-rest small secondary', onclick: () => button.drawNext() }));
-  const label = () => (button.textContent = `Show more (${Math.ceil(held.reduce((n, { piece }) => n + (piece.textContent ?? '').length, 0) / 1000).toLocaleString()} KB left)`);
+  const label = () => {
+    const left = rest ? chars - DRAW_CHARS : held.reduce((n, { piece }) => n + (piece.textContent ?? '').length, 0);
+    button.textContent = `Show more (${Math.ceil(left / 1000).toLocaleString()} KB left)`;
+  };
   button.held = held;
+  button.fill = () => {
+    if (!rest) return;
+    const whole = rest();
+    rest = null;
+    held.length = 0;
+    holdBack(whole, DRAW_CHARS, held);
+    for (const l of held) if (l.parent === whole) l.parent = body;
+    // Blocks drawn the same stay, so their pictures don't load again; not the last, which the cut (and `held`) is in.
+    const next = [...whole.childNodes];
+    const old = [...body.childNodes].filter((n) => n !== button);
+    let same = 0;
+    while (same < next.length - 1 && same < old.length && old[same].isEqualNode(next[same])) same++;
+    for (const n of old.slice(same)) n.remove();
+    button.before(...next.slice(same));
+    if (held.length) label();
+    else button.remove();
+  };
   // Puts the next part back where it was, so a list, a table or a code block simply goes on. True once it held `needle`.
   button.drawNext = (needle = '', chars = DRAW_CHARS) => {
+    button.fill();
     let found = false;
     for (let room = chars; room > 10 && held.length; ) {
       const { parent, piece } = /** @type {Held} */ (held.shift());
@@ -89,6 +143,13 @@ export function drawInParts(body) {
       const at = /** @type {Element} */ (e.target);
       if (at.closest('a.anchor')) button.drawNext('', Infinity);
       const pre = at.closest('.cui-copy')?.closest('pre');
+      if (pre && rest) {
+        // Its block is about to be drawn anew: copy from the new one.
+        e.stopImmediatePropagation();
+        const nth = [...body.querySelectorAll('pre')].indexOf(pre);
+        button.fill();
+        return /** @type {HTMLElement | null | undefined} */ (body.querySelectorAll('pre')[nth]?.querySelector('.cui-copy'))?.click();
+      }
       while (pre && held.some(({ parent }) => pre.contains(parent))) button.drawNext();
     },
     true,
@@ -97,6 +158,7 @@ export function drawInParts(body) {
 
 /** The "Show more" of a long message in `el` whose undrawn part holds `needle` (lower case), or undefined. @param {Element} el @param {string} needle */
 export function undrawnMatch(el, needle) {
+  fillAll(el);
   return [.../** @type {NodeListOf<MoreButton>} */ (el.querySelectorAll('.show-rest'))].findLast((b) => b.held.some(({ piece }) => piece.textContent?.toLowerCase().includes(needle)));
 }
 
@@ -118,11 +180,31 @@ export async function drawToMatch(el, words) {
 
 /** A message's rendered text, keeping its source so a strike_text that lands later can redraw it. @param {string} text @param {{ text: string }[] | null | undefined} strikes @param {number | null} ticketId @param {number} eventId @param {string[]} [mentions] */
 export function messageBody(text, strikes, ticketId, eventId, mentions) {
-  const body = markdown(struckSource(text, strikes), ticketId);
+  const src = struckSource(text, strikes);
+  /** @param {string} part */
+  const draw = (part) => {
+    const el = markdown(part, ticketId);
+    if (mentions?.length) chipMentions(el, mentions);
+    return el;
+  };
+  // Only as much of a huge message as reaches past its fold; the rest once the chat is on the page (#3130).
+  /** @type {HTMLElement | undefined} */
+  let body;
+  for (let size = FORMAT_CHARS; size * 2 < src.length && !(body && tooLong(body)); size *= 2) {
+    const line = src.lastIndexOf('\n', size) + 1;
+    const start = src.slice(0, line > size / 2 ? line : size);
+    // A comment left open would show as words.
+    body = start.lastIndexOf('<!--') > start.lastIndexOf('-->') ? undefined : draw(start);
+  }
+  const part = body && tooLong(body);
+  if (!body || !part) body = draw(src);
   body.dataset.body = String(eventId);
   Object.assign(body, { source: text, ticketId, strikes });
-  if (mentions?.length) chipMentions(body, mentions);
-  drawInParts(body);
+  drawInParts(body, part ? () => draw(src) : null, src.length);
+  if (part) {
+    unfilled.push(/** @type {MoreButton} */ (body.querySelector('.show-rest')));
+    if (unfilled.length === 1) fillSoon();
+  }
   return body;
 }
 

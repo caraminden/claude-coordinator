@@ -26,13 +26,13 @@ export interface Owed {
 const BY_HAND = /^(doing it now|done|can['’]t)\b/i;
 const OWED = /^(doing it now|later)\b/i;
 
-/** Whether a card asks for a step by hand: the answers it offers say so. */
-export const asksByHand = (card: Pick<Card, 'questions'>) => !!card.questions?.some((q) => q.options?.some((o) => BY_HAND.test(o.label)));
+/** Whether a card asks for a step by hand: a steps card, or one whose answers say so. */
+export const asksByHand = (card: Pick<Card, 'questions' | 'steps'>) => !!card.steps || !!card.questions?.some((q) => q.options?.some((o) => BY_HAND.test(o.label)));
 
 /** The steps still owed on this minion's cards, oldest first. The newest answer about a step (a card's header, a steps card's title) counts. */
 export function owedSteps(store: Pick<Store, 'eventsOfKinds'>, ticketId: number): Owed[] {
   const cards = store.eventsOfKinds(ticketId, ['question']).map((e) => ({ event: e.id, card: JSON.parse(e.data) as Card }));
-  const mine = cards.filter(({ card }) => card.steps || asksByHand(card));
+  const mine = cards.filter(({ card }) => asksByHand(card));
   if (!mine.length) return [];
   const answers = new Map<string, { by: string; picks: { selected?: string[] }[] }>();
   for (const e of store.eventsOfKinds(ticketId, ['user_message'], mine[0].event)) {

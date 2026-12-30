@@ -533,6 +533,7 @@ test('hand_off_land comes back while a step by hand is owed, and goes through wi
   const steps = await minion();
   store.addEvent(steps.id, 'question', { id: 'st', questions: [], steps: { title: 'Peek', why: 'w', list: [{ title: 'a', do: 'd', see: 's' }] } });
   assert.match((await hand(steps)).data.error, /"Peek".*0 of 1 done/);
+  assert.equal((await settle(steps, { questionId: 'st' })).data.by_hand, true, 'a steps card settled early too');
 });
 
 test('a pressed Ship It ships though a step by hand is owed, and leaves the minion open for it (#3141)', async () => {

@@ -397,7 +397,7 @@ the session's previous turn was cut off too, so an app that retries by itself ca
 leave it to the person. Any other ending resets it. A `fresh` or `blind` turn kept no session, so its
 `retry` is always `false`, and so is that of a turn cut off before its agent started (no `start` event):
 offer to send the whole prompt again, never by itself (tested). A turn whose whole reply was out by then ends with
-`end`, and one being stopped with `canceled` or `timeout`. If Citadel crashes or is killed before it can send the event, your stream just closes without an `end` or `error`: Citadel
+`end`, one a safeguard had stopped with `refused`, and one being stopped with `canceled` or `timeout`. If Citadel crashes or is killed before it can send the event, your stream just closes without an `end` or `error`: Citadel
 can't count those, so your server must: treat one as `interrupted` with `retry: true` only if that
 session's last turn didn't end cut off or closed the same way. In `ui/chat.js`, a mounted chat with `onReply` shows a Retry chip under the newest
 cut-off turn that sends `RETRY_SAY` through `onReply`, as reply chips do (tested in a browser).

@@ -218,6 +218,7 @@ test('a restart ends every turn at once, each with what became of it', async () 
     assert.deepEqual(last(whole), ['end', undefined]);
     assert.deepEqual(last(stopped), ['error canceled', undefined]);
     assert.deepEqual(last(refused), ['error refused', undefined], 'never a retry: the words would be refused again');
+    assert.equal(outcome(refused), 'refused');
     assert.deepEqual(last(steered), ['error interrupted', true]);
     assert.equal(store.getContraptionTurn(steered.events[0].data.turn)?.input_tokens, 1, 'what it had used is kept');
     assert.deepEqual(last(setUp), ['error interrupted', false]);

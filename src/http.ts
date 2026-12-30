@@ -117,10 +117,10 @@ export const acceptsGzip = new WeakSet<ServerResponse>();
 /**
  * The DB writes each request made, for the write worker (src/db-writer.ts, #795): `request` holds the last one's number
  * until its response is sent (`done`: work it started that outlives it, a turn, no longer counts), and `landed`, set by
- * the worker, is null once they have all landed, else a promise of it: false once it has waited 30 s, and the answer then says so. The response to a write waits for them however long they
- * take, off the event loop (#1244), so the client's next request, or a client reading the file, finds them (a GET's
- * doesn't, #3080: one whose saves the next request needs awaits `ownWrites()`); then a
- * moment for everyone else's, as a read does. A handler that answers from rows it just wrote awaits `ownWrites()`
+ * the worker, is null once they have all landed, else a promise of it, or of false after 30 s. The response to a write
+ * waits for them, off the event loop (#1244), so the client's next request, or a client reading the file, finds them;
+ * past those 30 s it says they aren't saved yet, never OK. A GET's doesn't wait (#3080: one whose saves the next
+ * request needs awaits `ownWrites()`). Then a moment for everyone else's, as a read does. A handler that answers from rows it just wrote awaits `ownWrites()`
  * first: a read on the server's thread waits only READ_WAIT_MS for them, so it never holds every other request.
  */
 export const writes = {
@@ -129,9 +129,12 @@ export const writes = {
   /** Waits a moment for anyone's queued writes, as a read does (#795). */
   settle: null as (() => void) | null,
 };
-/** Wait for this request's own DB writes: a handler that answers from a re-read of rows it just wrote awaits this first. */
+/**
+ * Wait for this request's own DB writes, however long they take: a handler that re-reads rows it just wrote awaits this
+ * first. It never gives up, as what comes after it (a kickoff, ending a session) must still happen (#3080).
+ */
 export const ownWrites = async () => {
-  if ((await writes.landed?.()) === false) throw new HttpError(500, STILL_SAVING);
+  while ((await writes.landed?.()) === false);
 };
 /** Not a 503, which some callers send again by themselves: the write is still queued, so that could do it twice. */
 const STILL_SAVING = 'Not saved yet: the disk is very slow right now. It may still go through, so check before you try again';

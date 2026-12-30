@@ -34,7 +34,7 @@ The Store's void writes run on one worker thread with its own connection, in the
   them. A refusal is a `NotSaved` (503, "Not saved: the disk is slow right now"); a one-time write with nobody to
   try again goes through `untilSaved` (`src/http.ts`). Boot and shutdown keep the 30 s.
 - An answer waits up to 30 s for its request's own writes, off the event loop; if they are still queued it says "Not
-  saved yet", never OK. The worker waits out another connection's lock for as long as it takes (#3080).
+  saved yet", never OK. A handler with more to do after its saves (`ownWrites()`) waits on until they are made. The worker waits out another connection's lock for as long as it takes (#3080).
   Step 2 (#1877, 2026-11-24, after the server froze for 15 and 21 s waiting on them) moved the hot ones:
   `recordTurn`, `markSeen` and `syncArtifacts` are async and run on the worker, resolving with its value
   (`ASYNC_WRITES`); memory's index sends its chunks (`memory.putChunks`) and the usage ledger its counts

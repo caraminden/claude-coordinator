@@ -758,6 +758,7 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
   const serving = (on = true) => {
     limitMs = on ? SERVING_DRAIN_MS : drainMs;
     lockMs = on ? SERVING_DRAIN_MS : WRITER_BUSY_MS;
+    if (!on) (refusedTo = 0), (lockSeen = false); // each write waits for itself again
     exec(`PRAGMA busy_timeout = ${lockMs}`);
   };
   const stop = () => ((stopping = true), thread.worker.terminate());

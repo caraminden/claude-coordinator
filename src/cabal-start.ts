@@ -528,6 +528,6 @@ export function memberJoined(app: App, lead: Ticket, ticketId: number, rowId: nu
   const r = store.cabalRow(rowId);
   const scheme = t ? schemeName(app, t.project_id) : '';
   const row = r ? rowName(r) : `row ${rowId}`;
-  store.addCabalLog(lead.id, by, `Started ${scheme} #${t?.number} for ${row}`);
+  void untilSaved(() => store.addCabalLog(lead.id, by, `Started ${scheme} #${t?.number} for ${row}`)); // apart: the row is already joined
   app.runner.leaveMail(lead.id, APP_NAME, `${by} started ${scheme} #${t?.number} "${t?.title}" for your row ${row}: it is on your board.`);
 }

@@ -32,8 +32,7 @@ const hold = (store: Store) => {
   const other = new DatabaseSync(store.path);
   other.exec('BEGIN IMMEDIATE');
   return () => {
-    if (other.isTransaction) other.exec('ROLLBACK');
-    if (other.isOpen) other.close();
+    if (other.isOpen) other.close(); // rolls back
   };
 };
 const timed = (f: () => unknown) => {
@@ -82,15 +81,15 @@ test("a write that meets another connection's lock itself gives up in about 2 s,
   assert.equal(store.createProject('now', null).name, 'now');
 });
 
-test('shutting down, a write waits the queue out again', async () => {
+test('shutting down, a write waits the queue out again, even right after one was refused', async () => {
   const { store, w } = open();
   w.serving();
-  w.serving(false);
-  assert.equal((store.db.prepare('PRAGMA busy_timeout').get() as { timeout: number }).timeout, 30_000);
   const release = hold(store);
   store.setSetting('k', 'queued');
-  // The lock goes on a thread of its own: this one waits below.
-  release();
+  timed(() => store.createProject('refused', null));
+  w.serving(false);
+  assert.equal((store.db.prepare('PRAGMA busy_timeout').get() as { timeout: number }).timeout, 30_000);
+  release(); // the worker may not have written yet: this waits for it
   assert.equal(store.createProject('late', null).name, 'late');
   assert.equal(store.getSetting('k'), 'queued');
 });
@@ -112,11 +111,17 @@ test('an answer whose saves are still queued when its wait ends says so, never O
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const release = hold(store);
   try {
-    for (const path of ['/plain', '/reads-back']) {
-      const res = await fetch(url + path, { method: 'POST' });
-      assert.equal(res.status, 500, path);
-      assert.match(((await res.json()) as { error: string }).error, /^Not saved yet: .*It may still go through/, path);
-    }
+    const res = await fetch(`${url}/plain`, { method: 'POST' });
+    assert.equal(res.status, 500);
+    assert.match(((await res.json()) as { error: string }).error, /^Not saved yet: .*It may still go through/);
+    // One with more to do once its rows are saved waits on, and does it.
+    const landed = writes.landed!;
+    let waits = 0;
+    writes.landed = (everyone) => (waits++, landed(everyone));
+    const reads = fetch(`${url}/reads-back`, { method: 'POST' });
+    await until('it waits again after its first wait ended', () => waits >= 2);
+    release();
+    assert.equal((await reads).status, 200);
   } finally {
     release();
     server.close();

@@ -33,8 +33,10 @@ a Retry chip under it when you pass `onReply`, which sends `RETRY_SAY` (a short 
 It updates in place (text through `updateMarkdown`), so a selection, focus and an open row survive
 streaming; it stays at the end while the log grows (a `block` card filling in later) or its box
 shrinks (an undo bar, a phone keyboard), and only a person scrolling up (wheel, touch, keys, the
-scrollbar) lets go of it, which shows "Latest ↓"; scrolling back to within 24 px of the end follows
-again. A card taller than the chat, or a whole reply on opening one, shows from its top instead (a reply that
+scrollbar) or the browser's Find lets go of it, which shows "Latest ↓"; scrolling back to within 24 px of the end follows
+again. On a reconnect, `load` the history again: the same conversation (its turns matched by what the person asked and the
+events' ids) keeps the rows they opened, and their place if they had scrolled up; another one opens at its end, and so does
+the same one after a `load([])`. A card taller than the chat, or a whole reply on opening one, shows from its top instead (a reply that
 streams in keeps the end), until the person scrolls or answers: `ask()`, or the card's result after a click in it; "Latest ↓" shows
 meanwhile only when something came under it. So don't add your own ResizeObserver or scroll pinning around it. The working line is its
 only live region, so a screen reader hears progress without the whole log.

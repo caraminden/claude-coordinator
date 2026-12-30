@@ -1,5 +1,6 @@
 // ui/chat.js in a real browser (test/browser.ts): a block taller than the chat shows from its top, at a desktop's and a
-// phone's width (#3152); everything else keeps the chat at its end (#287, test/chat-follow.test.js).
+// phone's width (#3152); everything else keeps the chat at its end (#287, test/chat-follow.test.js), but for someone reading
+// further up when the app reconnects, and the browser's Find (#3165).
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium, launch, serveUi, skipMessage, type App, type Browser } from './browser.ts';
@@ -36,6 +37,13 @@ const PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content
     const el = [...box.querySelectorAll(sel)].at(-1);
     return { top: el ? Math.round(el.getBoundingClientRect().top - box.getBoundingClientRect().top) : null, end: Math.round(box.scrollHeight - box.clientHeight - box.scrollTop), latest: !box.querySelector('.cui-latest').hidden };
   };
+  // Turns with a step row each, as a server would send them again.
+  window.talk = (from, to, name = 'q') => Array.from({ length: to - from }, (_, i) => from + i).map((i) => ({ ask: name + i, events: [
+    { type: 'tool', data: { id: name + 't' + i, name: 'look', input: {}, parent: null } }, result(name + 't' + i), text('needle' + i + '\\n\\n' + long(12), name + 'm' + i), end] }));
+  window.openRow = (i) => box.querySelectorAll('.cui-run-head')[i].click();
+  window.rows = () => [...box.querySelectorAll('.cui-run')].flatMap((r, i) => (r.querySelector('.cui-steps') ? [i] : [])).join();
+  // Where the words "needle<i>" are, under the chat's top.
+  window.needle = (i) => { const p = [...box.querySelectorAll('.cui-reply p')].find((e) => e.textContent === 'needle' + i); return Math.round(p.getBoundingClientRect().top - box.getBoundingClientRect().top); };
   window.past = [{ ask: 'hi', events: [text(long(30)), end] }];
   window.ready = true;
 </script>`;
@@ -119,5 +127,65 @@ for (const width of [1440, 390]) {
     atEnd(await run(`chat.push(end)`), 'its end moves nothing');
     atEnd(await run(`chat.ask('go'); chat.push(card('a', 300))`), 'a short card');
     atEnd(await run(`document.getElementById('chat').style.height = '250px'`), 'a phone keyboard');
+  });
+
+  test(`a reconnect keeps the message you are reading and the rows you opened (${width} px)`, { skip }, async () => {
+    const page = await browser.page(app.base, { width, height: 800 });
+    // Reading needle2 with its row open; `js` is the reconnect. Gives where the words were and are, and the open rows.
+    const reconnect = (js: string, first = 'chat.load(talk(0, 6))') =>
+      page.eval<{ was: number; is: number; rows: string; latest: boolean }>(`(async () => {
+        chat.load([]); ${first}; await at(); openRow(2); wheel(-1e6); await at(); wheel(needle(2) - 40); await at();
+        const was = needle(2); ${js}; const { latest } = await at(); return { was, is: needle(2), rows: rows(), latest };
+      })()`);
+    const kept = (r: { was: number; is: number; rows: string; latest: boolean }, what: string, row = '2') => {
+      assert.ok(r.was >= 0 && r.was < 100, `${what}, set up: ${JSON.stringify(r)}`);
+      assert.deepEqual({ ...r, is: Math.abs(r.is - r.was) <= 1 }, { was: r.was, is: true, rows: row, latest: true }, `${what}: ${JSON.stringify(r)}`);
+    };
+    kept(await reconnect('chat.load(talk(0, 6))'), 'the same turns');
+    kept(await reconnect('chat.load(talk(0, 9))'), 'turns missed meanwhile');
+    kept(await reconnect('chat.load(talk(1, 7))'), 'only the last turns', '1');
+    kept(await reconnect('chat.load(talk(0, 6))', 'chat.load(talk(1, 6)); openRow(1)').then((r) => ({ ...r, rows: r.rows.split(',').at(-1)! })), 'older turns too', '3');
+    kept(await reconnect('chat.load(talk(0, 6)); chat.push(text("More", "z")); await at(); chat.load(talk(0, 6))'), 'over and over');
+    const cut = `[...talk(0, 5), { ask: 'q5', events: talk(5, 6)[0].events.slice(0, 2) }]`;
+    kept(await reconnect('chat.load(talk(0, 6))', `chat.load(${cut})`), 'a reply cut off where the connection dropped');
+    const bare = (list: string) => `${list}.map((t) => ({ ...t, events: t.events.map((e) => ({ ...e, data: { ...e.data, message: undefined } })) }))`;
+    kept(await reconnect(`chat.load(${bare('talk(0, 6)')})`, `chat.load(${bare('talk(0, 6)')})`), 'words without ids');
+    kept(await reconnect(`document.getElementById('chat').style.display = 'none'; chat.load(talk(0, 6)); await at(); document.getElementById('chat').style.display = ''`), 'while the chat is hidden');
+  });
+
+  test(`another conversation opens at its end, and so does the same one when you were there (${width} px)`, { skip }, async () => {
+    const page = await browser.page(app.base, { width, height: 800 });
+    const run = (js: string) => page.eval<At>(`(async () => { ${js}; return at(); })()`);
+    const other = `const away = async () => { chat.load(talk(0, 6)); await at(); openRow(1); wheel(-600); await at(); }; await away()`;
+    atEnd(await run(`${other}; chat.load([...talk(0, 6, 'other'), { ask: 'bye', events: [text('Short.', 's'), end] }])`), 'another conversation');
+    assert.equal(await page.eval(`rows()`), '', 'with nothing open');
+    atEnd(await run(`${other}; chat.load([...talk(0, 6, 'other').map((t, i) => ({ ...t, ask: 'q' + i })), { ask: 'bye', events: [text('Short.', 's'), end] }])`), 'the same questions, other answers');
+    atEnd(await run(`${other}; chat.load([]); chat.load([...talk(0, 6), { ask: 'bye', events: [text('Short.', 's'), end] }])`), 'emptied first');
+    atEnd(await run(`${other}; chat.load([...talk(0, 6), { ask: 'bye', events: [text('Short.', 's'), end] }]); document.querySelector('.cui-latest').click(); openRow(0); await at(); chat.load([...talk(0, 6), { ask: 'bye', events: [text('Short.', 's'), end] }])`), 'at its end');
+    assert.equal(await page.eval(`rows()`), '0,1', 'and the rows are still open');
+  });
+
+  test(`a card you are answering stays put over a reconnect, and its answer follows the end (${width} px)`, { skip }, async () => {
+    const run = await open();
+    atTop(await run(`chat.load([...past, { ask: 'go', events: [card('a', 1400)] }]); await at(); press('.cui-card button'); chat.load([...past, { ask: 'go', events: [card('a', 1400)] }])`), 'reconnected');
+    atEnd(await run(`chat.push(result('a')); chat.push(text('Got it', 'n'))`), 'answered');
+  });
+
+  test(`the browser's Find stops on its match, and a layout jump still goes back to the end (${width} px)`, { skip }, async () => {
+    const page = await browser.page(app.base, { width, height: 800 });
+    const run = (js: string) => page.eval<At>(`(async () => { ${js}; return at(); })()`);
+    const seen = async (js: string, i: number, what: string) => {
+      const top = await page.eval<number>(`(async () => { ${js}; await at(); return needle(${i}); })()`);
+      assert.ok(top >= 0 && top < 500, `${what}: at ${top}`);
+    };
+    // As Chromium's find bar does it: it takes the keyboard, selects nothing, and scrolls with no gesture. (window.find doesn't scroll here.)
+    const bar = `document.hasFocus = () => false; chat.ask('go')`;
+    const jump = `document.getElementById('chat').scrollTop += needle(3) - 200`;
+    await seen(`chat.load(talk(0, 6)); ${bar}; await at(); ${jump}`, 3, 'found from the end');
+    await seen(`chat.push(text('More', 'z')); await at()`, 3, 'and more comes');
+    await seen(`${bar}; chat.push(card('a', 1400)); await at(); ${jump}`, 3, 'found from a tall card held at its top');
+    atTop(await run(`${bar}; chat.push(card('b', 1400)); await at(); fill('a', 1500)`), 'a tall card is still held at its top');
+    atEnd(await run(`${bar}; chat.push(card('c', 300)); await at(); fill('c', 450)`), 'a card grew while the page has no keyboard');
+    atEnd(await run(`${bar}; await at(); fill('a', 20); document.getElementById('chat').scrollHeight; fill('a', 1500)`), 'a card redrawn shorter and back in one go');
   });
 }

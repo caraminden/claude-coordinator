@@ -162,6 +162,47 @@ export function chatModel(turns, opts = {}) {
   return { items, running: !!items.at(-1)?.running };
 }
 
+/** What a block is, whichever list of turns it is in: its message's or first call's id. @param {Block} b */
+const blockKey = (b) => (b.kind === 'text' ? b.message : b.kind === 'steps' ? b.steps[0].id : b.kind === 'card' ? b.tool : null);
+
+/**
+ * The same turn in two lists: the same message from the person, and a block in common. Without ids, one's words start the other's.
+ * @param {ChatItem} a
+ * @param {ChatItem} b
+ */
+function sameTurn(a, b) {
+  if (a.ask !== b.ask) return false;
+  const [ka, kb] = [a, b].map((t) => t.blocks.map(blockKey).filter((key) => key != null));
+  if (ka.length && kb.length) return ka.some((key) => kb.includes(key));
+  const [wa, wb] = [a, b].map((t) => t.blocks.map((x) => (x.kind === 'text' ? x.text : '')).join(''));
+  return wa.startsWith(wb) || wb.startsWith(wa);
+}
+
+/**
+ * Where a conversation's parts are once it is loaded again, perhaps with turns more or fewer at either end: a block's old id →
+ * its new one, and a turn's old number → its new one. Empty for another conversation.
+ * @param {ChatItem[]} was
+ * @param {ChatItem[]} is
+ */
+function sameParts(was, is) {
+  /** @type {Map<string, string>} */
+  const to = new Map();
+  let from = 0;
+  was.forEach((a, k) => {
+    const j = is.findIndex((b, i) => i >= from && sameTurn(a, b));
+    if (j < 0) return;
+    from = j + 1;
+    to.set(String(k), String(j));
+    a.blocks.forEach((x, i) => {
+      // A message can have words either side of a call: the one in the same place, else the first.
+      const twins = is[j].blocks.filter((y) => y.kind === x.kind && blockKey(y) === blockKey(x));
+      const y = twins.find((t) => t === is[j].blocks[i]) ?? twins[0];
+      if (y) to.set(x.id, y.id);
+    });
+  });
+  return to;
+}
+
 // ---- The drawing, as HTML ----
 
 /** @type {Record<string, string>} */
@@ -493,12 +534,14 @@ export function mountChat(el, opts = {}) {
     clearInterval(tick);
     if (m.running) tick = setInterval(ticks, 1000);
     stick();
+    redraws?.takeRecords(); // its own changes end in stick()
   }
   let gone = false; // destroyed: a late push (an SSE still open) draws nothing and starts no clock
   const schedule = () => gone || (frame ||= requestAnimationFrame(draw));
   // Timers tick their own text, nothing else redraws.
   const ticks = () => {
     for (const t of /** @type {NodeListOf<HTMLElement>} */ (el.querySelectorAll('.cui-time[data-since]'))) t.textContent = duration(Date.now() - Number(t.dataset.since));
+    redraws?.takeRecords();
   };
 
   // Following the end: only a person can let go of it, by scrolling up with a gesture. Content that
@@ -546,15 +589,32 @@ export function mountChat(el, opts = {}) {
     }
     findTall();
     if (tall?.hold) el.scrollTop += offTop(tall.node);
+    left = { top: el.scrollTop, end: el.scrollHeight - el.clientHeight };
     markLatest();
   };
+  // The browser's Find scrolls with no gesture, as a layout jump does (#3165). It is Find when the chat is as long as stick()
+  // left it, nothing in it was redrawn since the last frame, and the keyboard is in the find bar.
+  let left = { top: 0, end: 0 };
+  let redrawn = false;
+  const redraws =
+    typeof MutationObserver === 'function'
+      ? new MutationObserver(() => {
+          redrawn = true;
+          requestAnimationFrame(() => (redrawn = false)); // a frame's scroll events come before this
+        })
+      : null;
+  redraws?.observe(log, { subtree: true, childList: true, characterData: true, attributes: true });
+  const found = () => !redrawn && document.hasFocus?.() === false && el.scrollHeight - el.clientHeight === left.end && Math.abs(el.scrollTop - left.top) > 1;
   const onScroll = () => {
     const now = performance.now();
     const byPerson = pressed || now < personUntil;
     if (byPerson) personUntil = Math.max(personUntil, now + 150);
     if (el.scrollTop + el.clientHeight >= el.scrollHeight - BOTTOM_SLACK) followEnd();
     else if (follow && byPerson && el.scrollTop < lastTop) follow = false;
-    else stick();
+    else if ((follow || tall?.hold) && found()) {
+      follow = false;
+      if (tall) tall.hold = false;
+    } else stick();
     lastTop = el.scrollTop;
     markLatest();
   };
@@ -614,21 +674,48 @@ export function mountChat(el, opts = {}) {
     cancelAnimationFrame(frame);
     if (!gone) draw();
   };
+  /** The parts of the log by id: a turn's own message under its number, then its blocks. @returns {[string, HTMLElement][]} */
+  const parts = () =>
+    nodes.flatMap((n, k) => {
+      const ask = /** @type {HTMLElement} */ (n.el.firstChild);
+      return [.../** @type {[string, HTMLElement][]} */ (ask === n.reply ? [] : [[String(k), ask]]), ...n.blocks];
+    });
   const lastEnded = () => turns.at(-1)?.events.some((e) => e.type === 'end' || e.type === 'error');
 
   const chat = {
     /**
-     * The chat's history: replaces whatever it shows.
+     * The chat's history: replaces whatever it shows. The same conversation again (a reconnect) keeps the rows you opened, and your
+     * place if you had scrolled up.
      * @param {Turn[]} list
      */
     load(list) {
-      turns = (list ?? []).map((t) => ({ ask: t.ask, events: [...(t.events ?? [])] }));
+      if (gone) return;
+      const next = (list ?? []).map((t) => ({ ask: t.ask, events: [...(t.events ?? [])] }));
+      const away = !follow && !tall?.hold;
+      const to = away || open.size ? sameParts(chatModel(turns, { card }).items, chatModel(next, { card }).items) : new Map();
+      const keep = away && to.size > 0;
+      const { top } = el.getBoundingClientRect();
+      const before = keep ? parts().map(([id, node]) => ({ id: to.get(id), node, at: node.getBoundingClientRect() })) : [];
+      const reading = before.find((p) => p.id && p.at.height && p.at.bottom > top);
+      const block = keep && tall ? { ...tall, id: before.find((p) => p.node === tall?.node)?.id } : null;
+      const opened = [...open].map((id) => to.get(id));
+      turns = next;
       nodes = [];
       dirty = 0;
       open.clear();
+      for (const id of opened) if (id) open.add(id);
       log.replaceChildren();
       followEnd();
+      follow = !keep;
       now();
+      if (!keep) return;
+      const after = new Map(parts());
+      const node = block?.id && after.get(block.id);
+      if (block && node) tall = { node, hold: false, pressed: block.pressed };
+      const same = reading && after.get(reading.id);
+      if (same) el.scrollTop += same.getBoundingClientRect().top - reading.at.top;
+      else if (el.clientHeight) followEnd(); // what you were reading is gone (0 high: a hidden page, which keeps its own place)
+      stick();
     },
     /**
      * Your message: a new turn starts with it.
@@ -680,6 +767,7 @@ export function mountChat(el, opts = {}) {
       document.removeEventListener('keydown', gesture);
       for (const type of ['touchend', 'touchcancel', 'pointerup', 'pointercancel']) document.removeEventListener(type, release);
       sized?.disconnect();
+      redraws?.disconnect();
       el.removeEventListener('click', onClick);
       el.replaceChildren();
       el.classList.remove('cui-chat');

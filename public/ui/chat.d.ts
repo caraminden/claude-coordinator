@@ -98,7 +98,7 @@ export interface ChatOptions extends RenderOptions {
 }
 
 export interface Chat {
-  /** The chat's history: replaces whatever it shows. */
+  /** The chat's history: replaces whatever it shows. The same conversation again (a reconnect) keeps the opened rows, and the place of someone who had scrolled up. */
   load(turns: Turn[]): void;
   /** Your message: a new turn starts with it, "Thinking…" until its events come. */
   ask(text: string): void;

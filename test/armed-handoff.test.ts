@@ -7,7 +7,7 @@ import { ARMED_NOTE, type Armed } from '../src/armed-handoff.ts';
 import { armedKey } from '../src/db-keys.ts';
 import { Store } from '../src/db.ts';
 import { git } from './git.ts';
-import { addReview, agentToken, bootServer, releaseFake, type Booted, stopProcs, tempRoot, until } from './helpers.ts';
+import { addReview, agentToken, bootServer, holdWrites, releaseFake, type Booted, stopProcs, tempRoot, until } from './helpers.ts';
 
 // #2046 (Josh, 2026-11-25, picked "Start" on #2031's "Hand off once, ship when ready"): a pipeline change from a minion
 // that doesn't hold the pipeline lane is armed, not refused or started: it joins the lane's queue by itself and the
@@ -682,4 +682,91 @@ test("a second call while a ship runs leaves the running ship's words alone, by 
   rmSync(holdShip(m.id));
   await until('the ship ends', async () => (await m.asMinion(`/api/tickets/${m.id}/land`)).data.code === 0);
   assert.ok(store.shipWords.of(m.id)[0].finished_at);
+});
+
+// #3153: a write the server makes itself is refused while the disk is stuck (#3080), and each of these made one after the
+// thing it describes had happened.
+/** Hold the database until the server has refused a write of its own, made after what `f` started. */
+async function refusedOnce<T>(f: () => Promise<T>, started: () => boolean): Promise<T> {
+  const release = holdWrites(store);
+  try {
+    const answer = f();
+    await until('it to start', started);
+    assert.equal((await srv.call('/api/projects', { name: 'Refused' })).status, 503);
+    release();
+    return await answer;
+  } finally {
+    release();
+  }
+}
+
+test("the land tool's ship keeps its words when their save is refused at first", async () => {
+  const m = await minion();
+  writeFileSync(join(m.cwd, 'tools', 'land.sh'), 'touch started\nwhile [ ! -e go ]; do sleep 0.1; done\n');
+  const r = await refusedOnce(
+    () => m.asMinion(`/api/tickets/${m.id}/land`, { words: 'Maps load faster.' }),
+    () => existsSync(join(m.cwd, 'started')),
+  );
+  assert.equal(r.status, 202, JSON.stringify(r.data));
+  assert.deepEqual(
+    store.shipWords.of(m.id).map((w) => w.words),
+    ['Maps load faster.'],
+  );
+  writeFileSync(join(m.cwd, 'go'), '');
+  await until('the ship ends', async () => (await m.asMinion(`/api/tickets/${m.id}/land`)).data.code === 0);
+});
+
+test('a hand-off whose words are refused arms nothing, and handed off again it is armed', async () => {
+  const m = await minion('src/plain.ts');
+  const release = holdWrites(store);
+  try {
+    assert.equal((await m.handOff({ when: 'proof', words: 'Maps load faster.' })).status, 503);
+  } finally {
+    release();
+  }
+  assert.equal((await m.handOff({ when: 'proof', words: 'Maps load faster.' })).status, 202);
+  assert.equal(m.texts().filter((x) => x.startsWith(PROOF_NOTE)).length, 1, 'armed once');
+  assert.equal(store.shipWords.waiting(m.id, 'ship')?.words, 'Maps load faster.');
+});
+
+test('what a ship taught is not queued when its words are not saved, so a retry queues it once', async () => {
+  const m = await minion();
+  const learned = () => m.asMinion(`/api/tickets/${m.id}/learned`, { learned: 'the cache lives in target/', words: 'Maps load faster.' });
+  store.db.exec("CREATE TRIGGER refuse_words BEFORE INSERT ON ship_words BEGIN SELECT RAISE(ABORT, 'refused'); END");
+  try {
+    assert.notEqual((await learned()).status, 200);
+  } finally {
+    store.db.exec('DROP TRIGGER refuse_words');
+  }
+  assert.equal((await learned()).status, 200);
+  assert.equal(store.lessons.list(projectId).length, 1);
+});
+
+test("a deploy's report is kept when its save is refused at first", async () => {
+  const m = await minion();
+  const text = 'Deploy of abc1234 failed: the old version is up and healthy';
+  const release = holdWrites(store);
+  try {
+    const report = m.asMinion(`/api/tickets/${m.id}/deploy`, { ok: false, text });
+    assert.equal((await srv.call('/api/projects', { name: 'Refused' })).status, 503);
+    release();
+    const r = await report;
+    assert.equal(r.status, 201, JSON.stringify(r.data));
+  } finally {
+    release();
+  }
+  assert.equal(store.shipWords.failures(projectId).length, 1);
+});
+
+test("a lane holder's ship that landed while the disk was stuck still passes the lane on", async () => {
+  const m = await minion();
+  store.claims.take(projectId, LANE, m.id, 'Cara');
+  writeFileSync(join(m.cwd, 'tools', 'land.sh'), `[ "$1" = --check ] && exit 0\ntouch started\nwhile [ ! -e go ]; do sleep 0.1; done\nprintf '%b' 'land: main is now at abc1234 "#9: lane change"\\n'\ntouch ended\n`);
+  assert.equal((await m.handOff()).status, 202);
+  await until('it runs', () => existsSync(join(m.cwd, 'started')));
+  await refusedOnce(
+    async () => writeFileSync(join(m.cwd, 'go'), ''),
+    () => existsSync(join(m.cwd, 'ended')),
+  );
+  await until('the lane to know it shipped', () => /abc1234/.test(store.claims.get(projectId, LANE)?.landed ?? 'abc1234'));
 });

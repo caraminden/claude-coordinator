@@ -170,8 +170,9 @@ land_verdict() {
       tail -n 40 "$log" >&2
       # The shared log is the next landing's within a second (#553 M6): a red one is kept under the branch's name, for two weeks.
       find "$state" -maxdepth 1 -name 'land-red-*.log' -mtime +14 -delete 2>/dev/null || true
-      kept="$state/land-red-${branch//\//-}.log"
+      kept="$state/land-red-${branch//\//-}.$(date +%s%N).log" # a retry's is its own (#3135); the last 5 stay
       cp "$log" "$kept" 2>/dev/null || kept=$log
+      ls -t "${kept%.*.log}".*.log 2>/dev/null | tail -n +6 | xargs -r rm -f || true
       failed=$(cat "$kept" 2>/dev/null) || failed=''
       if ! flakes=$(flake_only) || ! known_flakes "$flakes"; then
         [ -z "$flakes" ] || retry_in_place "failed in the full run but passed alone on perigee: $flakes"

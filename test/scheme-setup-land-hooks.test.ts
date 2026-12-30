@@ -3,7 +3,7 @@
 // QUEUE_DIR. Each is off by default, which the template's other tests pin by passing unchanged.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { ciSetup, git, GREEN, queueSetup, RED, setup, until } from './scheme-setup-land-fixture.ts';
@@ -18,7 +18,7 @@ test('guards: GUARD_CMD runs on the rebased commit; a failure refuses it, and ex
   const before = mainAt(r.main);
   const red = r.run();
   assert.equal(red.status, 1, red.stderr);
-  assert.match(red.stderr, /the guards \(.*\) failed on the rebased branch \(exit 1, full log: .*land-guards-ticket-1-x\.log\), so main is untouched/);
+  assert.match(red.stderr, /the guards \(.*\) failed on the rebased branch \(exit 1, full log: .*\/land-tries\/ticket-1-x~[^/]+\/guards\.log\), so main is untouched/);
   assert.equal(mainAt(r.main), before);
   assert.equal(git(r.main, 'rev-parse', 'ticket/1-x^'), before, 'the branch keeps the rebased commit, as on a red check');
   r.commit(r.wt, 'g', '2\n');
@@ -155,4 +155,45 @@ test('LOCK_FILE and QUEUE_DIR: a land waits on the lock another script holds the
   } finally {
     holder.kill('SIGKILL');
   }
+});
+
+// #3135: the logs were named by branch alone, so a second try overwrote the first's (Peek Auras #1612's 500 was never traced).
+for (const [kind, check, config, local] of [
+  ['guards', 'true', {}, `GUARD_CMD='seq 100; cat why; exit 1'\n`],
+  ['smoke', 'true', { SMOKE_CMD: 'seq 100; cat why; exit 1' }, ''],
+  ['check', 'seq 100; cat why; exit 1', {}, ''],
+  ['check', 'seq 100; cat why; exit 1', { EARLY_CHECK: '1' }, ''],
+] as [string, string, Record<string, string>, string][]) {
+  test(`a refused ship's ${kind} output is still there after the next try${config.EARLY_CHECK ? ', refused before the line too' : ''}`, () => {
+    const r = setup(check, config, local);
+    const refused = (why: string) => {
+      r.commit(r.wt, 'why', `${why}\n`);
+      const res = r.run();
+      assert.equal(res.status, 1, res.stderr);
+      const log = /full log: ([^)]+)\)/.exec(res.stderr)?.[1];
+      assert.ok(log, `the refusal names its log: ${res.stderr}`);
+      return log;
+    };
+    const whole = (why: string) => `${Array.from({ length: 100 }, (_, i) => i + 1).join('\n')}\n${why}\n`;
+    const first = refused('a 500');
+    const second = refused('something else');
+    assert.equal(readFileSync(first, 'utf8'), whole('a 500'), 'the path the first refusal named, all of it');
+    assert.equal(readFileSync(second, 'utf8'), whole('something else'));
+  });
+}
+
+test("a branch keeps its last 5 tries' output, and any try goes after two weeks", () => {
+  const r = setup('exit 1');
+  const tries = join(git(r.main, 'rev-parse', '--absolute-git-dir'), 'land-tries');
+  const old = ['ticket-1-x~20260101T000001Z-1', 'ticket-1-x~20260101T000002Z-1', 'ticket-1-x~20260101T000003Z-1', 'ticket-1-x~20260101T000004Z-1', 'ticket-1-x~20260101T000005Z-1'];
+  for (const name of [...old, 'ticket-1-x-2~20260101T000000Z-1', 'ticket-9-y~20260101T000000Z-1']) {
+    mkdirSync(join(tries, name), { recursive: true });
+    writeFileSync(join(tries, name, 'check.log'), 'red\n');
+  }
+  const aged = Date.now() / 1000 - 16 * 86_400;
+  utimesSync(join(tries, 'ticket-9-y~20260101T000000Z-1'), aged, aged);
+  assert.equal(r.run().status, 1);
+  const left = readdirSync(tries).sort();
+  assert.deepEqual(left.slice(0, 5), ['ticket-1-x-2~20260101T000000Z-1', ...old.slice(1)], "the oldest try goes, and another branch's stays");
+  assert.equal(left.length, 6, `this try's, and not the aged one: ${left.join(' ')}`);
 });

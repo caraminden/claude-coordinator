@@ -1,7 +1,7 @@
 // Part 1 of 4 of the land tests (#2208); the shared setup is in land-setup.ts.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { land, env, git, setup, tickets, issued, ci } from './land-fixture.ts';
@@ -104,13 +104,24 @@ test("a red run's full log is kept under the branch's name, so the next landing 
   const r = setup();
   r.commit(r.wt, 'b.txt', 'mine\n');
   const state = join(git(r.live, 'rev-parse', '--absolute-git-dir'), 'cc-deploy');
-  const kept = join(state, 'land-red-ticket-1-x.log');
-  const res = r.run({ FAIL_TESTS: '1' });
-  assert.equal(res.status, 1);
-  assert.ok(res.stderr.includes(`tests failed on the rebased branch (full log: ${kept})`), res.stderr);
-  assert.match(readFileSync(kept, 'utf8'), /red/);
+  const refused = () => {
+    const res = r.run({ FAIL_TESTS: '1' });
+    assert.equal(res.status, 1);
+    const kept = /tests failed on the rebased branch \(full log: ([^)]+)\)/.exec(res.stderr)?.[1];
+    assert.ok(kept && kept.startsWith(join(state, 'land-red-ticket-1-x.')), res.stderr);
+    assert.match(readFileSync(kept, 'utf8'), /red/);
+    return kept;
+  };
+  const first = refused();
+  writeFileSync(first, 'red, the first try\n');
+  for (let i = 1; i <= 5; i++) writeFileSync(join(state, `land-red-ticket-1-x.${i}.log`), 'older\n');
+  for (let i = 1; i <= 5; i++) utimesSync(join(state, `land-red-ticket-1-x.${i}.log`), 1, Date.now() / 1000 - 3600 + i);
+  const second = refused();
+  assert.notEqual(second, first);
+  assert.equal(readFileSync(first, 'utf8'), 'red, the first try\n', "a second red run doesn't replace the first's (#3135)");
+  assert.equal(readdirSync(state).filter((f) => f.startsWith('land-red-ticket-1-x.')).length, 5, "a branch's last 5 are kept");
   assert.equal(r.run().status, 0, 'the same branch, green');
-  assert.match(readFileSync(kept, 'utf8'), /red/, 'still the red run');
+  assert.match(readFileSync(second, 'utf8'), /red/, 'still the red run');
 });
 
 // F12a: a test run that can't write its temp file or its log never ran a test, but read "tests failed on the rebased branch".

@@ -131,6 +131,9 @@ test('--into --full: a red full check, or red CI, leaves the build untouched', (
   const res = red.run(3, '--into', 'build/1', '--full');
   assert.equal(res.status, 1);
   assert.match(res.stderr, /the full check or CI is red on ticket\/3-x/);
+  const log = /full log: ([^)]+)\)/.exec(res.stderr)?.[1] ?? '';
+  assert.match(log, /\/land-tries\/ticket-3-x~[^/]+\/check\.log$/, 'a path of this try alone');
+  assert.ok(existsSync(log));
   assert.equal(red.at('build/1'), red.at('main'));
 
   const ci = buildSetup({ CI_STATUS: 'false' });

@@ -1855,6 +1855,7 @@ fi
 # The main checkout is the first entry of the worktree list.
 MAIN=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
 state=$(git -C "$MAIN" rev-parse --absolute-git-dir)
+try=$(date -u +%Y%m%dT%H%M%SZ)-$$
 LOCK_FILE=${LOCK_FILE:-$state/land.lock} QUEUE_DIR=${QUEUE_DIR:-$state/land-queue}
 [[ $LOCK_FILE == /* ]] || LOCK_FILE=$MAIN/$LOCK_FILE
 [[ $QUEUE_DIR == /* ]] || QUEUE_DIR=$MAIN/$QUEUE_DIR
@@ -2428,6 +2429,18 @@ ci_more_ask() {
   queue_phase "waiting for CI on ${tip:0:12}, ${s}s more for $k, since $(date +%H:%M)"
 }
 
+# try_log <kind>: sets log to where this try's output goes, <.git>/land-tries/<branch>~<try>/<kind>.log (no branch name has a
+# "~"). The next try has a folder of its own, so the path a refusal names stays right. A branch keeps its last 5, for two weeks.
+try_log() {
+  local all="$state/land-tries" name=${branch//\//-} old
+  log="$all/$name~$try/$1.log"
+  [ ! -d "${log%/*}" ] || return 0
+  mkdir -p "${log%/*}" || true # then writing the log fails, and says so
+  find "$all" -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {} + 2>/dev/null || true
+  old=("$all/$name~"*)
+  [ ${#old[@]} -le 5 ] || rm -rf "${old[@]:0:${#old[@]}-5}" || true
+}
+
 # check_run <command> <log>: the check, under the check lock, into <log>; its exit code.
 check_run() {
   local rc=0
@@ -2464,7 +2477,7 @@ guards() {
   fi
   [ -n "$GUARD_CMD" ] || return 0
   queue_phase "running the guards"
-  log="$state/land-guards-${branch//\//-}.log"
+  try_log guards
   timeout -k 10 "$GUARD_TIMEOUT" bash -c "$GUARD_CMD" >"$log" 2>&1 </dev/null 9>&- 6>&- 7>&- || rc=$?
   case $rc in
     0) ;;
@@ -2626,7 +2639,7 @@ fast_recheck() {
   else moved="$BRANCH moved since the smoke check (on ${on:0:12}), by $moved"; fi
   queue_phase "re-running the smoke check: $([ "$want" = "$on" ] && echo "FAST_CHECK hasn't passed yet" || echo "$BRANCH moved")"
   say "smoke again: $moved, so the smoke check runs on this rebase onto ${want:0:12}"
-  log="$state/land-smoke-${branch//\//-}.log"
+  try_log smoke
   for c in "${cmds[@]}"; do
     rc=0
     timeout -k 10 "$SMOKE_TIMEOUT" bash -c "${!c}" >"$log" 2>&1 9>&- 7>&- 6>&- || rc=$?
@@ -2738,7 +2751,7 @@ build() {
     say "the check passed on this same rebase before the line and $BRANCH hasn't moved since, so it doesn't run again"
   else
     say "running $chk"
-    log="$state/land-check-${branch//\//-}.log"
+    try_log check
     check_run "$chk" "$log" || rc=$?
     if [ "$rc" != 0 ] && [ "$rc" != 124 ] && [ "$rc" != 137 ] && v=$(flaky <"$log"); then
       say "the check's red was flakes only (land_flaky: ${v//$'\n'/, }): running it once more, and only a green run passes"
@@ -3184,7 +3197,7 @@ early_check() {
     say "smoke: so the check doesn't decide here: getting in line, where it runs again"
     return 1
   fi
-  log="$state/land-check-${branch//\//-}.log"
+  try_log check
   rm -f "$log" # the check makes it as it starts: none afterwards means the check lock never came
   # One early check at a time waits for the check lock, so the head of the line waits behind at most one (EARLY_AHEAD).
   (
@@ -3219,7 +3232,7 @@ early_check() {
 smoke_red() { retro_log "smoke · $branch · $1 · $((SECONDS - t0))s"; }
 # The smoke check (step 0): before the line, so what fails in seconds never waits in it.
 smoke() {
-  local t0=$SECONDS out rc=0 passed=1
+  local t0=$SECONDS out rc=0 passed=1 log
   smoke_on=$(git rev-parse "refs/heads/$BRANCH") # what it saw, unless the early check's rebase sees a newer one (fast_recheck)
   say "smoke: checking $branch before it queues"
   early_conflict "$pre" "before the line" || refuse "smoke: it conflicts with $BRANCH, before the line ($((SECONDS - t0)) s), so nothing landed and nobody waited on it. Fix it, re-test, commit, then run this again"
@@ -3233,9 +3246,10 @@ smoke() {
   # A SMOKE_CMD that is the early check's own command runs once, on the rebase.
   if [ -n "$SMOKE_CMD" ] && [ "$SMOKE_CMD" != "$early_cmd" ]; then
     out=$(timeout -k 10 "$SMOKE_TIMEOUT" bash -c "$SMOKE_CMD" 2>&1 6>&-) || rc=$?
+    [ "$rc" = 0 ] || { try_log smoke && printf '%s\n' "$out" >"$log"; } || true
     if { [ "$rc" = 124 ] || [ "$rc" = 137 ]; } && [ -n "$FAST" ]; then
       smoke_red "SMOKE_CMD ran past $SMOKE_TIMEOUT s"
-      refuse "smoke: SMOKE_CMD ran past $SMOKE_TIMEOUT s, and a fast land goes live on it alone, so nothing landed. Find what hangs; a land labelled high takes the full gate"
+      refuse "smoke: SMOKE_CMD ran past $SMOKE_TIMEOUT s, and a fast land goes live on it alone, so nothing landed. Find what hangs; a land labelled high takes the full gate (full log: $log)"
     elif [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
       say "smoke: SMOKE_CMD ran past $SMOKE_TIMEOUT s, so it doesn't decide: getting in line"
       return 0 # it did not pass: no "passed" line (The Trans Agenda #76)
@@ -3243,7 +3257,7 @@ smoke() {
       known_red "smoke: SMOKE_CMD" <<<"$out" || {
         tail -n 60 <<<"$out" | sed 's/^/land: smoke: /' >&2
         smoke_red "SMOKE_CMD (exit $rc): $(first_error <<<"$out")"
-        refuse "smoke: SMOKE_CMD failed (exit $rc), before the line ($((SECONDS - t0)) s), so nothing landed and nobody waited on it. Fix it, re-test, commit, then run this again"
+        refuse "smoke: SMOKE_CMD failed (exit $rc), before the line ($((SECONDS - t0)) s), so nothing landed and nobody waited on it. Fix it, re-test, commit, then run this again (full log: $log)"
       }
       passed='' # it said so, and it did not pass either
     fi
@@ -3332,12 +3346,14 @@ verify_run() {
     fi
   fi
   if [ -n "$chk" ]; then
+    [ "$mode" != full ] || try_log check
     (
       flock -w "$CHECK_WAIT" 7 || { echo "land: the check lock was still taken after ${CHECK_WAIT}s"; exit 1; }
       timeout -k 30 "$CHECK_LIMIT" bash -c "$chk" 2>&1 7>&- 6>&-
     ) >"$log" 7>"$state/land-check.lock" || rc=$?
     if [ "$rc" != 0 ]; then
       tail -n 40 "$log" >&2
+      [ "$mode" != full ] || say "the check failed (full log: $log)"
       red=1 ids=$(land_failures <"$log" | sed "s|^$here/||")
       # A check that hung, failed on nothing land_failures can name, or never ran all its cargo tests, is one id of its own.
       if [ -z "$ids" ] || [ "$rc" = 124 ] || [ "$rc" = 137 ] || { grep -q '^cargo:' <<<"$ids" && cargo_cut <"$log"; }; then ids+=$'\nthe check'; fi
@@ -3478,7 +3494,7 @@ if [ "$mode" = into ] || [ "$mode" = full ]; then
     fi
     if [ -n "$chk" ]; then
       say "running $chk"
-      log="$state/land-check-${branch//\//-}.log"
+      try_log check
       (
         flock -w "$CHECK_WAIT" 7 || { echo "land: the check lock was still taken after ${CHECK_WAIT}s"; exit 1; }
         timeout -k 30 "$CHECK_LIMIT" bash -c "$chk" 2>&1 7>&- 6>&-

@@ -12,7 +12,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { access, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { access, link, mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { faultPoint } from './fault-points.ts';
@@ -30,6 +30,8 @@ export interface Landing {
 const MAX_OUTPUT = 64 * 1024;
 /** Finished landings' folders older than this go at the daily prune (server.ts). */
 const KEEP_MS = 14 * 24 * 3600_000;
+/** How many of a minion's last tries keep their output (keep()). */
+const KEEP_TRIES = 5;
 /** Said when the wrapper ended without writing a code: its unit was stopped, or a restart cut off a child. */
 export const NO_CODE = '\n[land.sh ended without an exit code: it was stopped, or a restart cut it off. Check `git log main`.]';
 
@@ -232,6 +234,7 @@ export class Landings {
 
   private async run(ticketId: number, cwd: string, env: Record<string, string>, args: string[], files?: Record<string, string>) {
     const waited = this.waiting.has(ticketId);
+    await this.keep(ticketId); // the last run's folder goes
     // A hand-off counts from before the folder is built, so a message meanwhile is kept; look() calls it running.
     const started = this.jobs.startLater({ dir: this.dir(ticketId), cwd, argv: ['bash', 'tools/land.sh', ...args], env, unit: `citadel-land-${this.unitTag}-${ticketId}-${Date.now()}`, description: `tools/land.sh for minion ${ticketId}`, ticketId, files });
     if (files) this.waiting.add(ticketId);
@@ -445,6 +448,27 @@ export class Landings {
     return join(this.dir(ticketId), 'output.log');
   }
 
+  /**
+   * An ended landing's whole output under a name of its own, run/landings/<minion>.tries/<when it started>.log, which stays when a
+   * retry replaces the folder (#3135). Gives that path, or log()'s when it can't be kept.
+   */
+  async keep(ticketId: number): Promise<string> {
+    const log = this.log(ticketId);
+    const tries = `${this.dir(ticketId)}.tries`;
+    try {
+      const kept = join(tries, `${Number(await readFile(join(this.dir(ticketId), 'started'), 'utf8'))}.log`);
+      await mkdir(tries, { recursive: true, mode: 0o700 });
+      await link(log, kept).catch((err) => {
+        if (thrown(err).code !== 'EEXIST') throw err; // kept already
+      });
+      for (const old of (await readdir(tries)).sort().slice(0, -KEEP_TRIES)) await rm(join(tries, old), { force: true });
+      return kept;
+    } catch (err) {
+      if (thrown(err).code !== 'ENOENT') console.error(`Keeping minion ${ticketId}'s ship output failed: ${thrown(err).message ?? err}`);
+      return log; // ENOENT: no run before this one
+    }
+  }
+
   /** Landings running as the server's child: the ones a restart would cut off. */
   running(): number {
     return this.jobs.running();
@@ -481,6 +505,12 @@ export class Landings {
     for (const name of names) {
       if (this.waiting.has(Number(name))) continue;
       try {
+        if (name.endsWith('.tries')) {
+          const tries = join(this.root, name);
+          for (const f of await readdir(tries)) if (now - (await stat(join(tries, f))).mtimeMs > KEEP_MS) await rm(join(tries, f), { force: true });
+          await rmdir(tries); // refused while any is left
+          continue;
+        }
         // A last run a restart cut off mid-delete (HostJobs renames it away, #1734) goes whatever its age, and so
         // does a folder a killed start never renamed in: its env file can hold a token.
         const gone = /\.(old-\d+|new)$/.test(name) || now - (await stat(join(this.root, name, 'code'))).mtimeMs > KEEP_MS;
@@ -815,7 +845,7 @@ export async function deployApps(ticketId: number, names: string[], commit: stri
 }
 
 export interface HandoffDeps {
-  landings: Pick<Landings, 'pending' | 'look' | 'readHandoff' | 'isWaiting' | 'settled' | 'wasTalked' | 'log' | 'prepNew' | 'reported' | 'markReported'> & Partial<Pick<Landings, 'stopped'>>;
+  landings: Pick<Landings, 'pending' | 'look' | 'readHandoff' | 'isWaiting' | 'settled' | 'wasTalked' | 'keep' | 'prepNew' | 'reported' | 'markReported'> & Partial<Pick<Landings, 'stopped'>>;
   store: { getTicket(id: number): { status: string; state: string | null; note?: string | null } | undefined | null; updateTicket(id: number, fields: { state?: string | null; note?: string | null }): unknown };
   runner: {
     emit(id: number, kind: string, data: unknown): unknown;
@@ -972,7 +1002,8 @@ export class LandHandoffs {
     } catch (err) {
       console.error(`Recording minion ${id}'s flakes failed: ${thrown(err).message ?? err}`);
     }
-    const tail = () => `The end of its output (all of it: ${this.d.landings.log(id)}):\n\`\`\`\n${outputTail(run.output)}\n\`\`\``;
+    const log = await this.d.landings.keep(id);
+    const tail = () => `The end of its output (all of it: ${log}):\n\`\`\`\n${outputTail(run.output)}\n\`\`\``;
     // Killed (no exit code, or a signal's) before it could say how it ended: git knows whether it shipped (#3096).
     const killed = r.kind === 'failed' && (run.output.endsWith(NO_CODE) || run.code! > 128);
     const cut = killed ? await once('cut', async () => (await this.d.shippedAnyway?.(id, h)) ?? null) : null;

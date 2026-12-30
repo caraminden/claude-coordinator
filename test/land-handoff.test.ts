@@ -639,7 +639,7 @@ test('each kind of failed land wakes the minion with the end of its output, and 
     const last = out.trimEnd().split('\n').pop()!;
     assert.ok(s.sent[0].includes(last), `${kind}: carries land.sh's last line`);
     assert.ok(s.sent[0].length < 8000, `${kind}: the tail, not the whole log (${s.sent[0].length})`);
-    assert.ok(s.sent[0].includes(s.landings.log(1)), `${kind}: says where the whole output is`);
+    assert.equal(readFileSync(/all of it: ([^)]+)\)/.exec(s.sent[0])![1]!, 'utf8'), out, `${kind}: says where the whole output is`);
     assert.equal(s.notes.length, 0, `${kind}: no shipped line`);
     assert.equal(s.ticket.state, null, `${kind}: the hand-off's outside state is cleared`);
     assert.ok(!s.did.some((d) => d.startsWith('close')), `${kind}: not dismissed`);
@@ -1778,6 +1778,47 @@ test('the start reads no landing folder before it returns, and the daily prune k
   assert.deepEqual(await l.pending(), [4], 'the hand-off left by the last server');
   await l.prune(Date.now());
   assert.deepEqual(readdirSync(dir).sort(), ['4', '5'], 'the old finished folder goes; the old unreported one and the recent one stay');
+});
+
+test('the output a refusal names is still there after the next tries, the last 5 of them, for two weeks (#3135)', async () => {
+  const s = setup('kept-tries');
+  const named: string[] = [];
+  for (let i = 1; i <= 7; i++) {
+    await s.land(`land: try ${i} failed\n`, 1);
+    await s.handoffs.poll();
+    named.push(/all of it: ([^)]+)\)/.exec(s.sent.at(-1)!)![1]!);
+    if (i === 2) assert.equal(readFileSync(named[0]!, 'utf8'), 'land: try 1 failed\n', "the first try's, at the path its refusal named");
+  }
+  assert.deepEqual(
+    named.map((f) => existsSync(f)),
+    [false, false, true, true, true, true, true],
+  );
+  assert.equal(readFileSync(named[2]!, 'utf8'), 'land: try 3 failed\n');
+
+  // A turn that waits on the land tool is told no path, and its output is kept all the same.
+  const t = setup('kept-tool-tries');
+  for (const out of ['one', 'two']) {
+    writeFileSync(join(t.cwd, 'tools', 'land.sh'), `echo ${out}\nexit 1\n`);
+    await t.landings.start(1, t.cwd, { PATH: process.env.PATH! });
+    await until('land.sh ends', async () => (await t.landings.look(1))?.code !== null);
+  }
+  const tries = join(t.data, 'run', 'landings', '1.tries');
+  assert.deepEqual(
+    readdirSync(tries).map((f) => readFileSync(join(tries, f), 'utf8')),
+    ['one\n'],
+  );
+
+  const old = Date.now() / 1000 - 15 * 86_400;
+  utimesSync(named[2]!, old, old);
+  await s.landings.prune();
+  assert.deepEqual(
+    named.map((f) => existsSync(f)),
+    [false, false, false, true, true, true, true],
+  );
+  for (const f of named.slice(3)) utimesSync(f, old, old);
+  await s.landings.prune();
+  await s.landings.prune();
+  assert.equal(existsSync(join(s.data, 'run', 'landings', '1.tries')), false, 'an empty folder goes too');
 });
 
 test("a last run's folder a restart left mid-delete is no hand-off, and the daily prune drops it whatever its age (#1734)", async () => {

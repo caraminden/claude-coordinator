@@ -139,11 +139,13 @@ dialog.ultra-review { --cui-dialog-width: 520px; }
 .qcard .opt:disabled { opacity: 1; color: var(--ink); cursor: default; }
 .qcard.answered .opt:not(.picked) { opacity: 0.5; }
 /* On hold or withdrawn (#3125): why, with the newer question and the way off under it */
-.qcard.held .opts { opacity: 0.55; }
+.qcard.held .opts { opacity: 0.7; }
 .qcard.held .other { display: none; }
 .card-hold { margin: 0 0 0.6rem; }
 .card-hold p { margin: 0; }
 .card-hold-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 1rem; margin-top: 0.4rem; }
+/* A link alone: its tap height already pads the box's foot */
+.card-hold-acts:has(> a:only-child) { margin-block: 0 -0.5rem; }
 .card-hold-acts a { display: inline-flex; align-items: center; min-height: var(--citadel-control-h); }
 /* Spend alert cards (#723): a running turn's estimated cost; Stop and Keep going only while its own turn runs */
 .scard { border-color: color-mix(in srgb, var(--waiting) 50%, var(--line)); }

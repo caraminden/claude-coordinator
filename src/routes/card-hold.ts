@@ -50,7 +50,8 @@ export const cardHoldRoutes: Route[] = [
       const was = heldBy(store, id);
       if (!cards.length && !armed && !was) throw noCard(store, id, asksToMerge);
       if (cards.some((e) => deciding.has(e.id))) throw new HttpError(409, 'Too late to hold: someone is answering that card right now. Read the minion again in a moment to see their pick');
-      const name = cardName((cards.length ? shipCard(cards.at(-1)!) : armed?.card) ?? {});
+      const card = cards.length ? shipCard(cards.at(-1)!) : armed?.card;
+      const name = card ? cardName(card) : was!.name;
       const at = Date.now();
       if (action === 'lift') {
         if (!was) throw new HttpError(409, `Its ${name} card isn't on hold`);

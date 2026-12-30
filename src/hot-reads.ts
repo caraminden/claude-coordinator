@@ -39,7 +39,7 @@ const parse = (json: string): Record<string, unknown> | null => {
 const openData = (kind: string, json: string) => (kind === 'plan' ? parse(json)?.status === 'pending' : parse(json)?.settled == null);
 const notPeople = new Set([...NOT_PEOPLE, 'Mandate'].map((n) => n.toLowerCase()));
 /** src/db/cards.ts PERSON_WROTE: a person typed message `d` in the chat, which settles a card from before #812. */
-export const personWrote = (d: Record<string, unknown> | null) => {
+const personWrote = (d: Record<string, unknown> | null) => {
   const author = typeof d?.author === 'string' ? d.author : '';
   return d?.from == null && d?.mail == null && d?.brief == null && !notPeople.has(author.toLowerCase()) && !author.startsWith('#');
 };

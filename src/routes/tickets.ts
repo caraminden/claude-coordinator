@@ -755,7 +755,7 @@ export const ticketRoutes: Route[] = [
         // A sealed minion keeps it for its next turn (#718).
         // A person's @mentions (#1149) of members who can open this chat: a minion's, or the scheme's shared Taskmaster.
         const mentions = !caller && (ticket.kind !== 'coordinator' || ticket.coordinator_of == null) ? mentionedIn(text, app.store.listMembers(ticket.project_id), session.name) : [];
-        const r = runner.send(id, session.name, text, await saveImages(app, ticket, body.images), { ...(caller ? {} : { typed: true }), ...(sendId ? { sendId } : {}), ...(mentions.length ? { mentions } : {}), hold: true }, !caller && body.after !== true, files);
+        const r = runner.send(id, session.name, text, await saveImages(app, ticket, body.images), { ...(caller ? {} : { typed: true }), ...(!caller && body.tap === true ? { tap: true } : {}), ...(sendId ? { sendId } : {}), ...(mentions.length ? { mentions } : {}), hold: true }, !caller && body.after !== true, files);
         if (r.parked) held = 'parked';
         // The message just sent, as written: a re-read could miss it while the disk is slow.
         const sent = r.event;

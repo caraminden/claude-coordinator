@@ -14,7 +14,7 @@ import { optimistic } from './ui/optimistic.js';
 export const ISO_PAGE = 'https://www.microsoft.com/software-download/windows11';
 /** What it costs the PC (tools/win-test-box/README.md's costs table). */
 export const COSTS =
-  'While it runs, the box holds a fifth of this PC’s memory (8–32 GB) and a quarter of its threads (4–8). Its disk grows to about 60–90 GB, and it starts 2 minutes after the PC does. It pauses itself while this PC is short on memory, on battery or a metered connection, outside lending hours or paused. A game doesn’t pause it.';
+  'While it runs, the box holds a fifth of this PC’s memory (8–32 GB) and a quarter of its threads (4–8). Its disk grows to about 60–90 GB, and it starts 2 minutes after the PC does. It pauses itself while this PC is short on memory, on battery or a metered connection, or outside lending hours, and whenever you press Pause. A game doesn’t pause it.';
 
 /** The chip and line for where the box stands. @param {TestBox} t @returns {[string, string, string]} */
 export function boxWords(t) {

@@ -137,18 +137,19 @@ test("a desktop job on a test VM is measured: its slot's folder is desktop-<n>, 
 // #3162 (Dec 30): the box stays up while its owner plays, so its jobs must stay within what the PC gives CI meanwhile.
 test("a test VM takes a job only within its PC's narrower share while the PC's owner is busy, less what it has just started", () => {
   // A second box on the PC takes the second job, a look later.
-  const starts = (used: number, share: number | undefined, jobs = 1) => {
+  const starts = (used: number, share: number | undefined, jobs = 1, together = false) => {
     const vm = (id: number, host: string) => deskPc({ id, name: `box-${id}`, vm: true, host: 1, hosts: [host], limit: 8, pc: { used: 0, threads: 8 } });
     const w = poolWorld({ limit: 32, more: [vm(14, 'BOX'), vm(15, 'BOX-2')] });
     Object.assign(w.desk, { session: false, pc: { used, threads: 32 }, ...(share === undefined ? {} : { share }) });
     const job = (id: number) => w.j(w.peek, id, { name: 'windows', labels: ['self-hosted', 'peek-auras-desktop'], created: w.now() - 60 * 60_000 });
-    for (let n = 1; n <= jobs; n++) w.pool.pass(w.sight(Array.from({ length: n }, (_, i) => job(7 + i))));
+    for (let n = together ? jobs : 1; n <= jobs; n++) w.pool.pass(w.sight(Array.from({ length: n }, (_, i) => job(7 + i))));
     return w.starts.length;
   };
   assert.equal(starts(21, undefined), 1, 'nobody busy: the VM has its own room, as before');
   assert.equal(starts(21, 0.7), 0, '70% of 32 is 22: one thread is left');
   assert.equal(starts(10, 0.7, 2), 2, 'a game that leaves room lets both work');
   assert.equal(starts(17, 0.7, 2), 1, 'room for one: the PC does not show the first yet');
+  assert.equal(starts(17, 0.7, 2, true), 1, 'nor when both wait in the same look');
 });
 
 // #2858 (Dec 22): a job running through a restart was booked at 0.3 threads, from the samples after it alone; it had used 2.3.

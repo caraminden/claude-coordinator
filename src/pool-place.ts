@@ -316,6 +316,8 @@ export interface PoolMachine {
   tools?: ToolsFound | null;
   /** Citadel's disk there (friends' PCs F3): free space under DISK.minFreeGb starts nothing; left out: not measured. */
   disk?: DiskUse | null;
+  /** A test VM whose PC's owner is busy: that PC, whose narrower room its `free` is held to (#3162). */
+  heldTo?: number;
   /**
    * A PC's CI is placed by the profile model (#2543; every PC since #2672): the PC as fits() asks of it, the CI jobs there
    * with their starts, and its allowed chance (its self-check's; left out, PROFILE.risk). With it, fits() alone decides its
@@ -560,6 +562,12 @@ export function place(i: PlaceIn): Placed[] {
         seen.set(fit.id, seen.get(fit.id)! - need(fit));
         if (!job.watched) real.set(fit.id, real.get(fit.id)! - need(fit));
       }
+      // Test VMs held to their PC's room share it: what starts on it, or on one of them, is gone for the rest in this same look.
+      for (const v of i.machines)
+        if (v.id !== fit.id && v.heldTo !== undefined && v.heldTo === (fit.heldTo ?? fit.id)) {
+          seen.set(v.id, seen.get(v.id)! - need(fit));
+          if (!job.watched) real.set(v.id, real.get(v.id)! - need(fit));
+        }
       if (n.session) screens.add(`${fit.id}:${job.scheme}`);
       const a = after(fit)?.id === job.id ? undefined : after(fit);
       const placed = { ...out(fit.id, null), size: size(fit), ...(a ? { after: { id: a.id, name: a.name } } : {}) };

@@ -797,7 +797,7 @@ export class RunnerPool {
         ...(minionScreens?.has(m.id) ? { screenHeld: true } : {}),
         ...poolRoom(m.limit, used.get(m.id), share),
         // Held to its PC's room, nothing of its own use is forgiven past that.
-        ...(used.get(m.id)?.held && pc ? { aged: used.get(m.id)!.free } : {}),
+        ...(used.get(m.id)?.held ? { heldTo: m.host, ...(pc ? { aged: used.get(m.id)!.free } : {}) } : {}),
       }));
       return { fitted, machines };
     };

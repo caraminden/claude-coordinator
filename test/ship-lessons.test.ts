@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
 import { ScheduledRuns } from '../src/schedules.ts';
-import { parseLearned, queueLesson } from '../src/ship-lessons.ts';
+import { isFiller, parseLearned, queueLesson } from '../src/ship-lessons.ts';
 import { shipUnfixed, unfixedOf } from '../src/ship-unfixed.ts';
 import { addReview, agentToken, bootServer, until } from './helpers.ts';
 import { git } from './git.ts';
@@ -375,4 +375,31 @@ test('filler lines ("nothing new", ["nothing"], n/a) never form a group, and a f
   say(1343, 'the preview server needs DATA_DIR set before importing server.ts\nnothing new');
   say(1208, 'ui-shot waits for a selector that the dev seed never renders\nnothing else');
   assert.equal(sent.length, 0, 'two real, different lessons are not one group through their filler line');
+});
+
+// #3168: four minions "agreed" that their brief was right, and the alert woke a Taskmaster over it.
+test('a line that only says the brief was right is filler; one that goes on to a real lesson still counts', () => {
+  const dataDir = mkdtempSync(join(root, 'data-'));
+  const store = newStore();
+  const p = store.createProject('Praise', null);
+  const sent: string[] = [];
+  const say = (number: number, lines: string) => queueLesson(store, dataDir, { id: 400 + number, project_id: p.id, number }, lines, [], 'land', (t) => sent.push(t));
+  const praise = ["The brief's cause and suggested fix were both right.", "Nothing: the handoff's cause and fix were right.", "nothing: the handoff's cause and fix were right as written", 'The brief was right: cause and both edges held on current main.'];
+  praise.forEach((l, i) => say(10 + i, l));
+  assert.deepEqual(sent, [], 'four praise lines alert nothing');
+  for (const l of praise) assert.equal(isFiller(l), true, l);
+  for (const l of [
+    "Handoff's two fixes-in-one were right. Brief didn't say: a scratch folder that is a repo's parent would have had `repo` removed once it became recursive",
+    'Brief was right (root confirmed with unshare -r). Same trick was in 4 more spots than named.',
+    'The preview server needs DATA_DIR set first. Otherwise nothing: both handoffs had the cause right.',
+    "The brief's cause was right, the fix was not.",
+    'Nothing the brief suggested was right.',
+    "The brief's cause was wrong.",
+  ])
+    assert.equal(isFiller(l), false, l);
+  say(20, 'Brief was right. The CI queue holds a stale lock file');
+  say(21, 'Brief was right. A stale lock file in the CI queue');
+  say(22, 'Brief was right. CI queue: stale lock file again');
+  assert.equal(sent.length, 1, 'real lessons behind the praise still alert');
+  assert.match(sent[0], /#20, #21, #22/);
 });

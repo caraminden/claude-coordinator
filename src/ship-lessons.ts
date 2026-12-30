@@ -165,10 +165,22 @@ const similar = (a: Set<string>, b: Set<string>) => {
   return both / (a.size + b.size - both || 1) >= SIMILAR;
 };
 
-/** A filler line says nothing: "nothing", "none", "n/a" or "[]" plus a few words, as plain text or the `["nothing"]` JSON shape. */
+/** Every word a line may use and still only say the brief was right; any other word may be a lesson, so the line is kept. */
+const PRAISE = new Set('the brief briefs handoff handoffs cause causes fix fixes edge edges suggested was were is are and both all right correct held as written on current main'.split(' '));
+const isPraise = (t: string) => {
+  const ws = t
+    .toLowerCase()
+    .replace(/^(nothing|none)\s*[:;,.]/, '')
+    .replace(/['’]s\b/g, '')
+    .split(/[\s:;,.!]+/)
+    .filter(Boolean);
+  return ws.every((w) => PRAISE.has(w)) && ws.some((w) => /^(brief|handoff)s?$/.test(w)) && ws.some((w) => /^(right|correct|held)$/.test(w));
+};
+
+/** A filler line says nothing: "nothing", "none", "n/a" or "[]" plus a few words, as plain text or the `["nothing"]` JSON shape, or only that the brief was right. */
 export const isFiller = (line: string) => {
   const t = line.trim().replace(/^[\s[\]"'`*]+|[\s[\]"'`*.!]+$/g, '');
-  return !t || (/^(nothing|none|n\/a|na|no)\b/i.test(t) && t.split(/\s+/).length <= 5);
+  return !t || (/^(nothing|none|n\/a|na|no)\b/i.test(t) && t.split(/\s+/).length <= 5) || isPraise(t.replace(/^-\s+/, ''));
 };
 
 /**

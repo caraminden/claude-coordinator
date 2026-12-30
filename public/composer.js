@@ -65,6 +65,7 @@ function draftStore(mode, fn) {
       new Promise((resolve, reject) => {
         const tx = db.transaction('images', mode);
         const req = fn(tx.objectStore('images'));
+        tx.commit?.(); // now, not once the request has answered: a page on its way out never hears it (#3142)
         tx.oncomplete = () => resolve(req.result);
         tx.onerror = () => reject(tx.error);
       }),

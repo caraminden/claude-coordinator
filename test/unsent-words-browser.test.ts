@@ -51,15 +51,26 @@ async function shoot(page: Page, name: string) {
 }
 const said = async (id: number) => ((await srv.call(`/api/tickets/${id}/events?after=0`)).data as { kind: string; data: string }[]).filter((e) => e.kind === 'user_message').map((e) => JSON.parse(e.data).text);
 
-test('messages still waiting to send are back in the box after a reload, before what was typed since', { skip }, async () => {
+test('messages still waiting to send are back in the box after a reload, picture and all, before what was typed since', { skip }, async () => {
   const { page, id } = await chat('Waiting');
+  await page.eval(`(async () => {
+    const c = Object.assign(document.createElement('canvas'), { width: 300, height: 200 });
+    c.getContext('2d').fillRect(0, 0, 50, 50);
+    const dt = new DataTransfer();
+    dt.items.add(new File([await new Promise((r) => c.toBlob(r, 'image/png'))], 'shot.png', { type: 'image/png' }));
+    ${box}.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  })()`);
+  const pictures = `document.querySelectorAll('.composer .attachments .thumb').length`;
+  await waitFor(page, 'the picture', `${pictures} === 1`);
   await page.send('Network.setBlockedURLs', { urls: ['*/messages*'] });
   await send(page, 'first, stuck');
   await waitFor(page, 'the waiting mark', `!!document.querySelector('.unsent-tag')`);
+  assert.equal(await page.eval(pictures), 0, 'the picture went with it');
   await send(page, 'second, behind it');
   await page.eval(`(() => { const b = ${box}; b.value = 'half typed'; b.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await page.send('Network.setBlockedURLs', { urls: [] });
   await reload(page);
+  await waitFor(page, 'the picture again', `${pictures} === 1`);
   await shoot(page, 'unsent-after-reload');
   assert.equal(await page.eval(`${box}.value`), 'first, stuck\nsecond, behind it\nhalf typed');
   assert.deepEqual(await said(id), ['hi'], 'nothing went by itself');

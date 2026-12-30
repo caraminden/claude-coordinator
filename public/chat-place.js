@@ -101,7 +101,7 @@ addEventListener('resize', () => {
 
 // The same for a list's redraw (#3158): it measures the page, and when the chat has just got shorter the browser moves it up there and then.
 let touched = 0;
-for (const type of USER_SCROLL) addEventListener(type, () => void (touched = performance.now()), { capture: true, passive: true });
+for (const type of [...USER_SCROLL, 'touchmove']) addEventListener(type, () => void (touched = performance.now()), { capture: true, passive: true });
 onMeasured.push(() => stillFollowed(touched));
 
 /** Where each thread was scrolled to, so coming back lands in the same place. */

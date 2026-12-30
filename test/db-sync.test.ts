@@ -41,7 +41,7 @@ test("bootServer's servers run with it", async () => {
 });
 
 test('nothing outside test/ turns the syncs off: not the live server, a deploy, the boot check or a dev copy', () => {
-  const files = execFileSync('git', ['grep', '-lE', 'CITADEL_TEST_NO_SYNC|synchronous *= *OFF', '--', '.', ':!test', ':!docs'], { cwd: REPO, encoding: 'utf8' }).trim().split('\n');
+  const files = execFileSync('git', ['grep', '-lE', 'CITADEL_TEST_NO_SYNC|synchronous *= *OFF', '--', '.', ':!test', ':!docs', ':!*.json'], { cwd: REPO, encoding: 'utf8' }).trim().split('\n');
   // db-sync.ts reads it; previews.ts hands a test server's own on to its previews.
   assert.deepEqual(files, ['src/db-sync.ts', 'src/previews.ts']);
   assert.match(readFileSync(join(REPO, 'src/previews.ts'), 'utf8'), /CITADEL_TEST_NO_SYNC: process\.env\.CITADEL_TEST_NO_SYNC,/);

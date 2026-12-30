@@ -127,7 +127,7 @@ public/settings-machines.js: test/machine-worker-browser.test.ts test/machine-re
 public/machine-*.js: test/machine-worker-browser.test.ts test/machine-remove-browser.test.ts test/machine-setup-browser.test.ts
 src/theme.ts: test/ui-contract.test.ts test/theme.test.ts
 test/ui-contract.json: test/ui-contract.test.ts
-src/previews.ts: test/relative-urls.test.ts
+src/previews.ts: test/relative-urls.test.ts test/db-sync.test.ts
 
 # The type-check ratchet (#1789): tsc plus the any/@ts-ignore counts, about 8 CPU-s (tsc is multithreaded; 5 on one
 # thread), so it runs by path, not from always-tests.txt. A .mjs edit can raise a count in a .ts file that imports it.

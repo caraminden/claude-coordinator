@@ -864,7 +864,7 @@ const MAX_FILE_BYTES = 200 * 1024 * 1024; // the server's cap (src/uploads.ts)
  * @typedef {{ name: string, size: number, type: string, label?: string }} Upload
  * @typedef {{ url?: string, mediaType?: string, data?: string }} Clean
  * @typedef {Clean & { upload?: Upload, note?: import('./last-minute-note.js').Note, file?: File, progress?: number, xhr?: XMLHttpRequest, clean?: Clean, marks?: never[] }} AttachItem
- * @typedef {{ el: HTMLDivElement, items: AttachItem[], busy: number, adding: number, readonly working: boolean, readonly uploading: boolean, failures: number, whenIdle: (f: () => void) => void, add: (files: Iterable<File>, marked?: boolean) => Promise<void>, addNote: (note: { text: string, label: string }) => void, remove: (items: AttachItem[]) => void, restore: (saved: SavedItem[]) => AttachItem[], drawOn: (item: AttachItem) => void }} Attachments
+ * @typedef {{ el: HTMLDivElement, items: AttachItem[], busy: number, adding: number, readonly working: boolean, readonly uploading: boolean, failures: number, whenIdle: (f: () => void) => void, add: (files: Iterable<File>, marked?: boolean) => Promise<void>, addNote: (note: { text: string, label: string }) => void, remove: (items: AttachItem[]) => void, restore: (saved: SavedItem[]) => AttachItem[], loaded?: Promise<unknown>, drawOn: (item: AttachItem) => void }} Attachments
  */
 
 /** @type {Map<number, Attachments>} */
@@ -877,7 +877,7 @@ export function chatAttachments(chatId) {
   if (!attachments) {
     attachments = createAttachments(chatId, (items) => saveDraftImages(chatId, items));
     attachmentsByChat.set(chatId, attachments);
-    loadDraftImages(chatId).then((items) => /** @type {Attachments} */ (attachments).restore(items));
+    attachments.loaded = loadDraftImages(chatId).then((items) => /** @type {Attachments} */ (attachments).restore(items));
   }
   return attachments;
 }

@@ -198,8 +198,25 @@ test('once the server shows a timed-out message, its picture leaves the box too'
   await send(page, 'with a picture');
   await waitFor(page, 'not sent', `!!document.querySelector('.unsent-tag:not(.waiting-tag)')`);
   const [first] = await page.eval<object[]>('window.sent');
-  await reload(page);
-  await waitFor(page, 'the picture back', `${thumbs} === 1`);
+  // It lands while the page is away, so the chat shows it as it draws, before the saved picture is back.
+  const url = await page.eval<string>('location.href');
+  await page.send('Page.navigate', { url: 'data:text/html,<p>away</p>' });
+  await waitFor(page, 'away', `location.protocol === 'data:'`);
   ok(await srv.call(`/api/tickets/${id}/messages`, first));
-  await waitFor(page, 'both gone', `${thumbs} === 0 && ${box}.value === ''`);
+  // A slow disk: the saved picture comes back well after the chat has drawn.
+  await page.send('Page.enable');
+  await page.send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `(() => { const open = indexedDB.open.bind(indexedDB); indexedDB.open = (...a) => { const real = open(...a); const slow = {};
+      real.onupgradeneeded = (e) => { slow.result = real.result; slow.onupgradeneeded?.(e); };
+      real.onerror = () => { slow.error = real.error; slow.onerror?.(); };
+      real.onsuccess = () => setTimeout(() => { slow.result = real.result; slow.onsuccess?.(); setTimeout(() => (window.slowDone = true), 200); }, 1500);
+      return slow; }; })()`,
+  });
+  await page.send('Page.navigate', { url });
+  await drawn(page);
+  await waitFor(page, 'the words gone', `${box}.value === ''`);
+  await waitFor(page, 'the slow load done', 'window.slowDone');
+  assert.equal(await page.eval(thumbs), 0);
+  await reload(page);
+  assert.equal(await page.eval(thumbs), 0, 'and it stays gone');
 });

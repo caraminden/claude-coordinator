@@ -42,7 +42,8 @@ export function arrivedInChat(chatId, sendId) {
     list.filter((m) => m !== was),
   );
   const attached = chatAttachments(chatId);
-  attached.remove(attached.items.filter((i) => filesOf([i]).some((f) => was.files.includes(f))));
+  // Once the saved ones are back in the strip: a chat draws its messages before they are.
+  void Promise.resolve(attached.loaded).then(() => attached.remove(attached.items.filter((i) => filesOf([i]).some((f) => was.files.includes(f)))));
   const key = `cc-draft:${chatId}`;
   const draft = String(loadDraft(key) ?? '').trim();
   const lines = `\n${draft}\n`;

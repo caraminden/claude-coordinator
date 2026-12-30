@@ -1,6 +1,6 @@
 // The message box under a chat, on Citadel UI's composer (public/ui/composer.js: autogrow, Enter rules,
 // IME guard, list continuation, the text back on a failed send, the text draft). Citadel's own around it:
-// pasted and dropped files with their drafts, the model and effort pickers, and steer or queue mid-turn.
+// pasted and dropped files with their drafts, and steer or queue mid-turn. The pickers beside Send are model-pickers.js.
 /** @import { ComposerForm, PendingMessage, SavedItem } from './types/chat.js' */
 /** @import { Ticket } from './types.js' */
 import { account, api, formatSize, h, noAutofill, isCoordinator, me, openView, uploadUrl, view } from './base.js';

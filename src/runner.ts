@@ -1669,7 +1669,9 @@ export class Runner {
     if (turn.status) this.statuses.set(ticketId, turn.status);
     if (turn.sentBack) this.sentBack.add(ticketId);
     const live = this.follow(ticketId, turn);
-    if (!(wrapperAlive(live.dir) ?? Date.now() - live.startedAt < START_GRACE_MS) && !existsSync(join(live.dir, 'exit.json'))) {
+    const alive = wrapperAlive(live.dir) ?? Date.now() - live.startedAt < START_GRACE_MS;
+    const ended = existsSync(join(live.dir, 'exit.json')); // after it: the wrapper writes this, then exits
+    if (!alive && !ended) {
       // What it wrote while no server read it reaches the chat before recovery deletes its folder, as poll's does (C8, #1406).
       this.readStreamAtBoot(ticketId, live);
       clearInterval(live.timer);
@@ -1683,18 +1685,9 @@ export class Runner {
     if (turn.deployed) this.deployedMidTurn.add(ticketId);
     // The calls it had open, in what the chat kept of this turn.
     for (const e of this.store.eventsOfKinds(ticketId, ['claude'], this.store.lastTurnEvent(ticketId))) if (e.created_at >= live.startedAt) noteCalls(live.calls, JSON.parse(e.data));
-    this.lanes.run(ticketId, 're-attached turn', () =>
-      this.turnLine.reattach(
-        ticketId,
-        () => {
-          this.lendWorker(ticketId);
-          return live.ended;
-        },
-        live.machine?.id ?? (turn.cloud ? CLOUD_PLACE : 0),
-      ),
-    );
-    // A stop's kill timers went with the last server (#3159). One that ended since has none to signal, and one on another computer is its agent's, not back yet.
-    if ((turn.card || ((turn.stopped || turn.paused) && !live.machine)) && !existsSync(join(live.dir, 'exit.json'))) this.endLive(live, ticketId);
+    this.lanes.run(ticketId, 're-attached turn', () => this.turnLine.reattach(ticketId, () => (this.lendWorker(ticketId), live.ended), live.machine?.id ?? (turn.cloud ? CLOUD_PLACE : 0)));
+    // A stop's kill timers went with the last server (#3159). Not on another computer: its agent isn't back yet, so a signal would end it as away.
+    if (!ended && (turn.card || ((turn.stopped || turn.paused) && !live.machine))) this.endLive(live, ticketId);
     console.log(`Ticket ${ticketId}: re-attached to its running turn${runningTurn(live).where ? ` in ${runningTurn(live).where}` : ''}.`);
     return true;
   }

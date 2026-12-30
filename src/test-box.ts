@@ -108,8 +108,8 @@ export type BoxHold = {
   why: string;
   /** Its owner's Pause, which is kept itself: gone means resumed. */
   pause: boolean;
-  /** Short memory began it: it lasts the whole busy spell, as the box going is what freed the memory. */
-  memory?: boolean;
+  /** The `since` of a busy spell that ran short of memory: the hold lasts that whole spell, as the box going is what freed the memory. */
+  low?: number | null;
   /** When the box was let go; null while it is held. */
   until: number | null;
 };
@@ -143,13 +143,21 @@ export class TestBoxes {
 
   private settling = () => this.d.now() - this.d.startedAt() < BOX_SETTLE_MS;
 
+  /** Whether the PC's busy spell is the one a kept hold saw run short of memory. A restart forgets it, so one begun as the watch starts again is taken for it. */
+  private ranShort(kept: BoxHold | null, busy: OwnerUse['busy'] | undefined): boolean {
+    if (!busy || kept?.low == null || kept.until !== null) return false;
+    const at = this.d.startedAt();
+    return busy.since === kept.low || (kept.low < at && busy.since >= at && busy.since < at + BOX_SETTLE_MS);
+  }
+
   /** Why the PC holds its box now, or null. */
   hold(host: number): string | null {
     const use = this.d.use(host);
     const live = holds(use);
     if (live || use?.busy?.anyway) return live;
     const kept = this.d.store.getSetting<BoxHold>(holdKey(host));
-    return kept && kept.until === null && !kept.pause && (this.settling() || (kept.memory && use?.busy)) ? kept.why : null;
+    if (use?.busy && this.ranShort(kept, use.busy)) return `the PC ran short on memory, and ${use.busy.why}`;
+    return kept && kept.until === null && !kept.pause && this.settling() ? kept.why : null;
   }
 
   /** Why Citadel holds this machine, after "is ": "paused: Cara is in a game"; null for one that is no box of Citadel's. */
@@ -175,7 +183,9 @@ export class TestBoxes {
     const was = this.d.store.getSetting<BoxHold>(holdKey(host));
     // A figure in it moves every minute ("2.1 GB of memory free"): only other words are news.
     const words = (w: string) => w.replace(/[\d.]+(?=%| ?GB)/g, '#');
-    if (why && (was?.until !== null || words(was.why) !== words(why))) this.d.store.setSetting(holdKey(host), { why, pause: !!use?.pause, memory: !!use?.busy?.memory && why === use.busy.why, until: null } satisfies BoxHold);
+    // Kept whatever else holds the PC too: a Pause or the battery ending mid-spell must not start the box into short memory.
+    const low = use?.busy ? (use.busy.memory || this.ranShort(was, use.busy) ? use.busy.since : null) : was?.until === null && this.settling() ? (was.low ?? null) : null;
+    if (why && (was?.until !== null || words(was.why) !== words(why) || (was.low ?? null) !== low)) this.d.store.setSetting(holdKey(host), { why, pause: !!use?.pause, low, until: null } satisfies BoxHold);
     if (!why && was?.until === null) this.d.store.setSetting(holdKey(host), { ...was, until: this.d.now() } satisfies BoxHold);
     if (!why) return (this.tell(host, s, 'run', was?.until === null ? `run (let go: ${was.why})` : 'run'), want);
     // Only a box that is up has anything to finish: work the books still show in a box already down doesn't start it.

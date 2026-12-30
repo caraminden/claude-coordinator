@@ -719,7 +719,7 @@ export class RunnerPool {
           add(booked, r.machine, r.size);
           add(unseen, r.machine, r.size);
         }
-      return new Map(
+      const rooms = new Map(
         pcs.map((m) => {
           // Sizes are tenths of a thread since #2672: summed, they're rounded back to a tenth.
           const b = Math.round((booked.get(m.id) ?? 0) * 10) / 10;
@@ -729,9 +729,21 @@ export class RunnerPool {
           // The whole PC too: Windows can't see a runner's child processes (its runners read about 0 while Peek's builds
           // filled the PC), and the owner's own programs and VMs take room CI's books know nothing of.
           const pc = m.pc ? { ...m.pc, used: Math.round(m.pc.used) + u, most: Math.max(0, Math.floor(m.pc.threads * (m.share ?? POOL.pcShare)) - (m.keep ?? 0)) } : null;
-          return [m.id, { booked: b, measured, used, pc, free: Math.max(0, Math.min(m.limit - used, pc ? pc.most - pc.used : Infinity)) }];
+          return [m.id, { booked: b, measured, used, pc, held: false, free: Math.max(0, Math.min(m.limit - used, pc ? pc.most - pc.used : Infinity)) }];
         }),
       );
+      // A test VM's jobs run on its PC's CPU, so while the PC's owner is busy they stay within its narrower share too: a game leaves the
+      // box on (#3162). Less what its VMs have just started, which the PC's own reading doesn't show yet.
+      for (const m of pcs) {
+        const on = pcs.find((p) => p.id === m.host && p.share !== undefined);
+        const pc = on && rooms.get(on.id)?.pc;
+        if (!pc) continue;
+        const starting = vmsOf(on, pcs).reduce((n, v) => n + (unseen.get(v.id) ?? 0), 0);
+        const room = rooms.get(m.id)!;
+        room.free = Math.max(0, Math.min(room.free, Math.floor(pc.most - pc.used - starting)));
+        room.held = true;
+      }
+      return rooms;
     };
     // A machine whose agent has sent no fresh sample (Citadel just restarted, or the agent stopped) starts nothing until one comes: it can't tell a quiet PC from a full one.
     const minionScreens = this.d.gate?.screensHeld();
@@ -784,6 +796,8 @@ export class RunnerPool {
         onScreen: [...new Set([...this.started.values()].filter((r) => r.session && r.machine === m.id && onJob.has(r.name) && !skip.has(r.name)).map((r) => r.scheme))],
         ...(minionScreens?.has(m.id) ? { screenHeld: true } : {}),
         ...poolRoom(m.limit, used.get(m.id), share),
+        // Held to its PC's room, nothing of its own use is forgiven past that.
+        ...(used.get(m.id)?.held && pc ? { aged: used.get(m.id)!.free } : {}),
       }));
       return { fitted, machines };
     };

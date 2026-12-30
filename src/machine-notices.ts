@@ -324,7 +324,7 @@ export interface NoticeDeps {
   startedAt: number;
   here(machineId: number): boolean;
   held(machineId: number): string | null;
-  /** What holds a PC so its Windows test box is saved (src/test-box.ts holds: its Pause, manners or owner's use), or null. Left out, none does. */
+  /** What holds a PC so its Windows test box is saved (src/test-box.ts holds: its Pause, manners or short memory), or null. Left out, none does. */
   hostHold?(machineId: number): string | null;
   /** When a PC last held its box (src/test-box.ts TestBoxes.heldAt), kept over a restart. Left out, only what this watch saw. */
   hostHeldAt?(machineId: number): number | null;

@@ -656,9 +656,35 @@ test('a game or heavy CPU use leaves the box on; one short on memory keeps it do
   // Its memory is free again only because the box went: starting it now would take it back, over and over.
   hold(game);
   assert.equal((await ask(status('saved'))).want, 'save');
-  assert.equal(app.testBoxes!.boxHold(box), `paused: ${LOW}`);
+  assert.equal(app.testBoxes!.boxHold(box), 'paused: the PC ran short on memory, and Sam is in a game', 'said as past: its memory is free by now');
   hold(null);
   assert.equal((await ask(status('saved'))).want, 'run');
   hold(game);
   assert.equal((await ask(status('running'))).want, 'run', 'the next game is a new spell');
+});
+
+test('short memory holds the box for its own spell only: through a Pause, the battery or a restart, never into a later game', async () => {
+  const { app, ask, host, status, hold, clock } = setup();
+  boxTick(app, host(), true, 'Sam');
+  const want = async (u: OwnerUse | null, state = 'saved') => (hold(u), (await ask(status(state))).want);
+  const at = (since: number, memory: boolean, o: Partial<OwnerUse> = {}): OwnerUse => ({ pause: null, held: null, busy: { why: memory ? LOW : 'Sam is in a game', since, anyway: false, memory }, ...o });
+  const t0 = clock.now;
+  for (const other of [{ held: 'on battery' }, { pause: { until: null, by: 'Sam', at: 0, words: 'until resumed' } }] satisfies Partial<OwnerUse>[]) {
+    assert.equal(await want(at(t0, true), 'running'), 'save');
+    assert.equal(await want(at(t0, false, other)), 'save');
+    assert.equal(await want(at(t0, false)), 'save', `the game goes on after ${JSON.stringify(other)}`);
+    assert.equal(await want(null), 'run');
+  }
+  // Memory runs short while something else already holds the PC.
+  assert.equal(await want(at(t0, true, { held: 'on battery' }), 'running'), 'save');
+  assert.equal(await want(at(t0, false)), 'save');
+  // Citadel restarts: the same game shows again as a new spell.
+  clock.startedAt = clock.now = t0 + 60_000;
+  assert.equal(await want(null), 'save');
+  const again = clock.now + 30_000;
+  assert.equal(await want(at(again, false)), 'save');
+  clock.now += 60 * 60_000;
+  assert.equal(await want(at(again, false)), 'save', 'and holds past the first minutes');
+  // The PC slept, so nothing asked as that spell ended.
+  assert.equal(await want(at(clock.now, false)), 'run', 'a later game is a new spell');
 });

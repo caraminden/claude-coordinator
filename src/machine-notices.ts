@@ -162,7 +162,7 @@ export function dropWords(f: NoticeFacts, tz: string) {
   const restarts = list.filter((d) => d.restarted).length;
   const cause =
     restarts * 2 > f.reconnects
-      ? `Its agent program started again ${restarts === f.reconnects ? 'each time' : `${restarts} of those times`}, so it isn't the network.`
+      ? `The agent program there started again ${restarts === f.reconnects ? 'each time' : `${restarts} of those times`}, so it isn't the network.`
       : runner === 'dropped'
         ? "Its CI runner dropped too: check that PC's network."
         : runner === 'held'

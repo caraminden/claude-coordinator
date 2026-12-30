@@ -89,7 +89,8 @@ export interface PreShipDeps {
 export type Scheme = Pick<Project, 'id' | 'name' | 'repo_url' | 'repo_dir' | 'gh_runners'>;
 export type Minion = Pick<Ticket, 'id' | 'status' | 'branch' | 'replies'>;
 
-const SHIP_REPLY = /^(ship|land|merge) it\b/i;
+/** A one-tap reply that is a go to ship. */
+export const SHIP_REPLY = /^(ship|land|merge) it\b/i;
 
 /** Whether a minion waits for a person's go to ship: an open ship card, or a "Ship it" reply button. */
 export function waitsForGo(t: Pick<Ticket, 'status' | 'branch' | 'replies'>, cards: EventRow[]): boolean {

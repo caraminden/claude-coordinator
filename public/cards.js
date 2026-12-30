@@ -2,7 +2,7 @@
 // appendEvent in thread.js builds them, and each registers itself in view.cards so later events settle it.
 /**
  * @import { PlanMemo } from './types/chat.js'
- * @import { QuestionCard, Ticket } from './types.js'
+ * @import { CardHold, QuestionCard, Ticket } from './types.js'
  * @import { CardAttachments } from './composer.js'
  * @typedef {{ pr?: { number: number, title: string, url?: string, head?: string, oid?: string, base?: string, additions: number, deletions: number, files: number, commits: number, checks?: string, state?: string, draft?: boolean }, target?: string | null, repo?: string, method?: string, auto?: boolean, admin?: boolean, moved?: boolean }} MergeInfo
  * @typedef {{ id: string, tool: string, input?: Record<string, unknown>, merge?: MergeInfo, tripwire?: { reason: string }, to?: string, always?: string | null, why?: string | null | false }} ApprovalCard
@@ -10,7 +10,7 @@
  * @typedef {{ id: string, kind?: string, job?: number, kitSync?: string, notice?: string, memory?: unknown }} DismissCard
  * @typedef {{ name: string, owner?: string | null }} Owned
  * @typedef {{ id: string, status: string, to?: string, plan?: string, summary?: string, machine?: Owned, releaseKey?: { title: string }, hostTool?: { source?: string, package?: string }, memory?: { project: number }, instructions?: { scope?: string }, machineLend?: Owned & { after?: { server: string | null, workspaces: string[] }, lines: string[], needs?: string[], why?: string, page: string }, folderAdd?: Owned & { repo: string }, setting?: import('./setting-card.js').SettingCard, saved?: import('./setting-card.js').Value, diff?: { op: string, text?: string }[], by?: string, at?: number, into?: number }} PlanCard
- * @typedef {{ by?: string, dismissed?: boolean, saved?: boolean, sent?: boolean, into?: number }} Settled
+ * @typedef {{ by?: string, dismissed?: boolean, saved?: boolean, sent?: boolean, into?: number, withdrawn?: boolean, why?: string, href?: string }} Settled
  * @typedef {{ label: string, description?: string, recommended?: boolean, why_not?: string, image?: string }} Opt
  * @typedef {{ what: string, cost?: string, when: string, tier?: string, scheme?: string }} RosterRow
  * @typedef {{ question: string, header?: string, multiSelect?: boolean, options: Opt[], roster?: RosterRow[] }} Q
@@ -23,6 +23,7 @@ import { approvalSays } from './approval-words.js';
 import { asSpeaker } from './avatars.js';
 import { account, ago, api, fileHref, fileKind, fileUrl, h, noAutofill, isCoordinator, me, openView, taskmasterLabel, taskmasterName, view } from './base.js';
 import { catchUpEvents, chatScroller, followChat, markdown, scrollToBottom, threadRefs } from './core.js';
+import { heldToast, holdNote, holdOf } from './card-hold.js';
 import { optimistic } from './ui/optimistic.js';
 import { changesLine, collapseRuns, planChanges } from './plan-diff.js';
 import { adoptTicket } from './thread-head.js';
@@ -789,6 +790,7 @@ export function questionCard(ticketId, card, opts = {}) {
     );
   const picks = /** @type {Pick[]} */ (cardPicks.get(card.id));
   while (picks.length < card.questions.length) picks.push({ selected: new Set(), other: '' }); // a card that grew since it was last drawn
+  const shipName = card.into ? 'Merge' : 'Ship It';
   const single = card.questions.length === 1 && !card.questions[0].multiSelect;
   let pictures = card.questions.some((q) => q.options.some((o) => o.image));
   let atts = /** @type {CardAttachments} */ (cardPictures.get(card.id));
@@ -841,6 +843,20 @@ export function questionCard(ticketId, card, opts = {}) {
     attach.hidden = on || !!card.job;
     if (pictures) refreshViewerBar();
   };
+  // The Taskmaster's hold on a ship card (#3125): its picks shut and the reason on its face until it is lifted.
+  let holdEl = h('div', { hidden: true });
+  /** @param {CardHold | null | undefined} hold */
+  const drawHold = (hold) => {
+    if (confirmed) return;
+    lock(!!hold);
+    el.classList.remove('answered');
+    el.classList.toggle('held', !!hold);
+    const next = hold ? holdNote(ticketId, shipName, hold, drawHold) : h('div', { hidden: true });
+    holdEl.replaceWith(next);
+    holdEl = next;
+    card.hold = hold ?? undefined;
+    refresh();
+  };
   // Once the picks are complete, bring the Send button clear of the sticky message box: on a phone it
   // sat under it, and the only Send on screen sent a chat message instead of the answer.
   const revealSend = () => {
@@ -872,7 +888,11 @@ export function questionCard(ticketId, card, opts = {}) {
         status.textContent = `Answered by ${me}`;
         toLatestAfter(el);
       },
-      send: () => (confirmed ? Promise.reject(new Error('Someone already answered this card')) : api(`api/tickets/${ticketId}/answer`, { method: 'POST', body: { questionId: card.id, answers, sendId, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}) }, ms: CARD_MS })),
+      send: () =>
+        (confirmed ? Promise.reject(new Error('Someone already answered this card')) : api(`api/tickets/${ticketId}/answer`, { method: 'POST', body: { questionId: card.id, answers, sendId, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}) }, ms: CARD_MS })).catch((err) => {
+          if (!holdOf(err)) throw err;
+          return { refused: err };
+        }),
       undo: () => {
         if (confirmed) return;
         unanswer();
@@ -884,6 +904,17 @@ export function questionCard(ticketId, card, opts = {}) {
       label: 'send your answer',
     }).then(
       (ticket) => {
+        if (ticket.refused) {
+          // A page that hadn't heard of the hold: the card shows it now, and the toast says nothing shipped.
+          unanswer();
+          const hold = /** @type {CardHold} */ (holdOf(ticket.refused));
+          if (hold.withdrawn) handle.markSettled(hold);
+          else {
+            status.textContent = '';
+            drawHold(hold);
+          }
+          return void heldToast(ticket.refused);
+        }
         adoptTicket(ticketId, ticket);
         if (!wordsOnly || confirmed) return;
         words = { said: '', sendId: '' };
@@ -983,7 +1014,7 @@ export function questionCard(ticketId, card, opts = {}) {
       h(
         'div',
         { class: 'qtitle' },
-        card.kind === 'merge' || q.header ? h('span', { class: 'chip' }, card.kind === 'merge' ? (card.into ? 'Merge' : 'Ship It') : q.header) : '',
+        card.kind === 'merge' || q.header ? h('span', { class: 'chip' }, card.kind === 'merge' ? shipName : q.header) : '',
         card.recipe && i === 0
           ? `Run job #${card.job} (${card.recipe.kind.name}) on ${card.recipe.machine}?`
           : cardText(
@@ -1037,7 +1068,7 @@ export function questionCard(ticketId, card, opts = {}) {
       lock(false);
       dismiss.hidden = false;
       status.textContent = '';
-      refresh();
+      drawHold(card.hold);
     },
   );
   const row = h('div', { class: 'row' }, attach, status, h('span', { class: 'spacer' }), progress, dismiss, sendBtn);
@@ -1056,8 +1087,9 @@ export function questionCard(ticketId, card, opts = {}) {
     e.preventDefault();
     atts.add(dropped);
   });
-  el.append(head.el, sentNote, ...card.questions.map(drawQ), atts.el, picker, row);
+  el.append(head.el, holdEl, sentNote, ...card.questions.map(drawQ), atts.el, picker, row);
   refresh();
+  if (card.hold) drawHold(card.hold);
 
   const handle = {
     el,
@@ -1099,6 +1131,7 @@ export function questionCard(ticketId, card, opts = {}) {
       head.done(`answered by ${author}`);
       refresh();
     },
+    drawHold,
     // The minion took a typed reply as the answer (settle_question).
     markSettled(/** @type {Settled | null | undefined} */ settled) {
       answered = confirmed = true;
@@ -1110,8 +1143,10 @@ export function questionCard(ticketId, card, opts = {}) {
       sendBtn.hidden = true;
       dismiss.hidden = true;
       attach.hidden = true;
-      status.replaceChildren(...(settled?.into ? replacedBy(settled.into) : [settled?.dismissed ? `Dismissed by ${settled.by}` : 'Answered in the chat']));
-      head.done(settled?.into ? `replaced by #${settled.into}` : settled?.dismissed ? `dismissed by ${settled.by}` : 'settled in the chat');
+      el.classList.remove('held');
+      holdEl.replaceWith((holdEl = settled?.withdrawn ? holdNote(ticketId, shipName, { why: settled.why ?? '', href: settled.href, withdrawn: true }, drawHold) : h('div', { hidden: true })));
+      status.replaceChildren(...(settled?.into ? replacedBy(settled.into) : [settled?.withdrawn ? '' : settled?.dismissed ? `Dismissed by ${settled.by}` : 'Answered in the chat']));
+      head.done(settled?.into ? `replaced by #${settled.into}` : settled?.withdrawn ? 'withdrawn' : settled?.dismissed ? `dismissed by ${settled.by}` : 'settled in the chat');
       if (pictures) refreshViewerBar();
     },
   };

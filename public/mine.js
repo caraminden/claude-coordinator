@@ -17,7 +17,7 @@ export const everyoneRow = { click: null };
  * @param {{ kind: string, data: string | object }} event
  */
 export function inMine(event) {
-  if (['question_result', 'question_more', 'question_step', 'card_reply', 'plan_result', 'approval_result'].includes(event.kind)) return true;
+  if (['question_result', 'question_more', 'question_step', 'question_hold', 'card_reply', 'plan_result', 'approval_result'].includes(event.kind)) return true;
   /** @type {{ everyone?: unknown, answer?: unknown, plan?: unknown } | null} */
   const data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
   return data?.everyone === true || (event.kind === 'user_message' && (data?.answer != null || data?.plan != null));

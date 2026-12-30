@@ -319,7 +319,7 @@ export function rowWhy(t, st, now = Date.now()) {
 /**
  * Why an item is in your Needs you (#906), for its inbox chip's popover: what it is, since when (Pacific) and when it
  * leaves. `item` is src/inbox.ts's; `t` its minion, when this page has it. Every kind the server sends has one (the test).
- * @param {{ at: number, kind: string, card?: { notice?: unknown, doc?: unknown, secret?: unknown, steps?: unknown, stage?: number, n?: number, text?: string, by?: string, taken?: boolean, claimed?: { name: string } | null, appTitle?: string, title?: string, why?: string | null, tool?: string, input?: Record<string, unknown>, tripwire?: unknown } }} item @param {Row | undefined} t @param {number} [now]
+ * @param {{ at: number, kind: string, card?: { hold?: { why: string }, notice?: unknown, doc?: unknown, secret?: unknown, steps?: unknown, stage?: number, n?: number, text?: string, by?: string, taken?: boolean, claimed?: { name: string } | null, appTitle?: string, title?: string, why?: string | null, tool?: string, input?: Record<string, unknown>, tripwire?: unknown } }} item @param {Row | undefined} t @param {number} [now]
  */
 export function askWhy(item, t, now = Date.now()) {
   const since = pacific(item.at, now);
@@ -330,6 +330,7 @@ export function askWhy(item, t, now = Date.now()) {
       return `${card.tool ? `It wants to: ${approvalSays(card, t?.project_id)}. ` : ''}An approval card since ${since}: its turn waits on it. Approvals count even while the minion is sealed.`;
     case 'question':
     case 'plan':
+      if (card.hold) return `Its ship card is on hold: ${card.hold.why}. Answer the Taskmaster's newer question; this one leaves once it is taken back, or lifted and answered.`;
       return `A ${what} card for you since ${since}. It leaves once someone answers it.`;
     case 'spend':
       return `This turn passed $${card.stage} at ${since}. It leaves once someone answers the alert.`;
@@ -403,7 +404,7 @@ export function cardChip(cards) {
 /** @type {Record<string, string>} */
 const CARD_WORDS = { ship: 'Ship It', merge: 'Merge', steps: 'To try' };
 /** @param {CardLink} c */
-export const cardWord = (c) => CARD_WORDS[String(c.what)] ?? c.what ?? c.kind;
+export const cardWord = (c) => (c.held ? 'On hold' : (CARD_WORDS[String(c.what)] ?? c.what ?? c.kind));
 
 /** Where a minion's change is (t.ship, src/branch.ts): its colour family, and its badge in the list (none on its branch). */
 export const SHIP = {

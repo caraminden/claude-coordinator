@@ -884,6 +884,8 @@ function drawEvent(event, scroll, followed = false) {
     openView().cards.get(data.id)?.extend(data.questions);
   } else if (event.kind === 'question_step') {
     openView().cards.get(data.id)?.markStep?.(data.step, data.mark);
+  } else if (event.kind === 'question_hold') {
+    openView().cards.get(data.id)?.drawHold?.(data.hold);
   } else if (event.kind === 'question_result') {
     openView().cards.get(data.id)?.markSettled(data.settled);
   } else if (event.kind === 'strike') {

@@ -1,6 +1,7 @@
 // One minion's (or Taskmaster's) chat and state: what people, its Taskmaster and the minion itself
 // may do to it. Who may call each route is its `who` (src/http.ts).
 import { answerableCard, answerText } from '../card-answer.ts';
+import { heldBy, shipCard, tapRefusal } from '../card-hold.ts';
 import { type CardQuestion, choicesDoc, cleanQuestions, type SecretAsk, secretAsk, setWarning } from '../card-questions.ts';
 import { azureSpeech } from '../azure-speech.ts';
 import { CARD_STOP, money, SPLIT, splitCeiling, START, startHoldKey } from '../minion-budget.ts';
@@ -725,6 +726,8 @@ export const ticketRoutes: Route[] = [
       let held: unknown;
       await sendOnce(id, sendId, async () => {
         if (sendId && body.again === true && app.store.tookSend(id, sendId, 1000)) return;
+        const refused = !caller && body.tap === true ? tapRefusal(app.store, id, text) : null;
+        if (refused) throw refused;
         const files = await messageFiles(app, ticket, body.files);
         // message_ticket with unseal (#718): the Taskmaster unseals it, and this message is what wakes it.
         // A person's "Send and unseal" does the same: held for nothing, the message is what wakes it.
@@ -850,6 +853,8 @@ export const ticketRoutes: Route[] = [
       // A card asking for the go to ship says so, for the minions list's chip (#575). "ship" is the word people read
       // (Cara, 2026-11-19, picked "Ship" on #1020's card); it is stored as the older kind "merge", and "land" still counts.
       const kind = oneOf(body.kind ?? null, ['merge', 'ship', 'land'], 'kind') ? ('merge' as const) : null;
+      const held = kind && heldBy(app.store, ticket.id);
+      if (held) throw new HttpError(409, `Your ship card is on hold: ${held.why}. Don't post another; you are told when the Taskmaster lifts or withdraws it`);
       // A feeder (a build whose branch exists, and not its owner) merges into the build: its go card says Merge, not Ship It.
       const proj = kind && ticket.build ? app.store.getProject(ticket.project_id) : null;
       const into = proj && ticket.kind !== 'coordinator' && (await buildBranchLater(proj.repo_dir, ticket.build)) && app.store.getSetting<number>(buildOwnerKey(proj.id, ticket.build!)) !== ticket.id ? ticket.build! : null;
@@ -910,6 +915,7 @@ export const ticketRoutes: Route[] = [
       if (want !== null && !picked.length) throw new HttpError(404, `No open card with that id.${open.length ? ` Open: ${list()}` : ' None of yours is open.'}`);
       // Without an id it settles only a lone open card (#1488): settling every one at once took cards still waiting.
       if (want === null && picked.length > 1) throw new HttpError(409, `${picked.length} cards are open, so say which: pass question_id. Open: ${list(pool)}`);
+      if (picked.some((e) => shipCard(e)?.hold)) throw new HttpError(409, 'The Taskmaster put that card on hold: only it (or a person) lifts or withdraws it');
       const busy = picked.find((e) => e.kind === 'plan' && deciding.has(e.id));
       if (busy) throw new HttpError(409, 'A person is answering that card right now');
       const at = Date.now();

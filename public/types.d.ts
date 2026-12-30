@@ -66,6 +66,7 @@ export interface CardLink {
   label: string;
   href: string;
   below?: boolean;
+  held?: true;
   to?: string;
   doc?: string;
 }
@@ -326,6 +327,14 @@ export interface QuestionCard {
   secret?: { name: string; scope: string; why?: string };
   steps?: StepsCard;
   asker?: number;
+  hold?: CardHold;
+}
+
+/** The Taskmaster's hold on a ship card, or (`withdrawn`) why it took one back; `href` is the newer question. */
+export interface CardHold {
+  why: string;
+  href?: string;
+  withdrawn?: boolean;
 }
 
 export interface Account {

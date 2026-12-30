@@ -22,6 +22,8 @@ export interface CardLink {
    * turn (Store.heldBelow), so the link check can catch "the card above" on one that's below (#412).
    */
   below?: boolean;
+  /** A ship card its Taskmaster put on hold (#3125): a press ships nothing. */
+  held?: true;
   /** The one person it's addressed to (#687), whom it waits on. */
   to?: string;
   /** A choices card's page (#804), absolute: the link check knows a linked choices page has its card. */
@@ -70,7 +72,7 @@ export interface CardData {
   status?: string;
   by?: string;
   at?: number;
-  settled?: { at: number; by?: string; dismissed?: boolean; sent?: boolean; into?: number } | null;
+  settled?: { at: number; by?: string; dismissed?: boolean; sent?: boolean; into?: number; withdrawn?: boolean; why?: string } | null;
 }
 
 /** What card `kind` posted with chat event data `data` asks for (CardWhat). */
@@ -119,6 +121,7 @@ export function settledHow(kind: string, data: CardData | null | undefined, repl
   if (result?.via) return `allowed on ${result.by}'s go "${clip(result.via.text)}" at ${clock(result.at)}`;
   if (result?.state) return `${result.state}${result.by ? ` by ${result.by}` : ''} at ${clock(result.at)}`;
   if (reply) return `${reply.author} wrote in its chat at ${clock(reply.at)}: "${clip(reply.text)}"`;
+  if (data?.settled?.withdrawn) return `withdrawn by ${data.settled.by} at ${clock(data.settled.at)}: ${clip(data.settled.why)}`;
   if (data?.settled?.dismissed) return `dismissed by ${data.settled.by} at ${clock(data.settled.at)}`;
   if (data?.settled?.sent) return `picks sent by ${data.settled.by} at ${clock(data.settled.at)}`;
   if (data?.settled?.by) return `seen by ${data.settled.by} at ${clock(data.settled.at)}`;
@@ -127,7 +130,7 @@ export function settledHow(kind: string, data: CardData | null | undefined, repl
 }
 
 /** How a card reads in a tool's text: `question card "Layout": [open it](#/p/2/t/394?e=123)`. */
-export const cardText = (c: CardLink) => `${c.what === 'secret' || c.what === 'steps' || c.what === 'ship' || c.what === 'merge' ? c.what : c.kind} card${c.to ? ` for ${c.to}` : ''}${c.label ? ` "${c.label}"` : ''}: [open it](${c.href})`;
+export const cardText = (c: CardLink) => `${c.what === 'secret' || c.what === 'steps' || c.what === 'ship' || c.what === 'merge' ? c.what : c.kind} card${c.held ? ' (on hold)' : ''}${c.to ? ` for ${c.to}` : ''}${c.label ? ` "${c.label}"` : ''}: [open it](${c.href})`;
 
 /** "card", "cards", "card's", as a word. */
 const CARD = /(?<![\p{L}\p{N}_-])cards?(?![\p{L}\p{N}_-])/iu;

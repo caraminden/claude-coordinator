@@ -32,7 +32,7 @@ import { cabalSeeds } from './dev-seeds-cabal.ts';
 import { testBoxSeed } from './dev-seeds-testbox.ts';
 import { scheduleSeeds } from './dev-seeds-schedules.ts';
 import { loginSeed } from './dev-seeds-login.ts';
-import { shipHoldSeed } from './dev-seeds-hold.ts';
+import { heldCardSeed, shipHoldSeed } from './dev-seeds-hold.ts';
 import { requestCardsSeed } from './dev-seeds-requests.ts';
 import { approvalSeeds } from './dev-seeds-taskmaster.ts';
 import { settingCardsSeed } from './dev-seeds-settings.ts';
@@ -348,6 +348,7 @@ export const SCENARIOS: Record<string, { about: string; seed: (c: SeedCtx) => st
       return route(c, t, e);
     },
   },
+  'held-ship-card': heldCardSeed,
   'stale-plan-card': {
     about: 'a minion whose change shipped, a ship step left todo, now idle on a card: the bar says it waits on you, not Paused at the ship step (#2273)',
     seed(c) {

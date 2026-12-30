@@ -1,5 +1,6 @@
 // What POST /api/tickets/:ticket/answer decides before it acts (#2324): which card an answer is for, whether the card can still be
 // answered, and the words the minion reads. No server, so a table test reaches them.
+import { pressRefusal } from './card-hold.ts';
 import { HttpError } from './http.ts';
 
 type Store = { eventsOfKinds(ticketId: number, kinds: string[], afterId?: number): { id: number; data: string }[] };
@@ -15,6 +16,8 @@ export function answerableCard(store: Store, ticketId: number, questionId: unkno
     throw new HttpError(409, 'That question has already been answered');
   }
   const data = JSON.parse(card.data);
+  const refused = pressRefusal(data);
+  if (refused) throw refused;
   if (data.settled) throw new HttpError(409, data.settled.into ? `#${data.settled.into}'s card replaced this one: answer that one` : data.settled.dismissed ? `${data.settled.by} dismissed this card` : data.settled.by ? `${data.settled.by} already marked this seen` : 'Claude took this as answered in the chat');
   if (data.doc) throw new HttpError(409, 'This card is answered on its page: open it and press Send there');
   if (data.secret) throw new HttpError(409, 'This card takes a secret: type it into its field and press Save');

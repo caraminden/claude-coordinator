@@ -1,6 +1,6 @@
 // A minion's head: its branch and pull request, people's note, pins, and the held-message, unpark and status actions.
 /** @import { Ticket, HeldMailItem } from './types.js' */
-/** @typedef {HTMLElement & { heldData?: Parameters<typeof heldLine>[0], sendText?: (text: string) => unknown, sendAndUnpark?: () => unknown }} Bubble A chat bubble, or the composer, with the fields composer.js and thread.js hang on it. */
+/** @typedef {HTMLElement & { heldData?: Parameters<typeof heldLine>[0], sendText?: (text: string, tap?: boolean) => unknown, sendAndUnpark?: () => unknown }} Bubble A chat bubble, or the composer, with the fields composer.js and thread.js hang on it. */
 /** @typedef {{ pr?: { state: string, draft?: boolean, url: string, title: string, number: number }, build?: unknown, base: string, merged?: boolean, empty?: boolean, branch: string, ahead: number }} BranchStatus GET api/tickets/:id/branch (src/branch.ts). */
 import { presenceHead } from './presence.js';
 import { gloss } from './help-words.js';
@@ -136,7 +136,7 @@ export function renderTicketHead() {
   const bar = /** @type {HTMLElement | null | undefined} */ (chat?.querySelector('#chat-replies'));
   if (bar && form) {
     // Above the composer, sent the way the composer sends (shown at once, "This Minion is thinking…").
-    const chips = replyChips(t, /** @type {(text: string) => Promise<unknown>} */ (form.sendText));
+    const chips = replyChips(t, /** @type {(text: string, tap?: boolean) => Promise<unknown>} */ (form.sendText));
     bar.hidden = !chips;
     bar.replaceChildren(chips);
     const slot = /** @type {HTMLElement} */ (/** @type {Element} */ (chat).querySelector('#chat-payer'));

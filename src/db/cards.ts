@@ -16,7 +16,7 @@ const PERSON_WROTE = `json_extract(a.data, '$.from') IS NULL AND json_extract(a.
 
 const CARD_KINDS = new Set(['question', 'plan', 'request', 'approval', 'ultrareview']);
 const SETTLING_KINDS = [
-  ...['question_more', 'question_step', 'question_result', 'card_reply', 'plan_result', 'request_result', 'approval_result', 'ultrareview_result', 'user_message'], // a card's
+  ...['question_more', 'question_step', 'question_hold', 'question_result', 'card_reply', 'plan_result', 'request_result', 'approval_result', 'ultrareview_result', 'user_message'], // a card's
   ...['strike', 'note_edit', 'replaced', 'unqueued', 'side_answer', 'loop_continued'],
 ];
 

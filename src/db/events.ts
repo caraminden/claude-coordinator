@@ -5,7 +5,7 @@ import { copyRow, scoped } from '../read-scope.ts';
 import type { Store } from '../db.ts';
 
 /** The Overlord's events every person's Mine shows (#920; public/mine.js inMine says the same): items marked for everyone, and its cards' answers and results so they settle there. A 'claude' row is never one, and asking that first leaves its data, most of the chat, unread. */
-const MINE_EVENTS = `kind <> 'claude' AND (json_extract(data, '$.everyone') = 1 OR kind IN ('question_result', 'question_more', 'question_step', 'card_reply', 'plan_result', 'approval_result')
+const MINE_EVENTS = `kind <> 'claude' AND (json_extract(data, '$.everyone') = 1 OR kind IN ('question_result', 'question_more', 'question_step', 'question_hold', 'card_reply', 'plan_result', 'approval_result')
   OR (kind = 'user_message' AND (json_extract(data, '$.answer') IS NOT NULL OR json_extract(data, '$.plan') IS NOT NULL)))`;
 
 /** Whether the chat draws an event as something of its own (a message, reply, card or note): tool calls and results, and a Grunt's words, fold into a line. */

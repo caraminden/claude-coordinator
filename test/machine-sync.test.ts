@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { appendFileSync, chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
+import { promisify } from 'node:util';
 import { Changed, Frames, Machine, frame, inside, reconcile, restore, snapshot, take } from '../public/machine-sync.mjs';
 import { HttpError, json } from '../src/http.ts';
 import { dropMachineRefs, readsDisk, stateCall, type StateDeps } from '../src/machine-sync.ts';
@@ -12,10 +13,11 @@ import { keepTitles } from '../src/workspace.ts';
 import type { Project } from '../src/db.ts';
 import type { Placed } from '../src/machine-turn.ts';
 import { projectSlug } from '../src/sessions.ts';
-import { tempRoot } from './helpers.ts';
+import { jsonLines, tempRoot, until } from './helpers.ts';
 
 const tmp = tempRoot('machine-sync-');
 const root = tmp.dir;
+const run = promisify(execFile);
 after(() => tmp.teardown());
 
 const sh = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@b', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@b', GIT_CONFIG_GLOBAL: '/dev/null' } }).trim();
@@ -175,33 +177,44 @@ test('a worktree goes to a machine and comes back with every file, its index and
   assert.equal(sh(s.there, 'rev-parse', 'HEAD'), sh(s.cwd, 'rev-parse', 'HEAD'));
 });
 
-/** Every setting of a repo's own config. */
-const settings = (dir: string) => sh(dir, 'config', '--local', '--list').split('\n');
-
-test('two turns starting at once on a machine new to the repo both start', async () => {
+test('a turn running on the machine writes the config while another starts: the start goes through, and both have what they wrote', async () => {
   const s = await scheme();
   const other = s.minion(8);
-  await Promise.all([s.machine.sync({ start: true }), other.machine.sync({ start: true })]);
-  for (const [dir, branch] of [
-    [s.there, 'ticket/7'],
-    [other.there, 'ticket/8'],
-  ]) {
-    assert.equal(sh(dir, 'rev-parse', '--abbrev-ref', 'HEAD'), branch);
-    assert.equal(sh(dir, 'status', '--porcelain'), '');
-    assert.equal(sh(dir, 'config', 'remote.origin.url'), 'https://example.com/x.git');
-  }
+  // The branches of minions long gone: a start that writes them all is at it for a while.
+  appendFileSync(join(s.repo, '.git', 'config'), Array.from({ length: 150 }, (_, i) => `[branch "old/${i}"]\n\tremote = origin\n`).join(''));
+  await s.machine.sync({ start: true });
+  let starting = true;
+  let wrote = 0;
+  const running = (async () => {
+    // Git doesn't wait for a held lock: the turn's own try says so, and goes again.
+    for (let i = 1; starting || !wrote; i++)
+      await run('git', ['config', 'branch.ticket/7.description', String(i)], { cwd: s.there }).then(
+        () => (wrote = i),
+        () => {},
+      );
+  })();
+  await other.machine.sync({ start: true }).finally(() => (starting = false));
+  await running;
+  assert.equal(sh(s.there, 'config', 'branch.ticket/7.description'), String(wrote));
+  assert.equal(sh(other.there, 'config', 'remote.origin.url'), 'https://example.com/x.git');
+  assert.equal(sh(other.there, 'status', '--porcelain'), '');
 });
 
-test('a turn running on the machine never sees a config with something missing while two others start', async () => {
+test('a turn running on the machine never sees a config with something missing while others start', async () => {
   const s = await scheme();
-  const two = [s.minion(8), s.minion(9)];
+  const others = [s.minion(8), s.minion(9)];
   await s.machine.sync({ start: true });
   // As its `git push -u` there does.
   sh(s.there, 'config', 'branch.ticket/7.remote', 'origin');
   const config = join(s.prefix + s.repo, '.git', 'config');
   const seen = new Set<string>();
   const watch = setInterval(() => seen.add(readFileSync(config, 'utf8')), 1);
-  await Promise.all(two.map((m) => m.machine.sync({ start: true }))).finally(() => clearInterval(watch));
+  try {
+    // One after the other, as the worker runs a scheme's syncs.
+    for (const o of others) await o.machine.sync({ start: true });
+  } finally {
+    clearInterval(watch);
+  }
   seen.add(readFileSync(config, 'utf8'));
   for (const text of seen) {
     put(join(s.server, 'seen'), text);
@@ -215,7 +228,7 @@ test('a config.lock a killed git left on the machine stops no start, and is gone
   await s.machine.sync({ start: true });
   const lock = join(s.prefix + s.repo, '.git', 'config.lock');
   put(lock, '[core]\n\tbare');
-  s.machine.lockMs = 300;
+  s.machine.lockMs = 200;
   await s.machine.sync({ start: true });
   assert.ok(!existsSync(lock));
   sh(s.there, 'config', 'user.name', 'the turn can write it too');
@@ -226,46 +239,32 @@ test('a config.lock a git on the machine still holds is waited for, not taken', 
   await s.machine.sync({ start: true });
   const config = join(s.prefix + s.repo, '.git', 'config');
   put(`${config}.lock`, `${readFileSync(config, 'utf8')}[branch "main"]\n\tremote = theirs\n`);
-  const held = lstatSync(`${config}.lock`).ino;
-  let done = false;
-  const start = s.machine.sync({ start: true }).then(() => (done = true));
-  await new Promise((r) => setTimeout(r, 1500));
-  assert.equal(done, false);
-  assert.equal(lstatSync(`${config}.lock`).ino, held);
-  // The git that held it finishes, as git does.
+  let looks = 0;
+  Object.defineProperty(s.machine, 'lockMs', { get: () => (looks++, 60_000) });
+  const start = s.machine.sync({ start: true });
+  await until('the start to find the lock still held', () => looks >= 3);
+  // The git that held it finishes, as git does: it fails if the lock was taken from it.
   renameSync(`${config}.lock`, config);
   await start;
-  assert.ok(settings(s.there).includes('branch.main.remote=theirs'), 'and what it wrote is kept');
+  assert.equal(sh(s.there, 'config', 'branch.main.remote'), 'theirs', 'and what it wrote is kept');
 });
 
-test('a start writes its own branches’ settings, not every minion’s, with a few git calls however many there are', async () => {
+test('a start brings its own branches’ settings, not every minion’s, with as few git calls however many there are', async () => {
   const s = await scheme();
   const name = 'A "quoted" \\ name # not a comment; \t\n two lines ';
   sh(s.repo, 'config', 'user.name', name);
-  let many = '';
-  for (const b of ['ticket/7', 'main', ...Array.from({ length: 1500 }, (_, i) => `old/${i}`)]) many += `[branch "${b}"]\n\tremote = origin\n\tmerge = refs/heads/${b}\n`;
-  appendFileSync(join(s.repo, '.git', 'config'), many);
+  // It was on another branch before this one.
+  for (const b of [['-b', 'side/a.b'], ['ticket/7']]) sh(s.cwd, '-c', 'core.hooksPath=/dev/null', 'checkout', '-q', ...b);
+  const branches = ['ticket/7', 'side/a.b', 'main'];
+  appendFileSync(join(s.repo, '.git', 'config'), [...branches, ...Array.from({ length: 1500 }, (_, i) => `old/${i}`)].map((b) => `[branch "${b}"]\n\tremote = origin\n\tmerge = refs/heads/${b}\n`).join(''));
+  // Git's own log of every git run.
   const log = join(s.server, 'git-calls');
-  const bin = join(s.server, 'bin');
-  put(join(bin, 'git'), `#!/bin/sh\necho "$*" >> '${log}'\nexec '${execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()}' "$@"\n`);
-  chmodSync(join(bin, 'git'), 0o755);
-  const path = process.env.PATH;
-  process.env.PATH = `${bin}:${path}`;
-  await s.machine.sync({ start: true }).finally(() => (process.env.PATH = path));
-  assert.equal(
-    readFileSync(log, 'utf8')
-      .split('\n')
-      .filter((l) => / config /.test(l)).length,
-    2,
-    'one read on each side',
-  );
+  process.env.GIT_TRACE2_EVENT = log;
+  await s.machine.sync({ start: true }).finally(() => delete process.env.GIT_TRACE2_EVENT);
+  const calls = jsonLines(log).flatMap((e) => (e.event === 'start' && (e.argv as string[]).includes('config') ? [(e.argv as string[]).slice(-3).join(' ')] : []));
+  assert.equal(calls.length, 2, `one read on each side, not ${calls.length}`);
   assert.equal(execFileSync('git', ['config', '--local', '-z', 'user.name'], { cwd: s.there, encoding: 'utf8' }), `${name}\0`);
-  assert.deepEqual(
-    settings(s.there)
-      .filter((l) => l.startsWith('branch.'))
-      .sort(),
-    ['branch.main.merge=refs/heads/main', 'branch.main.remote=origin', 'branch.ticket/7.merge=refs/heads/ticket/7', 'branch.ticket/7.remote=origin'],
-  );
+  assert.deepEqual(sh(s.there, 'config', '--local', '--get-regexp', '^branch\\.').split('\n').sort(), branches.flatMap((b) => [`branch.${b}.merge refs/heads/${b}`, `branch.${b}.remote origin`]).sort());
 });
 
 test('a checkpoint sends only what changed: an untracked file already there does not go again', async () => {

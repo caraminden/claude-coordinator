@@ -605,41 +605,6 @@ function configText(entries) {
     .join('');
 }
 
-/**
- * Put a new config in place whole, holding its lock the way git does. Git holds that lock only while it writes the file,
- * so one that stays as it is for `leftMs` was left by a git that was killed, and is removed.
- * @param {string} common @param {number} leftMs @param {() => Promise<string>} text made once the lock is held
- */
-async function replaceConfig(common, leftMs, text) {
-  const config = join(common, 'config');
-  const lock = `${config}.lock`;
-  /** @type {string | null} */
-  let was = null;
-  let since = 0;
-  for (;;) {
-    const file = await open(lock, 'wx').catch((err) => {
-      if (err.code !== 'EEXIST') throw err;
-    });
-    if (file) {
-      try {
-        await file.writeFile(await text()).finally(() => file.close());
-        return await rename(lock, config);
-      } catch (err) {
-        await rm(lock, { force: true });
-        throw err;
-      }
-    }
-    const now = await stat(lock).then(
-      (st) => `${st.ino} ${st.size} ${st.mtimeMs}`,
-      () => null,
-    );
-    // Not the clock: a laptop that slept meanwhile has not watched it.
-    if (now !== was) [was, since] = [now, performance.now()];
-    else if (now && performance.now() - since > leftMs) await rm(lock, { force: true });
-    await sleep(100);
-  }
-}
-
 // ---- folders ----
 
 /** @typedef {[size: number, mtime: number]} Stat a file's size and time (ms) */
@@ -1150,6 +1115,41 @@ export class Machine {
     return all.filter((l) => been.has(/^(?:WIP on|On) (.+?): /.exec(l.slice(41))?.[1] ?? '')).map((l) => l.slice(0, 40));
   }
 
+  /**
+   * Put a new config in place whole, holding its lock the way git does. Git holds that lock only while it writes the file,
+   * so one that stays as it is for `lockMs` was left by a git that was killed, and is removed.
+   * @param {string} common @param {() => Promise<string>} text made once the lock is held
+   */
+  async replaceConfig(common, text) {
+    const config = join(common, 'config');
+    const lock = `${config}.lock`;
+    /** @type {string | null} */
+    let was = null;
+    let since = 0;
+    for (;;) {
+      const file = await open(lock, 'wx').catch((err) => {
+        if (err.code !== 'EEXIST') throw err;
+      });
+      if (file) {
+        try {
+          await file.writeFile(await text()).finally(() => file.close());
+          return await rename(lock, config);
+        } catch (err) {
+          await rm(lock, { force: true });
+          throw err;
+        }
+      }
+      const now = await stat(lock).then(
+        (st) => `${st.ino} ${st.size} ${st.mtimeMs}`,
+        () => null,
+      );
+      // Not the clock: a laptop that slept meanwhile has not watched it.
+      if (now !== was) [was, since] = [now, performance.now()];
+      else if (now && performance.now() - since > this.lockMs) await rm(lock, { force: true });
+      await sleep(100);
+    }
+  }
+
   /** @param {GitLook} look @param {number} ticket */
   async seed(look, ticket) {
     const repo = this.at(look.repo);
@@ -1158,16 +1158,10 @@ export class Machine {
     const gitDir = join(common, 'worktrees', look.name);
     if (!existsSync(common)) {
       await mkdir(repo, { recursive: true });
-      // Made aside: another start here, or this one cut off, never leaves half a repo in its place.
-      const made = await mkdtemp(join(repo, '.git-new-'));
-      await git(['init', '-q', made]);
-      await rename(join(made, '.git'), common).catch((err) => {
-        if (!existsSync(common)) throw err;
-      });
-      await rm(made, { recursive: true, force: true });
+      await git(['init', '-q', repo]);
     }
     const kept = ['--git-dir', common];
-    await replaceConfig(common, this.lockMs, async () => {
+    await this.replaceConfig(common, async () => {
       // What this turn needs, and the branch settings of the other turns here (their own `push -u` made some).
       const sent = new Set(look.config.map(([k]) => branchOf(k)));
       const others = await branchesElsewhere(common, gitDir);

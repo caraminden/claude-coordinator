@@ -1,7 +1,7 @@
 // A turn a connected computer took and never starts (#3198): its worker's syncs keep its beat fresh, so nothing else
 // sees it. Taken back once nothing of the start has moved for a while, and run elsewhere; a slow copy is left to it.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { type IncomingMessage, ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
 import { join } from 'node:path';
@@ -12,7 +12,7 @@ import { Store } from '../src/db.ts';
 import { Runner } from '../src/runner.ts';
 import type { MachinePools } from '../src/machine-pools.ts';
 import { awayLine } from '../src/machine-away.ts';
-import { filesSent, machineStarts, startTimes, syncCall } from '../src/machine-start.ts';
+import { filesSent, folderSent, machineStarts, startTimes, syncCall } from '../src/machine-start.ts';
 import { awayTimes, machineLink, placeTurn, syncTurns, type MachineLaunch } from '../src/machine-turn.ts';
 import { wrapperAlive } from '../src/running-turn.ts';
 import { Worker } from '../public/machine-worker.mjs';
@@ -90,6 +90,21 @@ test('a slow copy is left alone while its bytes move, and so is the turn waiting
   assert.deepEqual([r[first]!.giveUp, r[behind]!.giveUp], [true, true], 'an open call with nothing on it is not progress');
 });
 
+test("a turn's folder still coming down over a slow line is not a stuck start", async () => {
+  const dir = await placed(5);
+  const socket = { bytesRead: 0, bytesWritten: 0 };
+  const req = fake<IncomingMessage>({ socket: fake<Socket>(socket), complete: true });
+  folderSent(dir, req, new ServerResponse(req).writeHead(200));
+  await sync(5, { [dir]: 'folder' });
+  for (let i = 0; i < 4; i++) {
+    pass(50);
+    socket.bytesWritten += 1000;
+    assert.equal((await sync(5, { [dir]: 'folder' }))[dir]!.giveUp, undefined);
+  }
+  pass(130);
+  assert.equal((await sync(5, { [dir]: 'folder' }))[dir]!.giveUp, true);
+});
+
 test("this server's own wait, a big checkout, a slow container and a computer back from sleep are not a stuck start", async () => {
   const dir = await placed(3);
   const c = call(3, 'look', false);
@@ -123,6 +138,9 @@ test('the minion says what its computer is doing until the turn runs there', asy
   filesSent(dir, 1, 1.06e9);
   await sync(4, { [dir]: 'files' });
   assert.equal(told, 2, 'but not at every file');
+  filesSent(dir, 1, 0);
+  filesSent(dir, 5e6, 45e6);
+  assert.equal(awayLine(dir), 'Waiting for laptop to start it: copying files, 5 MB of 50 MB', 'the next folder counts from its own start');
   await sync(4, { [dir]: 'line' });
   assert.equal(awayLine(dir), "Waiting for laptop to start it: copying another minion's files first");
   await sync(4, { [dir]: undefined }, { put: { 'pid.json': '{"claude":1}' } });
@@ -177,6 +195,23 @@ test('a worker asked to give up a start stuck copying drops it for good: nothing
   assert.deepEqual([s.freed(), s.launched()], [true, false]);
   assert.equal(s.said().put['exit.json'], undefined);
   assert.equal(s.said().gaveUp, 'files', 'said until the app has it');
+});
+
+test('given up while its folder comes down, its unpacking there ends too', async () => {
+  const w = new Worker({ config: { root: tmp.path(`worker-${++n}`), image: 'img', max: 1 }, appUrl: 'http://127.0.0.1:9', token: 't' });
+  const stop = new AbortController();
+  w.call = async (_path: string, init: RequestInit) => new Response(new ReadableStream({ start: (c) => init.signal!.addEventListener('abort', () => c.error(new Error('aborted'))) }));
+  const local = tmp.path(`worker-${n}/t`);
+  const tars = () =>
+    readdirSync(`/proc/${process.pid}/task/${process.pid}`).includes('children') &&
+    readFileSync(`/proc/${process.pid}/task/${process.pid}/children`, 'utf8')
+      .split(' ')
+      .some((p) => p.trim() && existsSync(`/proc/${p}/cmdline`) && readFileSync(`/proc/${p}/cmdline`, 'utf8').includes(local));
+  const got = assert.rejects(w.fetchFolder(fake<Parameters<Worker['fetchFolder']>[0]>({ dir: '/data/turns/t', local, stop })), /aborted/);
+  await until('it unpacks', tars);
+  stop.abort();
+  await got;
+  await until('its tar is gone', () => !tars());
 });
 
 test('at its launch a start is given up only by taking its spec, which is what the wrapper runs from', async () => {

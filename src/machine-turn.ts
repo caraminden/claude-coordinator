@@ -11,10 +11,10 @@
 import { spawn } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
 import { appendFile, readFile, rename, stat, utimes, writeFile } from 'node:fs/promises';
-import type { ServerResponse } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { basename, dirname, isAbsolute, join, normalize } from 'node:path';
 import type { Clear } from './machine-away.ts';
-import { machineStarts, startOver, startPlaced, startSaid, stepOf, stuckOn, stuckStart } from './machine-start.ts';
+import { folderSent, machineStarts, startOver, startPlaced, startSaid, stepOf, stuckOn, stuckStart } from './machine-start.ts';
 import { type Has, needKind } from './machine-needs.ts';
 import { syncDir, syncScript, type TurnState } from './machine-sync.ts';
 import type { ProcCheck } from './quiet.ts';
@@ -679,8 +679,9 @@ async function syncFiles(machineId: number, t: SyncTurn): Promise<SyncReply> {
 }
 
 /** The turn's folder as a tar stream, for the agent that is to start it. shortcut: `pin/` (4 MB) goes every time; cache it by version on the machine if that shows on a slow link. */
-export async function sendFolder(machineId: number, dir: string | null, res: ServerResponse): Promise<boolean> {
+export async function sendFolder(machineId: number, dir: string | null, req: IncomingMessage, res: ServerResponse): Promise<boolean> {
   if (!dir || !(await owned(machineId, dir))) return false;
+  folderSent(dir, req, res);
   res.writeHead(200, { 'Content-Type': 'application/x-tar', 'X-Turn': basename(dir) });
   const tar = spawn('tar', ['-C', dir, '-cf', '-', '.'], { stdio: ['ignore', 'pipe', 'ignore'] });
   tar.stdout.pipe(res);

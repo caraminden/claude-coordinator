@@ -824,7 +824,7 @@ export class Worker {
 
   /** The turn's folder from the server, unpacked here. @param {Turn} t */
   async fetchFolder(t) {
-    const res = await this.call(`/api/machines/turn-folder?dir=${encodeURIComponent(t.dir)}`, { signal: AbortSignal.any([t.stop.signal, AbortSignal.timeout(5 * 60_000)]) });
+    const res = await this.call(`/api/machines/turn-folder?dir=${encodeURIComponent(t.dir)}`, { signal: AbortSignal.any([t.stop.signal, AbortSignal.timeout(60 * 60_000)]) });
     if (!res.ok) throw new Error(`the app answered ${res.status} for the turn's folder`);
     mkdirSync(t.local, { recursive: true, mode: 0o700 });
     const tar = spawn('tar', ['-C', t.local, '-xf', '-'], { stdio: ['pipe', 'ignore', 'pipe'] });
@@ -832,7 +832,12 @@ export class Worker {
     tar.stderr.on('data', (d) => (err += d));
     const done = new Promise((ok, fail) => tar.on('error', fail).on('exit', (code) => (code ? fail(new Error(`tar: ${err.trim() || `exit ${code}`}`)) : ok(null))));
     tar.stdin.on('error', () => {});
-    for await (const chunk of res.body) if (!tar.stdin.write(chunk)) await new Promise((r) => tar.stdin.once('drain', r));
+    try {
+      for await (const chunk of res.body) if (!tar.stdin.write(chunk)) await new Promise((r) => tar.stdin.once('drain', r));
+    } catch (err) {
+      tar.kill();
+      throw err;
+    }
     tar.stdin.end();
     await done;
   }

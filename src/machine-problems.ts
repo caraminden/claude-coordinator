@@ -255,8 +255,8 @@ function turnsProblems({ row: m, notice, spells, ci, expired }: PcFacts): Found[
     }
   }
   const testFailed = !!w.test?.done && !w.test.ok;
-  // Since its last test, or being tested for it.
-  const stuck = w.stuck && !(testFailed && w.test!.at >= w.stuck.at) ? w.stuck : null;
+  // A test that failed since has its own entry, with why.
+  const stuck = w.stuck && !(testFailed && w.test!.done! >= w.stuck.at) ? w.stuck : null;
   if (stuck)
     out.push({
       ...base,

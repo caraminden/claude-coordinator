@@ -475,8 +475,8 @@ export const agentRoutes: Route[] = [
     if (app.machines.workers?.refuses(machine.id, req.headers['x-citadel-worker'])) throw new HttpError(409, `${machine.name}'s minion turns run in its own worker program (citadel-worker): take the worker block out of this agent's config`);
     return json(res, 200, await syncTurns(machine.id, await readJson(req, 30_000_000)));
   }),
-  agent('GET', '/api/machines/turn-folder', async ({ res, url }, machine) => {
-    if (!(await sendFolder(machine.id, url.searchParams.get('dir'), res))) throw new HttpError(404, 'Not a turn placed on this machine');
+  agent('GET', '/api/machines/turn-folder', async ({ req, res, url }, machine) => {
+    if (!(await sendFolder(machine.id, url.searchParams.get('dir'), req, res))) throw new HttpError(404, 'Not a turn placed on this machine');
   }),
   agent(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'], '/api/machines/turn-call/*rest', turnCall),
   // A placed turn's worktree, session and folders, down before it and home at each checkpoint (Build 7 T3, src/machine-sync.ts).

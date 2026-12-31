@@ -332,7 +332,8 @@ test('a computer being tested after a turn it could not start says so on its ent
     testing.map((p) => [p.kind, p.busy]),
     [['stuck', 'Testing, about a minute']],
   );
-  const failed = held([pc({ row: { worker: worker({ stuck, test: { at: NOW - 60_000, done: NOW, ok: false, why: 'x', lines: [] } }) } })]);
+  // A failed test puts the wait on from its own end (src/worker-join.ts, endTest).
+  const failed = held([pc({ row: { worker: worker({ stuck: { ...stuck, at: NOW }, test: { at: NOW - 60_000, done: NOW, ok: false, why: 'x', lines: [] } }) } })]);
   assert.deepEqual(
     failed.map((p) => p.kind),
     ['test'],

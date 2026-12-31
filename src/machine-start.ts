@@ -32,6 +32,8 @@ interface Start {
   /** Of the folder being copied: bytes sent, and still to send after them. */
   got: number;
   left: number;
+  /** Its folder on the way there, a call of its own outside any line. */
+  folder?: Line;
   /** When its line last went to open pages. */
   told: number;
 }
@@ -71,6 +73,16 @@ export function syncCall(machineId: number, key: string, op: string, req: Incomi
   lines.set(at, line);
   line.moved = now;
   line.git = op === 'worktree' || (op === 'pack' && line.git); // its commits come first, then it writes them out
+  follow(line, req, res);
+}
+
+/** The turn's folder began to go there. */
+export function folderSent(dir: string, req: IncomingMessage, res: ServerResponse) {
+  const s = starts.get(dir);
+  if (s) follow((s.folder = { moved: startTimes.now(), git: false, calls: new Set() }), req, res);
+}
+
+function follow(line: Line, req: IncomingMessage, res: ServerResponse) {
   const call = { req, res, bytes: bytesOf(req) };
   line.calls.add(call);
   res.once('close', () => {
@@ -83,7 +95,7 @@ export function syncCall(machineId: number, key: string, op: string, req: Incomi
 export function filesSent(dir: string, bytes: number, left: unknown) {
   const s = starts.get(dir);
   if (!s) return;
-  s.got += bytes;
+  s.got = s.left ? s.got + bytes : bytes; // nothing was left: another folder begins
   s.left = typeof left === 'number' && left > 0 ? left : 0;
   const now = startTimes.now();
   if (now - s.told < TELL_MS) return;
@@ -105,7 +117,7 @@ function movedAt(line: Line, now: number): number {
 export function stuckStart(dir: string, heard: number, now = startTimes.now()): StartStep | null {
   const s = starts.get(dir);
   if (!s?.step) return null;
-  const line = s.step === 'line' || s.step === 'files' ? lines.get(s.line) : undefined;
+  const line = s.step === 'line' || s.step === 'files' ? lines.get(s.line) : s.step === 'folder' ? s.folder : undefined;
   const moved = Math.max(s.since, heard, line ? movedAt(line, now) : 0);
   const most = line?.git ? startTimes.worktree : s.step === 'box' || s.step === 'packages' ? startTimes.slow : startTimes.quiet;
   return now - moved >= most ? s.step : null;

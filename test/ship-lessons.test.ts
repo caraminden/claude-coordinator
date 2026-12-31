@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
 import { LATER_STALE_MS } from '../src/ideas.ts';
@@ -138,7 +137,6 @@ test('the weekly run skips free with fewer than two open lines or none new since
   await runs.runDue();
   assert.equal(made.length, 1);
   store.addEvent(ship.id, 'note', { text: 'Shipped abd "#1: y": Y. Risk low: Text. Not fixed: a double add. Live now.' });
-  await sleep(5); // a note as old as the run that reads it, to the millisecond, counts for the next run too
   due();
   await runs.runDue();
   assert.equal(made.length, 2);
@@ -147,6 +145,7 @@ test('the weekly run skips free with fewer than two open lines or none new since
   // and with nothing shipped; Citadel's own runs don't count.
   store.updateTicket(made[1], { status: 'closed' });
   const db = store.db;
+  db.prepare('UPDATE schedules SET last_run_at = last_run_at + 1 WHERE id = ?').run(s.id); // a note of the run's own millisecond counts for the next run too
   const works = (by: string) => {
     const t = store.createTicket({ project_id: p.id, title: 'Works', permission_mode: 'default', created_by: by });
     db.prepare('UPDATE tickets SET created_at = 1 WHERE id = ?').run(t.id);

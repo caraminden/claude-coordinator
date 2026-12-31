@@ -874,8 +874,8 @@ document.addEventListener('visibilitychange', () => {
 
 // Threads' histories downloaded this session, each its newest page or more ({ events, more, tasks },
 // as the events route gives it), so reopening one only fetches what is new. Events are append-only,
-// so the cached part never goes stale. Most recently used last.
-/** @type {Map<number | string, EventsPage>} */ const eventCache = new Map();
+// so the cached part never goes stale. Most recently used last. The login screen starts another, and a download keeps to the one it began with, never the next person's (#3202).
+/** @type {Map<number | string, EventsPage>} */ let eventCache = new Map();
 const EVENT_CACHE_THREADS = 12;
 
 /**
@@ -884,19 +884,19 @@ const EVENT_CACHE_THREADS = 12;
  */
 export const eventsUrl = (/** @type {number | string} */ src, query = '') => (typeof src === 'number' ? `api/tickets/${src}/events${query && `?${query}`}` : `${src}${query && `&${query}`}`);
 
-/** @param {number | string} ticketId @param {EventsPage} page */ function remember(ticketId, page) {
-  eventCache.delete(ticketId);
-  eventCache.set(ticketId, page);
-  if (eventCache.size > EVENT_CACHE_THREADS) eventCache.delete(/** @type {number | string} */ (eventCache.keys().next().value));
+/** @param {number | string} ticketId @param {EventsPage} page */ function remember(ticketId, page, cache = eventCache) {
+  cache.delete(ticketId);
+  cache.set(ticketId, page);
+  if (cache.size > EVENT_CACHE_THREADS) cache.delete(/** @type {number | string} */ (cache.keys().next().value));
 }
 
 /** A chat left at its end that grew long while open opens on its newest page: all of it drawn at once held the tab (#3108). @param {{ id: number | null, page?: EventsPage, merged?: { src: string } | null }} v */
 export const forgetGrown = (v) => void ((v.page?.events.length ?? 0) > 600 && eventCache.delete(v.merged?.src ?? Number(v.id)));
 /** A thread's newest page of history, from the cache topped up with what came since, or fetched. */
-/** @param {number | string} ticketId */ export async function loadEvents(ticketId) {
+/** @param {number | string} ticketId */ export async function loadEvents(ticketId, cache = eventCache) {
   // A prefetch already on its way is the head start: wait for it, then fetch only what came after.
   await prefetching.get(ticketId);
-  const cached = eventCache.get(ticketId)?.behind ? null : eventCache.get(ticketId); // one that lacks messages mid-way can't be topped up
+  const cached = cache.get(ticketId)?.behind ? null : cache.get(ticketId); // one that lacks messages mid-way can't be topped up
   const page = cached ?? (await api(eventsUrl(ticketId)));
   if (cached) {
     for await (const fresh of eventsSince(ticketId, page.events.at(-1)?.id ?? 0, page)) {
@@ -905,7 +905,7 @@ export const forgetGrown = (v) => void ((v.page?.events.length ?? 0) > 600 && ev
       page.events = page.events.concat(fresh.filter((e) => e.id > last));
     }
   }
-  remember(ticketId, page);
+  remember(ticketId, page, cache);
   return page;
 }
 
@@ -921,11 +921,11 @@ export const forgetGrown = (v) => void ((v.page?.events.length ?? 0) > 600 && ev
 }
 
 /** Add the page before the oldest loaded event to a thread's history; with `around`, the part around that event. */
-/** @param {number | string} ticketId @param {EventsPage} page @param {number} [around] */ export function loadEarlier(ticketId, page, around) {
+/** @param {number | string} ticketId @param {EventsPage} page @param {number} [around] */ export function loadEarlier(ticketId, page, around, cache = eventCache) {
   return inLine(page, async () => {
     const first = (around && page.gap?.before) || page.events[0].id;
     Object.assign(page, withOlder(page, await api(eventsUrl(ticketId, `before=${first}${around ? `&around=${around}` : page.gap ? `&until=${page.gap.before}` : ''}`)), !!around));
-    remember(ticketId, page);
+    remember(ticketId, page, cache);
     return page;
   });
 }
@@ -936,11 +936,11 @@ export const forgetGrown = (v) => void ((v.page?.events.length ?? 0) > 600 && ev
 /** @type {Map<number | string, Promise<void>>} */ const prefetching = new Map(); // ticket id -> its download in flight
 const PREFETCH_ROWS = 2;
 
-/** @param {number} ticketId */ function prefetchEvents(ticketId) {
-  if (eventCache.has(ticketId) || prefetching.has(ticketId) || eventCache.size >= EVENT_CACHE_THREADS) return prefetching.get(ticketId) ?? Promise.resolve(); // always a promise: prefetchTopRows chains on it
+/** @param {number} ticketId */ function prefetchEvents(ticketId, cache = eventCache) {
+  if (cache.has(ticketId) || prefetching.has(ticketId) || cache.size >= EVENT_CACHE_THREADS) return prefetching.get(ticketId) ?? Promise.resolve(); // always a promise: prefetchTopRows chains on it
   const p = api(eventsUrl(ticketId))
     .then((page) => {
-      if (!page.behind && !eventCache.has(ticketId) && eventCache.size < EVENT_CACHE_THREADS) eventCache.set(ticketId, page);
+      if (!page.behind && !cache.has(ticketId) && cache.size < EVENT_CACHE_THREADS) cache.set(ticketId, page);
     })
     .catch(() => {})
     .finally(() => prefetching.delete(ticketId));
@@ -1291,6 +1291,8 @@ export function clearTopbarMeters() {
 function renderLogin() {
   reconnecting(false); // signed out: the stream's 401s aren't a restart
   stopCatchingUp();
+  eventCache = new Map(); // here, so a sign-in that ran out forgets them as signing out does
+  forgetSchemes();
   setView(null);
   hideRail();
   dropFrames();
@@ -1477,8 +1479,6 @@ export async function logout() {
   } catch {
     if (me) return stillSignedIn(hadPush); // a 401 has shown the login already: nothing to undo
   }
-  eventCache.clear();
-  forgetSchemes();
   clearTimeout(streamTimer);
   clearTimeout(openTimer);
   stream?.close();

@@ -172,21 +172,44 @@ test('signing out forgets the kept chat, and what was asked, so the next person 
   await waitFor(page, "the page to ask for your computers' problems", `performance.getEntriesByType('resource').some((r) => r.name.endsWith('/api/machine-problems'))`);
   // Asked again here, so an answer has been through the keeping by the time the kept ones are read.
   assert.equal(await page.eval(`import(new URL('base.js', location.href)).then(async (m) => (await m.api('api/machine-problems'), 'api/machine-problems' in m.keptAnswers(${ticket.project_id}, ${ticket.id})))`), false);
-  // An answer still on its way at the sign-out, which comes after it (#3202).
-  await page.eval(`import(new URL('base.js', location.href)).then((m) => {
+  // Answers still on their way at the sign-out, which come after it (#3202): a list, an open chat's news and a chat
+  // prefetched as its row is pointed at. Held from before that chat exists, as an idle page may prefetch it by itself.
+  await page.eval(`(() => {
     const real = window.fetch;
+    window.held = [];
     window.fetch = async (url, opts) => {
       const res = await real(url, opts);
-      if (String(url).endsWith('api/projects')) await new Promise((ok) => (window.letGo = ok));
+      if (/api\\/projects$|\\/events/.test(String(url))) await new Promise((letGo) => window.held.push({ url: String(url), letGo }));
       return res;
     };
-    window.late = m.api('api/projects');
+  })()`);
+  const other = (await srv.call(`/api/projects/${ticket.project_id}/tickets`, { title: 'Other', message: 'a second chat' })).data;
+  await until("the second chat's turn to end", async () => (await srv.call(`/api/tickets/${other.id}`)).data.ticket.status !== 'running');
+  const row = `document.querySelector('a.thread-row[data-id="${other.id}"]')`;
+  await waitFor(page, "the second chat's row", row);
+  await page.eval(`Promise.all([import(new URL('base.js', location.href)), import(new URL('core.js', location.href))]).then(([b, c]) => {
+    window.late = [b.api('api/projects'), c.loadEvents(${ticket.id})];
+    ${row}.dispatchEvent(new Event('pointerover', { bubbles: true }));
+    window.late.push(b.api('api/tickets/${other.id}/events')); // shares the prefetch's request, and has its answer just after it
   })`);
-  await waitFor(page, 'the held answer', '!!window.letGo');
+  for (const path of ['api/projects', `api/tickets/${ticket.id}/events`, `api/tickets/${other.id}/events`]) await waitFor(page, `${path} to be held`, `window.held.some((x) => x.url.includes('${path}'))`);
   await page.eval(`import(new URL('core.js', location.href)).then((m) => m.logout())`);
   assert.equal(await page.eval(`localStorage.getItem('cc-last-chat')`), null);
-  await page.eval(`(window.letGo(), window.late.then(() => undefined))`);
+  await page.eval(`(window.held.forEach((x) => x.letGo()), Promise.all(window.late).then(() => undefined))`);
   assert.equal(await page.eval(asked), 0);
+  const chats = `import(new URL('core.js', location.href)).then((m) => [${ticket.id}, ${other.id}].filter((id) => m.cachedEvents(id)))`;
+  assert.deepEqual(await page.eval(chats), [], 'no chat of theirs is drawn for the next person');
+});
+
+test('a sign-in that ran out forgets the chats read too, as signing out does (#3202)', { skip }, async (t) => {
+  const { srv, hash, ticket } = await server(t);
+  const page = await openOnce(srv, hash);
+  const cached = `import(new URL('core.js', location.href)).then((m) => !!m.cachedEvents(${ticket.id}))`;
+  assert.equal(await page.eval(cached), true);
+  await page.send('Network.clearBrowserCookies');
+  await page.eval(`import(new URL('base.js', location.href)).then((m) => m.api('api/me').catch(() => undefined)).then(() => undefined)`);
+  await waitFor(page, 'the sign-in screen', `document.querySelector('#login-form:not([hidden])')`);
+  assert.equal(await page.eval(cached), false);
 });
 
 test('signed out, the top bar has no usage meter or chips (#1439); signing back in brings them back with no reload', { skip }, async (t) => {

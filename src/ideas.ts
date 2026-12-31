@@ -547,10 +547,11 @@ export class Ideas {
 
   /**
    * The whole scan for one scheme: its pages, its handoffs, its minions' starts, then every row's status. Paced: it
-   * yields to the event loop between pages, files, Send chunks and minions (#1414), so call it through now() or soon().
+   * yields to the event loop between pages, files, minions (#1414), so call it through now() or soon().
    */
   async sync(projectId: number, sharedDir: string): Promise<void> {
     const breathe = breather(20);
+    let sends: SendRow[] | null = null; // read once a pass, on first need: each read starts a worker
     const files = (this.db.prepare("SELECT DISTINCT file FROM artifact_data WHERE project_id = ? AND key LIKE 'db/%'").all(projectId) as { file: string }[]).map((r) => r.file);
     for (const file of files) {
       await breathe();
@@ -563,9 +564,10 @@ export class Ideas {
         await this.readPage(projectId, file, src?.number ?? null);
         continue;
       }
-      this.searched.add(key);
-      const sends = await this.sendsOf(projectId, file);
-      await this.readPage(projectId, file, src?.number ?? sends.source, [], sends.text);
+      sends ??= await this.readSends(projectId);
+      const sent = this.sentFrom(projectId, file, sends);
+      this.searched.add(key); // after the read: a failed one is tried again next pass
+      await this.readPage(projectId, file, src?.number ?? sent.source, [], sent.text);
       // A row no Send named keeps its card id as its title, so this chat search runs once per page, not every pass.
       this.db.prepare("UPDATE ideas SET title = card WHERE project_id = ? AND page = ? AND title = ''").run(projectId, file);
     }
@@ -579,13 +581,22 @@ export class Ideas {
     this.restatusWith(projectId, shipped);
   }
 
-  /** The Send texts posted from a page, newest first, from any chat in the scheme, and the minion they first went to. */
-  async sendsOf(projectId: number, file: string): Promise<{ text: string; source: number | null }> {
+  /** The scheme's Send messages: those already held, and what a worker reads past them. */
+  private async readSends(projectId: number): Promise<SendRow[]> {
     const held = this.sends.get(projectId) ?? { mark: 0, rows: [] };
     await this.written();
     const read = await readOff(this.db, 'sends', { projectId, after: held.mark });
     const all = read.from === held.mark ? held.rows.concat(read.rows) : read.rows;
     this.sends.set(projectId, { mark: read.top, rows: all });
+    return all;
+  }
+
+  /** The Send texts posted from a page, newest first, from any chat in the scheme, and the minion they first went to. */
+  async sendsOf(projectId: number, file: string): Promise<{ text: string; source: number | null }> {
+    return this.sentFrom(projectId, file, await this.readSends(projectId));
+  }
+
+  private sentFrom(projectId: number, file: string, all: SendRow[]): { text: string; source: number | null } {
     // The rows outlive passes, so a minion deleted or moved to another scheme since they were read is dropped here.
     const here = this.db.prepare('SELECT 1 FROM tickets WHERE id = ? AND project_id = ?');
     // The Send's comment carries the page's path.

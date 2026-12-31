@@ -332,7 +332,7 @@ test("a sync reads the scheme's Send messages once, however many untitled pages 
     return st;
   };
   await store.ideas.sync(p.id, shared);
-  assert.equal(from.filter((id) => id === 0).length, 1, `one scan of the messages, not one per page: read after ${from.join(', ')}`);
+  assert.deepEqual(from, [0], 'one read of the messages a pass, not one per page');
 });
 
 test("restatus rescans a minion's events only when it has new ones, and never once it shipped", async () => {

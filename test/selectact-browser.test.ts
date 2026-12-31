@@ -134,6 +134,6 @@ test("the chat box is found by its part name: the cui- classes are the apps', an
   const page = await open(chats.quiet);
   assert.equal(await page.eval(`document.querySelectorAll('${BOX}').length`), 1);
   const dir = join(import.meta.dirname, '../public');
-  const wrong = readdirSync(dir).filter((f) => f.endsWith('.js') && readFileSync(join(dir, f), 'utf8').includes('.cui-composer-input'));
+  const wrong = readdirSync(dir).filter((f) => f.endsWith('.js') && /\.cui-composer-input|'\.composer textarea'/.test(readFileSync(join(dir, f), 'utf8')));
   assert.deepEqual(wrong, [], `look the box up with ${BOX}`);
 });

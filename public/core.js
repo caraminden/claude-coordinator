@@ -585,7 +585,7 @@ let clicked = false; // ↻ passes its click: a person asked, so a draft doesn't
   if (reloading) return; // reloadWhenIdle asks every 2 s while the worker is fetching
   reloading = true;
   // Put the cursor back in the composer if that is where it was.
-  if (document.activeElement?.matches('.composer textarea')) {
+  if (document.activeElement?.matches('[data-part="message-box"]')) {
     try {
       sessionStorage.setItem('cc-refocus', '1');
     } catch {}

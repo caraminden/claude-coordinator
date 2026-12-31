@@ -61,7 +61,7 @@ export function arrivedInChat(chatId, sendId) {
   if (!was.text || !lines.includes(`\n${was.text}\n`)) return; // edited since: the person's words now
   const rest = lines.replace(`\n${was.text}\n`, '\n').trim();
   saveDraft(key, rest);
-  const box = /** @type {HTMLTextAreaElement | null} */ (document.querySelector('.composer textarea'));
+  const box = /** @type {HTMLTextAreaElement | null} */ (document.querySelector('[data-part="message-box"]'));
   if (box && draft && box.value.trim() === draft) {
     box.value = rest;
     box.dispatchEvent(new Event('input', { bubbles: true }));

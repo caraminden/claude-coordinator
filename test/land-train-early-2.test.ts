@@ -300,7 +300,7 @@ test("light check: a busy side runner or another ship's light check is waited fo
         // Whole seconds spent getting the lock come off the limit too, so off the 250: never more than the check's own time, which ends its retro line.
         const queue = Number(heavyCalls(l.r.dir).match(/^queue (\d+)$/m)?.[1]);
         if (extra.LAND_LIGHT_CHECK_LIMIT) assert.ok(queue <= 250 && queue >= 250 - Number(/ (\d+)s$/.exec(got[0])![1]), `queue ${queue}: ${got[0]}`);
-        else assert.equal(queue, 360);
+        else assert.match(heavyCalls(l.r.dir), /^queue 360$/m);
       }
       assert.deepEqual(l.subjects(), ['base', 'f1.txt: 1', 'f2.txt: 2']);
       l.done();

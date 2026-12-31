@@ -170,15 +170,16 @@ async function signUpBob(srv: Booted, projectId: number) {
   assert.equal((await srv.call(`/api/projects/${projectId}/members`, { person: made.person.id })).status, 200);
 }
 
-/** Keep each answer `which` (an expression on `url`) picks in `window.held` until its letGo(). The computers' problems are made up: a test server has none. */
-const hold = (page: Page, which: string) =>
+const theirPc = { id: 'p1', kind: 'off', machine: 'their-pc', what: 'Their PC is off', why: '', since: 0, exact: true, act: null };
+/** Keep each answer `which` (an expression on `url`) picks in `window.held` until its letGo(). Those to a path ending in `path` are `made` up: a test server has no computers' problems. */
+const hold = (page: Page, which: string, path = 'api/machine-problems', made: unknown = [theirPc]) =>
   page.eval(`(() => {
     const real = window.fetch;
     window.held = [];
     window.fetch = async (at, opts) => {
       const url = String(at);
-      const problem = { id: 'p1', kind: 'off', machine: 'their-pc', what: 'Their PC is off', why: '', since: 0, exact: true, act: null };
-      const res = url.endsWith('api/machine-problems') ? new Response(JSON.stringify([problem])) : await real(at, opts);
+      const made = ${JSON.stringify(JSON.stringify(made))};
+      const res = url.endsWith(${JSON.stringify(path)}) ? new Response(made, { headers: { 'Content-Type': 'application/json' } }) : await real(at, opts);
       if (${which}) await new Promise((letGo) => window.held.push({ url, letGo }));
       return res;
     };
@@ -255,30 +256,24 @@ test("what waits on a person isn't drawn for the next one to sign in, a list sti
   const { srv, hash, ticket } = await server(t);
   await signUpBob(srv, ticket.project_id);
   const page = await openOnce(srv, hash);
-  // Cara's list has one item. From `window.holding` on, every answer waits for its letGo(): Cara's next one, then Bob's own.
-  const item = { key: 'made-up', kind: 'quiet', ticketId: ticket.id, at: Date.now() };
-  await page.eval(`(() => {
-    const real = window.fetch;
-    window.held = [];
-    window.fetch = async (at, opts) => {
-      if (!/\\/inbox$/.test(String(at))) return real(at, opts);
-      const res = window.bobs ? await real(at, opts) : new Response(${JSON.stringify(JSON.stringify({ items: [item] }))}, { headers: { 'Content-Type': 'application/json' } });
-      if (window.holding) await new Promise((letGo) => window.held.push(letGo));
-      return res;
-    };
-  })()`);
+  // The same item waits on both. From `window.holding` on, every list waits for its letGo(): Cara's next one, then Bob's own.
+  await hold(page, String.raw`window.holding && /\/inbox$/.test(url)`, '/inbox', { items: [{ key: 'made-up', kind: 'quiet', ticketId: ticket.id, at: Date.now() }] });
   const inbox = `import(new URL('inbox.js', location.href))`;
-  const count = `document.querySelector('.inbox-strip .count')?.textContent ?? null`;
+  const counts = `['.inbox-strip .count', '[data-scheme-inbox="${ticket.project_id}"] .need'].map((at) => document.querySelector(at)?.textContent ?? null)`;
+  const told = `performance.getEntriesByType('resource').filter((r) => r.name.endsWith('/seen-items')).length`;
   await page.eval(`${inbox}.then((m) => m.refreshInbox())`);
-  await waitFor(page, "Cara's item", `(${count}) === '1'`);
+  await waitFor(page, "Cara's item, on the strip and the scheme's pill, and the server told it was seen", `(${counts}).join() === '1,1' && ${told} > 0`);
   await page.eval(`(window.holding = true, ${inbox}.then((m) => { window.asked = m.refreshInbox(); }))`);
   await waitFor(page, "Cara's next list to be held", 'window.held.length === 1');
-  await page.eval(`(window.bobs = true, import(new URL('core.js', location.href)).then((m) => m.logout()))`);
+  await page.eval(`import(new URL('core.js', location.href)).then((m) => m.logout())`);
   await page.eval(`(() => { const f = document.getElementById('login-form'); f.login.value = 'Bob'; f.password.value = ${JSON.stringify(PASSWORD)}; f.requestSubmit(); })()`);
   await waitFor(page, "Bob's own list to be held, the scheme drawn", `window.held.length > 1 && !!document.querySelector('.inbox-strip')`);
-  assert.equal(await page.eval(count), null, "Cara's item isn't in Bob's first paint");
-  await page.eval(`(window.held[0](), window.asked)`);
-  assert.equal(await page.eval(count), null, "nor does Cara's late list bring it");
+  assert.deepEqual(await page.eval(counts), [null, null], "Cara's item isn't in Bob's first paint");
+  await page.eval(`(window.held[0].letGo(), window.asked)`);
+  assert.deepEqual(await page.eval(counts), [null, null], "nor does Cara's late list bring it");
+  const before = await page.eval(told);
+  await page.eval(`(window.holding = false, window.held.forEach((x) => x.letGo()))`);
+  await waitFor(page, "Bob's own item, and the server told Bob saw it", `(${counts}).join() === '1,1' && ${told} > ${before}`);
 });
 
 test('signed out, the top bar has no usage meter or chips (#1439); signing back in brings them back with no reload', { skip }, async (t) => {

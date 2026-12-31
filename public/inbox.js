@@ -157,7 +157,9 @@ export async function fetchInbox(projectId) {
 export function forgetInbox() {
   inboxSeen = new Map();
   Object.assign(inbox, { projectId: null, items: [] });
-  mentions.clear();
+  Object.assign(seenHere, { projectId: null, chatId: null, keys: new Set(), fresh: false, pill: null });
+  lastLine = { waiting: 0, rows: [] };
+  for (const m of [mentions, answered, seenSent]) m.clear();
 }
 
 /** A burst of changes (a card answered, then the turn starting) fetches once. */

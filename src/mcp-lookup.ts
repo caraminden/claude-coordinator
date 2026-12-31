@@ -20,7 +20,7 @@ export const RUN_ON_HOST = () => ({
 export const QUEUE_JOB = () => ({
   name: 'queue_job',
   description:
-    "Queue a container job on a person's machine (#857), usually for its GPU. A kind is the recipe: an image pinned by digest, a command, which of the owner's named folders it reads (mounted read-only at /private/<name>), GPU, network, resumable, and a top limit; inputs (files from your worktree or shared folders) land read-only in /in, and what it writes to /out uploads to the scheme's shared folder as jobs/<id>/ (2 GB per job). A new recipe puts a go card to the machine's owner in this chat; one they always allow queues at once. Jobs run in the machine's job hours (Pacific nights by default), one at a time; when \"now\" asks the owner to start it outside them and always takes a card. You are woken when it ends or is refused: end your turn meanwhile.",
+    "Queue a container job on a person's machine (#857), usually for its GPU. A kind is the recipe: an image pinned by digest, a command, which of the owner's named folders it reads (mounted read-only at /private/<name>), GPU, network, resumable, and a top limit; inputs (files from your worktree or shared folders) land read-only in /in, and what it writes to /out uploads to the scheme's shared folder as jobs/<id>/ (2 GB per job). A new recipe puts a go card to the machine's owner in this chat; one they always allow queues at once. Where the owner lets jobs start by themselves, one queued in job hours takes no card, and one queued outside them starts when they open, its card only offering to run it sooner. Jobs run in the machine's job hours (Pacific nights by default), one at a time; when \"now\" asks the owner to start it outside them, on a card. You are woken when it ends or is refused: end your turn meanwhile.",
   inputSchema: {
     type: 'object',
     properties: {
@@ -42,7 +42,7 @@ export const QUEUE_JOB = () => ({
       },
       inputs: { type: 'array', items: { type: 'string' }, description: 'File paths (absolute, or relative to your worktree), at most 50 and 2 GB in all' },
       limit_min: { type: 'number', description: "This job's limit in minutes, at most the kind's top limit (default: the kind's)" },
-      when: { type: 'string', enum: ['hours', 'now'], description: '"hours" (default) or "now", which needs a reason and always asks the owner' },
+      when: { type: 'string', enum: ['hours', 'now'], description: '"hours" (default) or "now", which needs a reason and asks the owner (not in job hours, where jobs start by themselves)' },
       reason: { type: 'string', maxLength: 200, description: 'Why, shown on the go card; required with "now"' },
     },
     required: ['kind'],

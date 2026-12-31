@@ -142,9 +142,9 @@ async function askGpu(app: App, who: Asker, body: Record<string, unknown>): Prom
 }
 
 /** A queued GPU job's view as the one answer. */
-export function gpuAnswer(v: { id: number; state: string; machine: string | null; waits: string | null; error: string | null }): JobAnswer {
+export function gpuAnswer(v: { id: number; state: string; machine: string | null; waits: string | null; error: string | null; auto?: boolean }): JobAnswer {
   const o = { key: String(v.id), place: v.machine };
-  if (v.state === 'needs-go') return answer('gpu', 'waiting', { ...o, why: `for ${v.machine}'s owner's go on its card` });
+  if (v.state === 'needs-go') return answer('gpu', 'waiting', { ...o, why: v.auto ? `for ${v.machine}'s job hours, when it starts by itself; its owner's card offers to run it sooner` : `for ${v.machine}'s owner's go on its card` });
   if (v.state === 'queued') return answer('gpu', 'waiting', { ...o, why: v.waits ?? 'next in its line' });
   if (GPU_PLACED.has(v.state)) return answer('gpu', 'placed', o);
   return answer('gpu', 'refused', { ...o, why: v.error ?? `it ended ${v.state}` });

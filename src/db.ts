@@ -428,6 +428,7 @@ export const SCHEMA_HISTORY = [
   [155, 'ship_words and deploy_failures: what each ship changed for people, and the deployments of Citadel that failed (#3103)'],
   [156, 'went_live, went_live_changes, live_clears and live_marks: what went live for each person until they press Got it (#3104)'],
   [157, 'slow_moments.held: what held the tab in each slow moment (#3108)'],
+  [158, "machines.job_settings.auto: jobs start by themselves in job hours; cara-desktop's switched on, once (#3190)"],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 
@@ -543,6 +544,7 @@ export class Store {
     if ((this.getSetting<number>('schema_version') ?? 0) < 148) this.schedules.unpinRuns();
     if ((this.getSetting<number>('schema_version') ?? 0) < 152) this.poolNameProofs();
     if ((this.getSetting<number>('schema_version') ?? 0) < 154) this.fuckSpamTextsToCara();
+    if ((this.getSetting<number>('schema_version') ?? 0) < 158) this.caraDesktopJobsStart();
     this.noteSchemaVersion();
   }
 

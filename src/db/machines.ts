@@ -211,6 +211,18 @@ export const machineQueries = {
     }
   },
 
+  /**
+   * Jobs on cara-desktop start by themselves in job hours (#3190; Cara, 2026-12-30: "Can we autorun in job hours, but still
+   * prompt to allow immediate runs?"). Once (schema 158), and only while nobody has set it there, so a later pick stays.
+   */
+  caraDesktopJobsStart(this: Store) {
+    const on = this.db
+      .prepare(`UPDATE machines SET job_settings = json_set(COALESCE(job_settings, '{}'), '$.auto', json('true'))
+      WHERE name = 'cara-desktop' AND owner_id = (SELECT id FROM users WHERE login = 'cara') AND json_extract(COALESCE(job_settings, '{}'), '$.auto') IS NULL`)
+      .run().changes;
+    if (on) console.log('cara-desktop: its jobs start by themselves in job hours (#3190)');
+  },
+
   /** A new job (#857); returns it. */
   addMachineJob(
     this: Store,

@@ -9,7 +9,7 @@ import { toast } from './ui/status.js';
 
 /** @import { JobKindView, JobSettings, JobState, JobView } from './types/jobs.js' */
 /** @typedef {{ hash: string; name: string; allowed_by: string; at: number }} AllowedKind a standing go (src/db/machines.ts jobKinds) */
-/** @typedef {{ id: number; jobs?: unknown; job_settings?: JobSettings | null }} MachineRow the machine view's fields this page reads */
+/** @typedef {{ id: number; jobs?: { folders?: string[] } | null; job_settings?: JobSettings | null }} MachineRow the machine view's fields this page reads */
 /** @import { Child } from './base.js' */
 
 /** The newest view of each job this page has seen. */
@@ -218,11 +218,12 @@ function body(v) {
   const b = (text) => h('b', {}, text);
   const goText = v.go === 'now' ? 'run now' : v.go === 'standing' ? 'always allowed' : 'run in job hours';
   if (v.state === 'needs-go') {
-    out.push(h('p', { class: 'jc-why' }, v.when === 'now' ? `Asks to run now: ${v.reason}` : 'Asks to run in job hours'));
+    out.push(h('p', { class: 'jc-why' }, v.when === 'now' ? `Asks to run now: ${v.reason}` : v.auto ? 'Starts by itself when job hours open' : 'Asks to run in job hours'));
+    if (v.auto && v.when === 'now') out.push(h('p', { class: 'jc-why' }, 'Not answered, it starts by itself when job hours open'));
     out.push(h('p', { class: 'jc-why muted' }, `Asked ${pacific(v.created_at)} · limit ${limitText(v.limit_s)} · reads ${v.kind.reads.join(', ') || 'none of your folders'} · GPU ${v.kind.gpu ? 'on' : 'off'}, network ${v.kind.network ? 'on' : 'off'}`));
   } else if (v.state === 'queued' || v.state === 'starting') {
     out.push(h('p', { class: 'jc-why' }, v.state === 'starting' ? `Starting on ${v.machine}` : `Waiting: ${v.waits ?? 'next in line'}`));
-    out.push(h('p', { class: 'jc-why muted' }, `${v.go === 'builds' ? 'Starts when there is room' : `${v.go_by ? `${v.go_by}'s go` : 'Go'}: ${goText}`} · limit ${limitText(v.limit_s)}`));
+    out.push(h('p', { class: 'jc-why muted' }, `${v.go === 'builds' ? 'Starts when there is room' : v.go === 'auto' ? autoText(v) : `${v.go_by ? `${v.go_by}'s go` : 'Go'}: ${goText}`} · limit ${limitText(v.limit_s)}`));
   } else if (ACTIVE.includes(v.state)) {
     const run = elapsed(v);
     const pct = Math.min(100, (run / v.limit_s) * 100);
@@ -248,8 +249,13 @@ function body(v) {
     if (v.error) out.push(h('p', { class: 'jc-why' }, v.error));
     if (v.state === 'done') out.push(results(v));
   }
+  if (v.go === 'auto' && v.started_at && v.state !== 'starting') out.push(h('p', { class: 'jc-why muted' }, autoText(v)));
   return out;
 }
+
+/** Why a job had no go card (#3190): its machine's setting. */
+/** @param {JobView} v */
+const autoText = (v) => `No card: ${v.go_by ?? 'its owner'} lets jobs start by themselves in job hours`;
 
 /** @param {number} pct */
 function bar(pct) {
@@ -336,7 +342,10 @@ function actions(v, where) {
           ]
         : [];
     } else {
-      items = [btn('Run in job hours', 'go:hours'), btn('Run now', 'go:now', 'small secondary'), btn('Always allow this kind', 'go:always', 'small secondary'), btn('No', 'go:no', 'small secondary')];
+      // Where jobs start by themselves, the card is only about running it sooner (#3190).
+      items = v.auto
+        ? [btn('Run now', 'go:now'), btn('Wait for job hours', 'go:hours', 'small secondary'), btn('No', 'go:no', 'small secondary')]
+        : [btn('Run in job hours', 'go:hours'), btn('Run now', 'go:now', 'small secondary'), btn('Always allow this kind', 'go:always', 'small secondary'), btn('No', 'go:no', 'small secondary')];
     }
   }
   // A go that is already "now" has nothing left for Run now to change (#3161).
@@ -407,7 +416,7 @@ export function jobMovedNote(data, href) {
 }
 
 /** The go card's question, laid out: what runs, what it reads, GPU and network, the limit, inputs and why now. */
-/** @param {{ asked_by: string; kind: JobKindView; limit_s: number; inputs: { name: string; size: number }[]; when: string; reason: string | null }} r */
+/** @param {{ asked_by: string; kind: JobKindView; limit_s: number; inputs: { name: string; size: number }[]; when: string; auto?: boolean; reason: string | null }} r */
 export function jobRecipe(r) {
   /** @param {string} label @param {...Child} value */
   const row = (label, ...value) => [h('dt', {}, label), h('dd', {}, ...value)];
@@ -424,7 +433,7 @@ export function jobRecipe(r) {
     row('GPU · network', `${r.kind.gpu ? 'GPU on' : 'GPU off'} · ${r.kind.network ? 'network on' : 'network off'}`),
     row('Limit', limitText(r.limit_s)),
     row('Inputs', r.inputs.length ? r.inputs.map((i, n) => h('span', {}, n ? ', ' : '', i.name, h('span', { class: 'muted' }, ` (${formatSize(i.size)})`))) : 'none'),
-    row('When', r.when === 'now' ? h('span', {}, h('b', {}, 'Now'), `: ${r.reason}`) : 'In job hours'),
+    row('When', r.when === 'now' ? h('span', {}, h('b', {}, 'Now'), `: ${r.reason}`, r.auto ? '. Not answered, it starts by itself when job hours open' : '') : r.auto ? 'By itself when job hours open, or sooner if you run it now' : 'In job hours'),
   );
 }
 
@@ -527,9 +536,19 @@ function newSection(machineId) {
     const untilBtn = h('button', { type: 'button', class: 'small secondary', onclick: () => untilInput.value && patch({ until: nextPacific(untilInput.value) }, 'open a window for jobs') }, 'Set');
     const pause = h('input', { type: 'checkbox', checked: set.paused });
     pause.onchange = () => patch({ paused: pause.checked }, pause.checked ? 'pause jobs on this machine' : 'let jobs run again');
+    const auto = h('input', { type: 'checkbox', checked: set.auto });
+    auto.onchange = () => patch({ auto: auto.checked }, auto.checked ? 'let jobs start by themselves' : 'ask before each job');
+    const folders = st.machine?.jobs?.folders ?? [];
     settingsEl.replaceChildren(
       h('span', { class: 'muted' }, 'Job hours'),
       h('div', { class: 'row' }, time('start'), h('span', {}, 'to'), time('end'), h('span', { class: 'muted' }, zone)),
+      h('span', { class: 'muted' }, 'Go card'),
+      h(
+        'label',
+        { class: 'row mjobs-pause' },
+        auto,
+        h('span', {}, 'Jobs start by themselves in job hours, with no card', h('span', { class: 'muted' }, `. A job can read the folders this computer offers to jobs (${folders.join(', ') || 'none now'}) without asking. Outside job hours a card still offers to run it at once.`)),
+      ),
       h('span', { class: 'muted' }, 'One-off window'),
       untilOn ? h('div', { class: 'row' }, h('span', {}, `Jobs may run until ${pacific(set.until)}`), h('button', { type: 'button', class: 'small secondary', onclick: () => patch({ until: null }, 'end the window') }, 'End it')) : h('div', { class: 'row' }, h('span', {}, 'Jobs may run until'), untilInput, untilBtn),
       h('span', { class: 'muted' }, 'Pause'),

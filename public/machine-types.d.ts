@@ -230,7 +230,7 @@ export interface MachineRow {
   /** Its CI runner agent is from before it could update itself (#2310). */
   runner_update?: { url?: string | null; os: ('windows' | 'linux')[] } | null;
   /** What its agent's jobs block lets jobs use, or null: no jobs there. */
-  jobs: { gpu?: unknown } | null;
+  jobs: { gpu?: unknown; folders?: string[] } | null;
   /** adding and removing: a change from the page on its way (#2373). */
   workspaces: { name: string; path?: string; read?: string[]; git_sync?: boolean; tasks?: MachineTask[]; adding?: boolean; removing?: boolean; gone?: boolean }[];
   /** Its owner turned screenshots on in machine-agent.json (a test box); absent from an agent before #2468. */

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { Store } from '../src/db.ts';
-import { DEFAULT_SETTINGS, MachineJobs, type JobKind } from '../src/machine-jobs.ts';
+import { SCHEMA_HISTORY, Store } from '../src/db.ts';
+import { DEFAULT_SETTINGS, MachineJobs, pacificClock, storedSettings, type JobKind } from '../src/machine-jobs.ts';
 import type { AgentJobMessage } from '../src/machine-jobs.ts';
 import { tempRoot } from './helpers.ts';
 
@@ -159,4 +159,160 @@ test('a machine being removed starts no new GPU job and says why; once it is not
     w.sent.filter((m) => m.type === 'job.start').map((m) => m.id),
     [id],
   );
+});
+
+// Jobs start by themselves in job hours, and are asked about only to run sooner (#3190; Cara, 2026-12-30: "Can we autorun
+// in job hours, but still prompt to allow immediate runs?").
+type Card = { questions: { options: { label: string; recommended?: boolean }[] }[]; recipe: { auto: boolean } };
+/** A world whose machine has its setting `auto`, with `hours` to open and close them. */
+function autoWorld(auto = true, open = false) {
+  const w = world();
+  const hhmm = (h: number) => {
+    const min = (pacificClock(w.clock.t).minutes + h * 60 + 1440) % 1440;
+    return `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+  };
+  const hours = (on: boolean) => w.jobs.setSettings(w.m(), on ? { start: hhmm(-1), end: hhmm(2) } : { start: hhmm(6), end: hhmm(7) }, w.who);
+  hours(open);
+  w.jobs.setSettings(w.m(), { auto }, w.who);
+  const offers = () => (w.cards.at(-1) as Card).questions[0].options.map((o) => o.label + (o.recommended ? '*' : ''));
+  const started = (id: number) => w.sent.some((s) => s.type === 'job.start' && s.id === id);
+  return { ...w, hours, offers, started };
+}
+
+test('in job hours, or the one-off window, a job starts with no card, and says its setting let it', () => {
+  for (const when of ['hours', 'now'] as const) {
+    const w = autoWorld(true, true);
+    const id = w.queue(when);
+    assert.deepEqual([w.job(id).state, w.job(id).go, w.job(id).go_by, w.cards.length, w.started(id)], ['starting', 'auto', 'Owner', 0, true], when);
+  }
+  const w = autoWorld();
+  w.jobs.setSettings(w.m(), { until: w.clock.t + 3600_000 }, w.who);
+  const id = w.queue('hours');
+  assert.deepEqual([w.job(id).state, w.cards.length], ['starting', 0]);
+});
+
+test('a job let through by the setting still waits for Pause and the job ahead, and is paused when job hours close', () => {
+  const w = autoWorld(true, true);
+  w.jobs.setSettings(w.m(), { paused: true }, w.who);
+  const first = w.queue('now');
+  const second = w.queue('hours');
+  assert.deepEqual([w.job(first).state, w.job(second).state, w.sent.length, w.cards.length], ['queued', 'queued', 0, 0]);
+  w.jobs.setSettings(w.m(), { paused: false }, w.who);
+  assert.deepEqual([w.job(first).state, w.job(second).state], ['starting', 'queued']);
+  w.jobs.report(w.m(), { id: first, state: 'running', run_s: 0 });
+  w.hours(false);
+  assert.deepEqual([w.job(first).state, w.job(first).paused_by], ['paused', 'hours']);
+  w.jobs.report(w.m(), { id: first, state: 'stopped', run_s: 1 });
+  assert.equal(w.job(second).state, 'queued', 'job hours closed before its turn came');
+  assert.match(String(w.jobs.waits(w.job(second))), /^outside job hours/);
+  assert.equal(w.cards.length, 0);
+});
+
+test('outside job hours one card offers to run it sooner; unanswered, it starts when they open and the card says so', () => {
+  const w = autoWorld();
+  const id = w.queue('hours');
+  assert.deepEqual([w.job(id).state, w.offers()], ['needs-go', ['Run now', 'Wait for job hours*', 'No']]);
+  assert.equal(w.jobs.view(w.job(id)).auto, true);
+  w.jobs.tickAll();
+  assert.deepEqual([w.job(id).state, w.settled.length], ['needs-go', 0]);
+  w.hours(true);
+  assert.deepEqual([w.job(id).state, w.job(id).go, w.job(id).card, w.started(id)], ['starting', 'auto', null, true]);
+  assert.equal(w.cards.length, 1);
+  assert.deepEqual(w.settled, [`Job hours are open on gpu-box, so job #${id} starts by itself. Its card needs no answer now.`]);
+});
+
+test('the clock opening job hours starts it too', () => {
+  const w = autoWorld();
+  const id = w.queue('now');
+  assert.deepEqual(w.offers(), ['Run now*', 'Wait for job hours', 'No']);
+  w.clock.t += 6.5 * 3600_000;
+  w.jobs.tickAll();
+  assert.deepEqual([w.job(id).state, w.job(id).go, w.settled.length], ['starting', 'auto', 1]);
+});
+
+test('Run now outside job hours starts it at once and nothing asks again; No refuses it; waiting is a go of its own', () => {
+  const w = autoWorld();
+  const now = w.queue('hours');
+  w.jobs.decide(now, 'now', w.who, true);
+  assert.deepEqual([w.job(now).state, w.job(now).go], ['starting', 'now']);
+  const behind = w.queue('hours');
+  w.jobs.runNow(behind, w.who); // from the Machines page: its chat card settles
+  assert.deepEqual([w.job(behind).state, w.job(behind).go, w.job(behind).card, w.settled.length], ['queued', 'now', null, 1]);
+  const no = w.queue('hours');
+  w.jobs.decide(no, 'no', w.who, true);
+  assert.equal(w.job(no).state, 'refused');
+  const wait = w.queue('hours');
+  assert.equal(MachineJobs.choiceOf('Wait for job hours'), 'hours');
+  w.jobs.decide(wait, 'hours', w.who, true);
+  const asked = w.cards.length;
+  // Whatever is switched or opens after, only a job nobody answered could be asked about.
+  w.jobs.setSettings(w.m(), { auto: false }, w.who);
+  w.jobs.setSettings(w.m(), { auto: true }, w.who);
+  w.hours(true);
+  w.jobs.setSettings(w.m(), { auto: false }, w.who);
+  assert.equal(w.cards.length, asked);
+  assert.deepEqual([w.job(behind).go, w.job(wait).go, w.job(wait).state, w.job(no).state], ['now', 'hours', 'queued', 'refused']);
+});
+
+test('with the setting off, a job in job hours still waits on the card it always had', () => {
+  const w = autoWorld(false, true);
+  const id = w.queue('hours');
+  assert.deepEqual([w.job(id).state, w.offers(), w.sent.length], ['needs-go', ['Run in job hours*', 'Run now', 'Always allow this kind', 'No'], 0]);
+  assert.equal(w.jobs.view(w.job(id)).auto, false);
+});
+
+test('switching it on takes the jobs already waiting along; switching it off asks again for those nobody gave a go', () => {
+  const w = autoWorld(false);
+  const id = w.queue('hours');
+  w.jobs.setSettings(w.m(), { auto: true }, w.who);
+  assert.deepEqual([w.job(id).state, w.offers()[0], w.cards.length, w.settled.length], ['needs-go', 'Run now', 2, 1]);
+  w.jobs.setSettings(w.m(), { paused: true }, w.who);
+  w.hours(true);
+  assert.deepEqual([w.job(id).state, w.job(id).go, w.settled.length], ['queued', 'auto', 2]);
+  w.jobs.setSettings(w.m(), { auto: false }, w.who);
+  assert.deepEqual([w.job(id).state, w.job(id).go, w.job(id).go_by, w.offers()[0], w.cards.length], ['needs-go', null, null, 'Run in job hours*', 3]);
+  w.jobs.setSettings(w.m(), { paused: false }, w.who);
+  assert.deepEqual([w.job(id).state, w.sent.length], ['needs-go', 0]);
+});
+
+test("only the machine's owner switches it, an admin included; and the gate checks it again at the start", () => {
+  const w = autoWorld(false, true);
+  for (const admin of [false, true]) assert.throws(() => w.jobs.setSettings(w.m(), { auto: true }, { uid: w.who.uid + 1, name: 'Other', admin }), /Only gpu-box's owner/);
+  assert.throws(() => w.jobs.setSettings(w.m(), { auto: 'yes' }, w.who), /true or false/);
+  assert.equal(JSON.parse(w.m().job_settings!).auto, false);
+  // A row that says the setting let it through, where the setting is off: never sent.
+  const id = w.queue('hours');
+  w.store.updateMachineJob(id, { state: 'queued', go: 'auto' });
+  w.jobs.pump(w.m().id);
+  assert.equal(w.sent.length, 0);
+});
+
+test("cara-desktop's is switched on once, at the boot that brings it; no other computer's, and a later pick stays", () => {
+  const file = join(tmp.path(`once${n++}`));
+  const boot = (as: (s: Store) => void) => {
+    const s = new Store(file);
+    try {
+      as(s);
+    } finally {
+      s.db.close();
+    }
+  };
+  const before = SCHEMA_HISTORY.find(([, what]) => what.includes('#3190'))![0] - 1;
+  const auto = (s: Store) => s.listMachines().map((m) => [m.name, storedSettings(m).auto]);
+  boot((s) => {
+    const cara = s.createUser({ name: 'Cara', login: 'cara', admin: true });
+    for (const name of ['cara-desktop', 'other-pc']) s.createMachine(name, name, 'Cara', cara.id);
+    s.setSetting('schema_version', before);
+  });
+  boot((s) => {
+    assert.deepEqual(auto(s), [
+      ['cara-desktop', true],
+      ['other-pc', false],
+    ]);
+    const m = s.listMachines()[0];
+    assert.equal(storedSettings(m).start, DEFAULT_SETTINGS.start);
+    s.updateMachine(m.id, { job_settings: JSON.stringify({ ...storedSettings(m), auto: false }) });
+    s.setSetting('schema_version', before);
+  });
+  boot((s) => assert.equal(auto(s)[0][1], false));
 });

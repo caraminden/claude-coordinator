@@ -170,7 +170,7 @@ export interface MachineJob {
   reason: string;
   state: string;
   /** 'builds': a build job (H2), whose go is its machine's Builds role switch. */
-  go: 'hours' | 'now' | 'always' | 'standing' | 'builds' | null;
+  go: 'hours' | 'now' | 'always' | 'standing' | 'auto' | 'builds' | null;
   go_by: string | null;
   /** Why it is paused: 'owner' (a person's click), 'hours' (job hours ended) or 'machine' (the whole-machine Pause). */
   paused_by: string | null;

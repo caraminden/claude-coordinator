@@ -104,7 +104,7 @@ export function machineJobBook(j: MachineJob): BookRow {
     /* an odd recipe: booked as a GPU job of the spec's size */
   }
   const build = recipe.lane === 'builds';
-  const hours = j.run_when === 'hours' && j.go !== 'now';
+  const hours = (j.run_when === 'hours' || j.go === 'auto') && j.go !== 'now';
   const why =
     j.state === 'needs-go' ? "waiting for its machine owner's go" : j.state === 'queued' ? (build ? 'waiting for room on its machine' : hours ? 'waiting for its job hours or the job ahead' : 'waiting for the job ahead') : j.state === 'paused' && !j.started_at ? `paused by ${j.paused_by ?? 'its owner'}` : null;
   return {

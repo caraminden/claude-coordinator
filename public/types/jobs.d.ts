@@ -32,8 +32,9 @@ export interface JobView {
   reason: string | null;
   state: JobState;
   waits: string | null;
-  go: 'hours' | 'now' | 'always' | 'standing' | 'builds' | null;
+  go: 'hours' | 'now' | 'always' | 'standing' | 'auto' | 'builds' | null;
   go_by: string | null;
+  auto?: boolean;
   paused_by: string | null;
   created_at: number;
   started_at: number | null;
@@ -58,4 +59,5 @@ export interface JobSettings {
   end: string;
   until: number | null;
   paused: boolean;
+  auto: boolean;
 }

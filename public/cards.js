@@ -1233,7 +1233,7 @@ export function questionCard(ticketId, card, opts = {}) {
       el.classList.remove('held');
       holdEl.replaceWith((holdEl = settled?.withdrawn ? holdNote(ticketId, shipName, { why: settled.why ?? '', href: settled.href, withdrawn: true }, drawHold) : h('div', { hidden: true })));
       keepToCopy(el, card.id, lost);
-      status.replaceChildren(...(settled?.into ? replacedBy(settled.into) : [settled?.withdrawn ? '' : settled?.dismissed ? `Dismissed by ${settled.by}` : 'Answered in the chat']));
+      status.replaceChildren(...(settled?.into ? replacedBy(settled.into) : [settled?.withdrawn ? '' : settled?.dismissed ? `Dismissed by ${settled.by}` : (card.job && settled?.why) || 'Answered in the chat']));
       head.done(settled?.into ? `replaced by #${settled.into}` : settled?.withdrawn ? 'withdrawn' : settled?.dismissed ? `dismissed by ${settled.by}` : 'settled in the chat');
       refresh();
     },

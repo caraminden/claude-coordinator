@@ -2,8 +2,9 @@
 // the wire contract with the machine agent are shared/project/specs/desktop-gpu-jobs.md (Cara's picks, 2026-11-16);
 // src/machines.ts only carries the messages. A job is a kind (a recipe: an image pinned by digest, a command, the
 // owner's folders it reads, GPU, network, a top limit) plus input files and a limit. Nothing reaches the agent as
-// job.start without a go for that job: its owner's click on its card, or a standing go for the recipe's exact hash,
-// which covers job hours only.
+// job.start without a go for that job: its owner's click on its card, a standing go for the recipe's exact hash, or
+// (#3190) the machine's setting that lets any job start by itself. The last two cover job hours only; with that setting
+// on, the card is asked outside job hours alone, to run the job sooner, and lapses when they open.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { HEAVY } from './heavy-place.ts';
 import { createReadStream, createWriteStream, promises as fs } from 'node:fs';
@@ -84,9 +85,11 @@ export interface JobSettings {
   /** "Jobs may run until <time>": a one-off window, in ms; lapses by itself. */
   until: number | null;
   paused: boolean;
+  /** Its owner lets any job start by itself in job hours, with no go card (#3190; Cara, 2026-12-30). */
+  auto: boolean;
 }
 
-export const DEFAULT_SETTINGS: JobSettings = { start: '23:00', end: '08:00', until: null, paused: false };
+export const DEFAULT_SETTINGS: JobSettings = { start: '23:00', end: '08:00', until: null, paused: false, auto: false };
 
 export type Choice = 'hours' | 'now' | 'always' | 'no';
 /** The go card's options, in order; the first is what a go defaults to. */
@@ -101,6 +104,8 @@ export const CHOICES: { choice: Choice; label: string; description: string; why_
   },
   { choice: 'no', label: 'No', description: 'Refuse it; the minion that asked is told.', why_not: 'The work that asked for it has to go without.' },
 ];
+/** The card's options where jobs start by themselves in job hours: it is only asked outside them, and "Always allow" would add nothing. */
+export const AUTO_CHOICES: typeof CHOICES = [CHOICES[1], { choice: 'hours', label: 'Wait for job hours', description: 'It starts by itself once job hours open, as it does if you leave this card.', why_not: 'The minion asked to run it now; this makes it wait.' }, CHOICES[3]];
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}$/;
 const FOLDER = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
@@ -187,6 +192,7 @@ export function cleanSettings(old: JobSettings, body: Record<string, unknown>, n
     next.until = body.until;
   }
   if (body.paused !== undefined) next.paused = bool(body.paused, 'paused');
+  if (body.auto !== undefined) next.auto = bool(body.auto, 'auto');
   return next;
 }
 
@@ -209,7 +215,7 @@ export function hoursOpen(s: JobSettings, now = Date.now()): boolean {
 }
 
 /** A job's public fields: what the UI, the minion's job_status and a contraption's GET read. */
-export function jobView(j: MachineJob, extra: { machine?: string; waits?: string | null; decider?: number | null; ticketNumber?: number | null } = {}) {
+export function jobView(j: MachineJob, extra: { machine?: string; waits?: string | null; decider?: number | null; ticketNumber?: number | null; auto?: boolean } = {}) {
   const parse = (s: string | null, d: unknown) => {
     try {
       return s ? JSON.parse(s) : d;
@@ -240,8 +246,11 @@ export function jobView(j: MachineJob, extra: { machine?: string; waits?: string
     state: j.state as JobState,
     /** Why a queued job hasn't started: "machine is offline", "machine is being removed", "machine has its jobs paused", "outside job hours (opens 23:00 PST)", "behind job #N" (src/machine-fit.ts says the machine's part). */
     waits: extra.waits ?? null,
+    /** 'auto': its machine's setting let it start by itself in job hours; `go_by` is the owner whose setting it is. */
     go: j.go,
     go_by: j.go_by,
+    /** Waiting on a card that only offers to run it sooner: unanswered, it starts by itself once job hours open. */
+    auto: j.state === 'needs-go' && !!extra.auto,
     paused_by: j.paused_by,
     created_at: j.created_at,
     started_at: j.started_at,
@@ -407,7 +416,7 @@ export class MachineJobs {
 
   view(job: MachineJob): JobView {
     const m = this.store.getMachine(job.machine_id);
-    return jobView(job, { machine: m?.name, waits: m ? this.waits(job, m) : null, decider: m ? (this.ownerOf(m)?.id ?? null) : null, ticketNumber: job.ticket_id === null ? null : (this.store.getTicket(job.ticket_id)?.number ?? null) });
+    return jobView(job, { machine: m?.name, waits: m ? this.waits(job, m) : null, decider: m ? (this.ownerOf(m)?.id ?? null) : null, ticketNumber: job.ticket_id === null ? null : (this.store.getTicket(job.ticket_id)?.number ?? null), auto: !!m && storedSettings(m).auto });
   }
 
   /** Tell the job's viewers what changed: the scheme's people, and its machine's owner wherever they are. */
@@ -455,7 +464,8 @@ export class MachineJobs {
 
   /**
    * Queue a job. Inputs are already checked and hashed by the caller (paths it may read). A kind its owner always
-   * allows goes straight to the queue for job hours; anything else, run-now included, waits on its owner's card.
+   * allows goes straight to the queue for job hours, and so does any job while job hours are open on a machine whose
+   * owner lets jobs start by themselves; anything else, run-now included, waits on its owner's card.
    */
   queue(q: { machine: Machine; projectId: number; ticketId: number | null; contraptionId: number | null; askedBy: string; kind: JobKind; inputs: { name: string; size: number; sha256: string; path: string }[]; limitS: number; when: 'hours' | 'now'; reason: string }): MachineJob {
     const offer = storedOffer(q.machine);
@@ -468,6 +478,9 @@ export class MachineJobs {
     if (q.when === 'now' && !q.reason.trim()) throw new HttpError(400, 'when "now" needs a reason: its owner reads it on the card');
     const hash = kindHash(q.kind);
     const standing = q.when === 'hours' && !!this.store.jobKind(q.machine.id, hash);
+    // Read again: the setting may have changed while the caller hashed its inputs.
+    const machine = this.store.getMachine(q.machine.id) ?? q.machine;
+    const auto = !standing && this.startsItself(machine);
     const job = this.store.addMachineJob({
       machine_id: q.machine.id,
       project_id: q.projectId,
@@ -481,14 +494,38 @@ export class MachineJobs {
       limit_s: q.limitS,
       run_when: q.when,
       reason: q.reason,
-      state: standing ? 'queued' : 'needs-go',
+      state: standing || auto ? 'queued' : 'needs-go',
       created_at: this.now(),
-      ...(standing ? { go: 'standing' as const, go_by: this.store.jobKind(q.machine.id, hash)!.allowed_by } : {}),
+      ...(standing ? { go: 'standing' as const, go_by: this.store.jobKind(q.machine.id, hash)!.allowed_by } : auto ? this.autoGo(machine) : {}),
     });
-    if (!standing) this.askOwner(job, q.machine);
+    if (!standing && !auto) this.askOwner(job, machine);
     this.changed(job.id);
     this.pump(q.machine.id);
     return this.store.getMachineJob(job.id)!;
+  }
+
+  /** Whether a job needs no card on this machine right now: its owner's setting is on and job hours (or the one-off window) are open. */
+  startsItself(m: Machine, s = storedSettings(m)): boolean {
+    return s.auto && hoursOpen(s, this.now());
+  }
+
+  private autoGo(m: Machine) {
+    return { go: 'auto' as const, go_by: this.ownerOf(m)?.name ?? null };
+  }
+
+  /** Jobs still waiting on their card once they may start by themselves: each gets that go, and its card settles. */
+  private lapseCards(m: Machine) {
+    if (!this.startsItself(m)) return;
+    for (const j of this.store.machineJobs({ machine: m.id, states: ['needs-go'] }, 1000)) {
+      this.store.updateMachineJob(j.id, { state: 'queued', ...this.autoGo(m), card: null });
+      this.closeCard(j, `Job hours are open on ${m.name}, so job #${j.id} starts by itself. Its card needs no answer now.`);
+      this.changed(j.id);
+    }
+  }
+
+  /** Settle a job's open go card from here, saying why in its chat. */
+  private closeCard(job: MachineJob, line: string) {
+    if (job.card) this.d.settleCard(JSON.parse(job.card) as { ticket: number; question: string }, 'Citadel', line);
   }
 
   /** The go card: to the machine's owner, showing what runs, what it reads, GPU, network, limit, inputs and who asked. */
@@ -517,10 +554,11 @@ export class MachineJobs {
     let question = [line.who, line.reads, line.image, line.command, line.inputs].join('\n');
     if (question.length > 500) question = `${question.slice(0, 499)}…`;
     const owner = this.ownerOf(m);
+    const { auto } = storedSettings(m);
     const card = this.d.postCard(job, {
-      questions: [{ header: 'GPU job go', question, options: CHOICES.map(({ label, description, why_not }, i) => ({ label, description, ...(i === (job.run_when === 'now' ? 1 : 0) ? { recommended: true } : { why_not }) })) }],
+      questions: [{ header: 'GPU job go', question, options: (auto ? AUTO_CHOICES : CHOICES).map(({ choice, label, description, why_not }) => ({ label, description, ...(choice === job.run_when ? { recommended: true } : { why_not }) })) }],
       // The page lays these out whole (#859); the question's text is the same, cut to 500 characters, for everything else.
-      recipe: { machine: m.name, asked_by: job.asked_by, when: job.run_when, reason: job.reason, limit_s: job.limit_s, kind: { name: k.name, image: k.image, command: k.command, reads: k.reads, gpu: k.gpu, network: k.network, resumable: k.resumable }, inputs: inputs.map(({ name, size }) => ({ name, size })) },
+      recipe: { machine: m.name, asked_by: job.asked_by, when: job.run_when, auto, reason: job.reason, limit_s: job.limit_s, kind: { name: k.name, image: k.image, command: k.command, reads: k.reads, gpu: k.gpu, network: k.network, resumable: k.resumable }, inputs: inputs.map(({ name, size }) => ({ name, size })) },
       // Addressed to its owner when they are in the scheme; otherwise it waits in the chat and on their Machines page.
       ...(owner && this.store.canSee({ uid: owner.id, admin: this.store.isAdmin(owner) }, job.project_id) ? { to: owner.name } : {}),
     });
@@ -529,7 +567,7 @@ export class MachineJobs {
 
   /** The label on the go card for a choice, or the choice for a label. */
   static choiceOf(label: string): Choice | null {
-    return CHOICES.find((c) => c.label === label)?.choice ?? null;
+    return [...CHOICES, ...AUTO_CHOICES].find((c) => c.label === label)?.choice ?? null;
   }
 
   /**
@@ -542,7 +580,7 @@ export class MachineJobs {
     if (!this.isOwner(who, m)) throw new HttpError(403, `Only ${this.ownerOf(m)?.name ?? 'its owner'} (${m.name}'s owner) can give this job its go`);
     if (job.state !== 'needs-go') throw new HttpError(409, `Job #${id} isn't waiting on a go (it is ${job.state})`);
     const card = job.card ? (JSON.parse(job.card) as { ticket: number; question: string }) : null;
-    const said = CHOICES.find((c) => c.choice === choice)!.label;
+    const said = [...(storedSettings(m).auto ? AUTO_CHOICES : []), ...CHOICES].find((c) => c.choice === choice)!.label;
     if (card && !fromCard) this.d.settleCard(card, who.name, `${who.name} answered job #${id}'s go on the Machines page: ${said}`);
     if (choice === 'no') {
       this.store.updateMachineJob(id, { state: 'refused', go_by: who.name, ended_at: this.now(), card: null, error: `${who.name} said no` });
@@ -667,11 +705,29 @@ export class MachineJobs {
   /** A machine's job hours, one-off window or Pause changed (its owner's): pause or resume what runs, start what may. */
   setSettings(m: Machine, body: unknown, who: Actor): JobSettings {
     if (!this.isOwner(who, m)) throw new HttpError(403, `Only ${m.name}'s owner can change its job hours`);
-    const s = cleanSettings(storedSettings(m), (body ?? {}) as Record<string, unknown>, this.now());
+    const was = storedSettings(m);
+    const s = cleanSettings(was, (body ?? {}) as Record<string, unknown>, this.now());
     this.store.updateMachine(m.id, { job_settings: JSON.stringify(s) });
+    if (s.auto !== was.auto) this.askAgain({ ...m, job_settings: JSON.stringify(s) });
     this.pump(m.id);
     this.changedMachine(m.id);
     return s;
+  }
+
+  /**
+   * "Start by themselves" was switched: a job nobody gave a go to follows the new setting (#3190). Its open card is
+   * replaced, since what happens unanswered changed; one the setting alone let through asks again once it is off.
+   */
+  private askAgain(m: Machine) {
+    if (this.startsItself(m)) return; // pump's lapseCards gives them their go
+    const { auto } = storedSettings(m);
+    for (const j of this.store.machineJobs({ machine: m.id, states: ['needs-go', 'queued'] }, 1000)) {
+      if (j.state === 'queued' && j.go !== 'auto') continue;
+      this.store.updateMachineJob(j.id, { state: 'needs-go', go: null, go_by: null, card: null });
+      this.closeCard(j, `${m.name}'s jobs ${auto ? 'now start by themselves in job hours' : 'no longer start by themselves'}, so job #${j.id} has a new card.`);
+      this.askOwner(this.store.getMachineJob(j.id)!, m);
+      this.changed(j.id);
+    }
   }
 
   /** A job ended (or was refused): tell its viewers, wake the minion that asked, start the next. */
@@ -696,6 +752,7 @@ export class MachineJobs {
    */
   pump(machineId: number, first?: number) {
     const m = this.store.getMachine(machineId);
+    if (m) this.lapseCards(m);
     if (!m || !this.d.online(machineId)) return;
     this.pumpBuilds(machineId, first);
     if (!storedOffer(m)) return;
@@ -791,8 +848,10 @@ export class MachineJobs {
   }
 
   private startJob(job: MachineJob) {
-    // The one gate: a go of its own, or a standing go that still holds for this exact recipe and isn't a run-now.
+    // The one gate: a go of its own, a standing go that still holds for this exact recipe and isn't a run-now, or its
+    // machine's setting that lets jobs start by themselves, still on and in job hours.
     if (job.go === null || (job.go === 'standing' && (job.run_when !== 'hours' || !this.store.jobKind(job.machine_id, job.kind_hash)))) return;
+    if (job.go === 'auto' && !this.startsItself(this.machineOf(job))) return;
     const k = JSON.parse(job.kind) as JobKind;
     const token = randomBytes(24).toString('base64url');
     const { max_limit_s: _, ...kind } = k;

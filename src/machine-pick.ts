@@ -49,7 +49,7 @@ export type JobMachine = {
   id: number;
   name: string;
   /** Its owner's order (machines.priority, M6). */ priority: number | null;
-  /** Its owner always allows this exact recipe: no go card. */ allowed: boolean;
+  /** Its owner always allows this exact recipe, or its jobs start by themselves now: no go card. */ allowed: boolean;
   /** Its jobs not yet ended: a machine runs one at a time. */ ahead: number;
 };
 

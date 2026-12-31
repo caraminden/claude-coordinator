@@ -40,7 +40,7 @@ function jobMachine(app: App, name: unknown, project: Project, kind: JobKind): M
     // Eligible (spec section 6): online and not draining; a job for a PC that is away waits there only when named.
     const eligible = lent
       .filter((m) => !machineOff({ removing: !!app.machineCopies?.removing(m.id), links: { agent: app.machines.isOnline(m.id) }, jobsPaused: storedSettings(m).paused }, 'gpu'))
-      .map((m) => ({ id: m.id, name: m.name, priority: m.priority ?? null, allowed: !!app.store.jobKind(m.id, kindHash(kind)), ahead: app.store.machineJobs({ machine: m.id, states: open }).length }));
+      .map((m) => ({ id: m.id, name: m.name, priority: m.priority ?? null, allowed: !!app.store.jobKind(m.id, kindHash(kind)) || app.jobs.startsItself(m), ahead: app.store.machineJobs({ machine: m.id, states: open }).length }));
     const pick = pickJobMachine(eligible);
     if (!pick) throw new HttpError(503, `No machine that runs GPU jobs for ${project.name} is online and taking jobs (${lent.map((m) => m.name).join(', ')}): name one to queue the job for when it's back`, true);
     return app.store.getMachine(pick.id)!;

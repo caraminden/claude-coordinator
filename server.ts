@@ -849,7 +849,8 @@ function settleCard(card: { ticket: number; question: string }, by: string, line
   const e = store.eventsOfKinds(card.ticket, ['question']).find((q) => JSON.parse(q.data).id === card.question);
   const q = e && JSON.parse(e.data);
   if (!e || q.settled) return;
-  const settled = { at: Date.now(), by };
+  // A job's go card says on itself what settled it: job hours opening, not only an answer (#3190).
+  const settled = { at: Date.now(), by, ...(q.job ? { why: line } : {}) };
   store.setEventData(e.id, { ...q, settled });
   runner.emit(card.ticket, 'question_result', { id: q.id, settled });
   runner.emit(card.ticket, 'note', { text: line });

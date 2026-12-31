@@ -178,7 +178,7 @@ before(async () => {
 
 test("job hours wrap midnight, a one-off window opens them, and a kind's hash ignores its name", () => {
   const at = (h: number, m = 0) => Date.UTC(2026, 10, 16, h + 8, m); // Pacific standard time is UTC-8 in November
-  const night = { start: '23:00', end: '08:00', until: null, paused: false };
+  const night = { start: '23:00', end: '08:00', until: null, paused: false, auto: false };
   assert.equal(hoursOpen(night, at(23, 30)), true);
   assert.equal(hoursOpen(night, at(7, 59)), true);
   assert.equal(hoursOpen(night, at(8, 0)), false);

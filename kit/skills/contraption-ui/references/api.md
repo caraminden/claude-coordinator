@@ -838,7 +838,10 @@ Your server can queue a container job (usually for a GPU) on a machine lent to y
 whose owner's `machine-agent.json` has a `jobs` block. The owner gets a go card in your home
 scheme's Taskmaster chat and answers "Run in job hours", "Run now", "Always allow this kind" or
 "No"; jobs run one at a time per machine, in its job hours (23:00 to 08:00 Pacific by default)
-unless the owner said "now". A change to the kind (anything but its name) asks again.
+unless the owner said "now". A change to the kind (anything but its name) asks again. An owner can
+let jobs start by themselves on a machine: one queued in job hours then takes no card, and one
+queued outside them starts when they open, its card offering only "Run now", "Wait for job hours" or
+"No" (the job's `auto` is true while that card waits, and its `go` is "auto" once it needs none).
 
 - **`POST /api/contraptions/jobs`** `{ machine, kind, inputs?, limit_min?, when?, reason?, person? }`
   answers `201` with the job (below).
@@ -846,13 +849,14 @@ unless the owner said "now". A change to the kind (anything but its name) asks a
     `image` is fully qualified and pinned by digest (`registry/name@sha256:<64 hex>`).
   - `inputs`: file paths inside your `DATA_DIR` (absolute or relative to it), at most 50 and 2 GB
     in all; they land read-only in the container's `/in`.
-  - `when`: `"hours"` (default) or `"now"`, which needs `reason` and always asks the owner.
+  - `when`: `"hours"` (default) or `"now"`, which needs `reason` and asks the owner
+    (except in job hours where jobs start by themselves).
   - `person`: the Citadel user id it's for, shown on the card.
 - **`GET /api/contraptions/jobs/<id>`** answers the job, plus `results: "jobs/<id>"`.
 - **`POST /api/contraptions/jobs/<id>/stop`**: a waiting job ends at once; a running one is stopped
   on the machine.
 
-A job: `{ id, machine, state, waits, kind, inputs, limit_s, when, reason, go, go_by, paused_by,
+A job: `{ id, machine, state, waits, kind, inputs, limit_s, when, reason, go, go_by, auto, paused_by,
 run_s, gpu_busy_s, gpu_pct, vram_mb, log_tail, exit_code, error, outputs: [{ path, size, uploaded }],
 upload_bytes, created_at, started_at, ended_at }`. `state` is one of `needs-go`, `queued`,
 `starting`, `running`, `paused`, `uploading`, `done`, `failed`, `stopped`, `refused`; `waits` says

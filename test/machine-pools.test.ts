@@ -180,11 +180,11 @@ test('each reason a turn can never run there', () => {
 test('a failed Set up or self-test is the reason given for a PC lent to the scheme, with its fix (#3188)', () => {
   const why = () => t.pools.refuses(t.m.id, { project_id: t.project.id }, t.josh.id)?.why ?? null;
   const save = (run: object) => t.store.writeMachineRoles(t.m.id, (roles) => roles.map((r) => (r.role === 'turns' ? { ...r, setup: { run: { role: 'turns', steps: [], ...run } } } : r)));
-  const said = "its Minion turns set-up failed (No image): press Set up again under Minion turns on that computer's card, on the Machines page";
+  const said = "its Minion turns set-up failed (No image): press Test (or Set up again, where there is no Test) under Minion turns on that computer's card, on the Machines page";
   save({ done: 1, ok: false, why: 'No image' });
   assert.equal(why(), said);
   save({ done: null, ok: null, why: null, failed_before: 'No image' });
-  assert.equal(why(), said, 'still so while it is tried again');
+  assert.equal(why(), 'its Minion turns set-up failed (No image): it is being tried again now');
   save({ done: 1, ok: false, why: 'A check failed: its line says why.', steps: [{ text: 'Self-test: A container runs: podman is missing', state: 'fail' }] });
   assert.match(why()!, /podman is missing/);
   t.store.setMachineRole(t.m.id, 'turns', { on: true, projects: [] });

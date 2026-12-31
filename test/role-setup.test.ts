@@ -9,7 +9,7 @@ import { router } from '../src/http.ts';
 import { ROLES, setupFailed } from '../src/machine-roles.ts';
 import type { CheckResult } from '../src/machines.ts';
 import { agentRoutes } from '../src/routes/machines.ts';
-import { BUILD_IMAGES_FILE, buildImages, CHECK_BY, QUIET_MS, RoleSetups, storedRun, turnsFailure, WORKER_WAIT_MS, type RoleSetupDeps } from '../src/role-setup.ts';
+import { BUILD_IMAGES_FILE, buildImages, CHECK_BY, QUIET_MS, RoleSetups, storedRun, turnsFailure, WORKER_WAIT_MS, type RoleSetupDeps, waitsToTest } from '../src/role-setup.ts';
 import type { SelfTest } from '../src/worker-join.ts';
 import type { Listed } from '../src/ci-runner.ts';
 import type { Project } from '../src/db.ts';
@@ -301,12 +301,15 @@ test("Minion turns' Set up waits while a ship's tests, or another self-test, run
   // Ship after ship: longer than the wait for a worker.
   for (let i = 0; i < 3; i++) t.tick(WORKER_WAIT_MS);
   const waiting = t.run('turns')!;
-  assert.deepEqual([waiting.id, waiting.done, waiting.why], [run.id, null, null]);
+  assert.deepEqual([waiting.id, waiting.done, waiting.why, waitsToTest(waiting)], [run.id, null, null, true]);
   assert.deepEqual(waiting.steps, [
     { text: 'The worker connected to Citadel', state: 'ok' },
     { text: "Waiting for a ship's tests on that PC to end; the self-test starts by itself then", state: 'running' },
   ]);
-  t.setups.start(t.machine(), 'screen', 'setup', t.josh);
+  // Update this PC, pasted meanwhile: the screen's Set up starts, and Minion turns' stays queued behind the waiting run.
+  t.store.setMachineRole(t.machine().id, 'screen', { on: true });
+  t.setups.resume(t.machine(), { all: true });
+  t.tick(5000);
   assert.equal(t.run('screen')!.done, null, 'another role sets up meanwhile');
   // Its worker drops for a while: the same run goes on once it is back, and no second one starts beside it.
   t.w.here = false;
@@ -320,11 +323,17 @@ test("Minion turns' Set up waits while a ship's tests, or another self-test, run
   assert.equal(t.run('turns')!.steps.at(-1)!.text, 'Waiting for the self-test already running there to end; this one starts by itself then');
   t.w.testing = false;
   t.tick(5000);
-  assert.equal(t.w.test?.id, 'tst', 'the self-test started by itself');
+  assert.deepEqual([t.w.test?.id, waitsToTest(t.run('turns'))], ['tst', false], 'the self-test started by itself');
   t.w.test = { ...t.w.test!, done: 1, ok: true };
+  const saved: (boolean | null)[] = [];
+  t.deps.changed = () => {
+    const r = t.run('turns')!;
+    if (r.id === run.id) saved.push(r.ok);
+  };
   t.tick(5000);
-  const end = t.run('turns')!;
-  assert.deepEqual([end.id, end.ok, end.steps.map((s) => s.state)], [run.id, true, ['ok', 'ok', 'ok', 'ok']]);
+  assert.equal(saved.at(-1), true, 'the same run passed');
+  const queued = t.run('turns')!;
+  assert.deepEqual([queued.id !== run.id, queued.done], [true, null], "then the update's own runs");
 });
 
 test('a long Windows install still gets its whole wait for the worker, counted from when it finished', () => {

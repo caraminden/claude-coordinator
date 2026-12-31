@@ -11,7 +11,7 @@ import type { MachineRelay } from './machines.ts';
 import { problemsKey } from './login-notices.ts';
 import { casesOf, dot, dropWords, NOTICE, type NoticeFacts, personTz, plainWhy, signInFix, type Spells, spellsKey } from './machine-notices.ts';
 import { ROLE_NAMES, type Role } from './machine-roles.ts';
-import { CHECK_BY, imagesChanged, imagesMissing, isSetupRole, reasonOf, type Run, turnsFailure, untested } from './role-setup.ts';
+import { CHECK_BY, imagesChanged, imagesMissing, isSetupRole, reasonOf, type Run, turnsFailure, untested, waitsToTest } from './role-setup.ts';
 import { adminCommand, capMax, onlySetup, raiseTo, schemeTroubles } from '../public/role-setup.js';
 
 const MIN = 60_000;
@@ -257,7 +257,7 @@ function turnsProblems({ row: m, notice, spells, ci, expired }: PcFacts): Found[
   const testFailed = !!w.test?.done && !w.test.ok;
   if (running && (failure || testFailed || !w.passed)) {
     // The entry it had before the press shows on, saying so (MachineProblems keeps it).
-    out.push({ ...base, id: 'selftest', kind: 'running', what: '', why: '', act: null, short: '', fixed: '', clears: null, busy: 'Testing, about a minute' });
+    out.push({ ...base, id: 'selftest', kind: 'running', what: '', why: '', act: null, short: '', fixed: '', clears: null, busy: waitsToTest(run) ? 'Waiting to test' : 'Testing, about a minute' });
   } else if (failure && run) {
     const since = run.failed_before ? spells.turns?.since : run.done;
     const said = reasonOf(run, failure);

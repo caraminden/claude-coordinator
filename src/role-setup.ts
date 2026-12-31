@@ -86,6 +86,10 @@ export function reasonOf(run: Pick<Run, 'steps'>, why: string | null): { why: st
   return { why: line && why && /its line says why\.?$/.test(why) ? line : why, step };
 }
 
+/** A Minion turns run whose worker is here and whose self-test waits for a ship's tests, or another self-test, to end (testWait). */
+export const waitsToTest = (run: Run | null) => run?.role === 'turns' && run.done === null && !!run.steps?.at(-1)?.text.startsWith(WAITING);
+const WAITING = 'Waiting for ';
+
 type Phase = 'server' | 'agent' | 'worker' | 'test' | 'runner';
 type Active = { run: Run; machineId: number; phase: Phase; heard: number; test?: string /** It began by hand, and the agent took it over. */; tookOver?: true };
 
@@ -308,7 +312,9 @@ export class RoleSetups {
       }
     }
     const now = this.d.now();
-    const failedBefore = role === 'turns' ? turnsFailure(storedRun(this.d.store, machine.id, role)) : null;
+    const last = role === 'turns' ? storedRun(this.d.store, machine.id, role) : null;
+    // In words that stand on their own: this run's steps have no line of the last one's.
+    const failedBefore = last && reasonOf(last, turnsFailure(last)).why;
     const run: Run = { id: randomBytes(6).toString('hex'), role, kind, at: now, by: person.name, done: null, ok: null, why: null, admin: null, worker_install: workerInstall, steps: [], report: null, shot: null, ...(images ? { images: images.images } : {}), ...(failedBefore ? { failed_before: failedBefore } : {}) };
     const a: Active = { run, machineId: machine.id, phase, heard: now };
     (alone ? this.selfTests : this.active).set(machine.id, a);
@@ -393,7 +399,10 @@ export class RoleSetups {
       if (this.active.has(id)) continue;
       const machine = this.d.store.getMachine(id);
       const owner = machine?.owner_id == null ? null : this.d.store.getUser(machine.owner_id);
-      const role = roles.shift();
+      // Minion turns still waiting or testing beside the others: its own turn comes once that ends.
+      const at = roles.findIndex((r) => r !== 'turns' || !this.selfTests.has(id));
+      if (at < 0) continue;
+      const [role] = roles.splice(at, 1);
       if (!roles.length) this.resumes.delete(id);
       if (!machine || !owner || !role) continue;
       try {
@@ -430,8 +439,8 @@ export class RoleSetups {
 
   /** What a self-test there waits for, which ends by itself: a press is refused meanwhile, a Set up's own test waits. */
   private testWait(machineId: number): { refusal: string; step: string } | null {
-    if (this.d.ships(machineId)) return { refusal: "A ship's tests are running on that PC: run it once they end", step: "Waiting for a ship's tests on that PC to end; the self-test starts by itself then" };
-    if (this.d.workers?.testing(machineId)) return { refusal: 'Its self-test is already running', step: 'Waiting for the self-test already running there to end; this one starts by itself then' };
+    if (this.d.ships(machineId)) return { refusal: "A ship's tests are running on that PC: run it once they end", step: `${WAITING}a ship's tests on that PC to end; the self-test starts by itself then` };
+    if (this.d.workers?.testing(machineId)) return { refusal: 'Its self-test is already running', step: `${WAITING}the self-test already running there to end; this one starts by itself then` };
     return null;
   }
 

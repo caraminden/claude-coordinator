@@ -301,7 +301,7 @@ export class MachinePools {
       // Lent, and a failed Set up or self-test is what keeps turns off (machine-roles.ts setupFailed).
       const run = project && this.d.store.roleTicked(m.id, 'turns', project.id) && ownerAsked(this.d.store as Store, m.owner_id, [m.owner_id ?? -1], project.id) ? storedRun(this.d.store as Store, m.id, 'turns') : null;
       const failure = turnsFailure(run);
-      if (run && failure) return never(`its Minion turns set-up failed (${reasonOf(run, failure).why}): press Set up again under Minion turns on that computer's card, on the Machines page`);
+      if (run && failure) return never(`its Minion turns set-up failed (${reasonOf(run, failure).why}): ${run.done === null ? 'it is being tried again now' : "press Test (or Set up again, where there is no Test) under Minion turns on that computer's card, on the Machines page"}`);
       return never('it is not lent to this scheme');
     }
     const info = this.d.info(m.id);

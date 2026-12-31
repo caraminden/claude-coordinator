@@ -25,6 +25,7 @@
  * claim of another minion's state without a read (Josh, 2026-11-26, "Minion-state claims only", #1113): the
  * stop is sent back once per prompt, never twice, and logs a `refused stop` line instead. The other
  * shapes only count. (A choice asked in prose is refused by src/link-check.ts, a different hook.)
+ * A turn that couldn't reach the card tools (card-tools-down.ts) is asked for no card.
  * A `Process:` line in the final text (self-review's, not `none`) is also
  * logged, as a `process` line. A turn a person's message reached mid-turn (a steer) is skipped:
  * its short end may be the steer cutting it off, not a broken rule (#280).
@@ -32,6 +33,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { cardToolsDown } from './card-tools-down.ts';
 import { note } from './retro-log.ts';
 import type { HookInput, TranscriptBlock, TranscriptEntry } from './hook-input.ts';
 
@@ -47,11 +49,12 @@ const ACTIONS = ['ask_question', 'ask_steps', 'message_coordinator', 'message_ta
 const isAction = (name: string) => /(^|__)propose_/.test(name) || ACTIONS.some((a) => name === a || name.endsWith(`__${a}`));
 
 /** What one turn did, read from its transcript. */
-export type Turn = { toolCalls: string[]; finalText: string; steered: boolean; cardText?: string; commands?: string[]; prompt?: string; titled?: boolean; requested?: boolean; handedOff?: boolean };
+export type Turn = { toolCalls: string[]; finalText: string; steered: boolean; cardText?: string; commands?: string[]; prompt?: string; titled?: boolean; requested?: boolean; handedOff?: boolean; cardsDown?: boolean };
 // `cardText`: the question and option description text of the turn's ask_question calls, where a command can sit too.
 // `commands` and `prompt`: the turn's Bash commands and its prompt's text, for the live-claim check's reads.
 // `titled`: the turn called set_thread_status with a title, for the title check.
 // `handedOff`: a hand_off_land or close_self call went through, or its ship was still in line when the turn started (CITADEL_SHIP_IN_LINE), for the status line check.
+// `cardsDown`: the turn tried a card tool and couldn't reach it, so a plain message is all it can end on (#3212).
 // `steered` covers every turn cut short rather than ended: a steer, a stop, a usage-limit or API error.
 
 const isNotification = (text: string) => /^\s*<task-notification>/.test(text);
@@ -97,6 +100,7 @@ export function readTurn(transcript: string, promptId?: string): Turn {
   let from = start;
   while (from > 0 && isNotification(textOf(entries[from]?.message?.content))) from = entries.slice(0, from).findLastIndex(isPrompt);
   if (wentThrough(entries.slice(Math.max(from, 0) + 1))) turn.handedOff = true;
+  if (cardToolsDown(entries.slice(Math.max(start, 0) + 1))) turn.cardsDown = true;
   let waiting = 0;
   const requestCalls = new Set<string>();
   for (const e of entries.slice(Math.max(start, 0) + 1)) {
@@ -228,13 +232,13 @@ export function answerCheck(turn: Turn): string[] {
   }
   // A link to a card (#/p/2/t/475?e=399793) means the proposal already has one, maybe from an earlier turn.
   const acted = /\]\(#\/p\/\d+\/t\/\d+\?e=\d+\)/.test(text) || turn.toolCalls.some(isAction);
-  const proposed = acted ? null : proposalLine(text);
+  const proposed = acted || turn.cardsDown ? null : proposalLine(text);
   // The matched line comes first: the opening alone (120 characters) hides which line fired.
   if (proposed) hits.push(`proposal without a card · matched "${proposed.slice(0, 120)}" · ${quote}`);
   // A by-hand step is a card too (Cara, 2026-11-29, #2474): only a card lands in her Needs-you list.
   // A contraption_request is one too (#2551): Citadel posts its request card and Needs-you row, so a call this turn that posted one, or a link to the request's page it returned, counts.
   const cardPosted = /\]\(#\/p\/\d+\/t\/\d+\?e=\d+\)/.test(text) || REQUEST_LINK.test(text) || turn.toolCalls.some((n) => /(^|__)(ask_question|ask_steps|propose_[a-z_]+)$/.test(n)) || turn.requested === true;
-  const byHand = cardPosted ? null : byHandAsk(text);
+  const byHand = cardPosted || turn.cardsDown ? null : byHandAsk(text);
   if (byHand) hits.push(`by-hand ask without a card · matched "${byHand.slice(0, 120)}" · ${quote}`);
   const placeholder = placeholderInCommand(text) ?? (turn.cardText ? placeholderInCommand(turn.cardText) : null);
   if (placeholder) hits.push(`placeholder in a command · "${placeholder.slice(0, 120)}"`);

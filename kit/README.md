@@ -16,7 +16,8 @@ its own copy with `--plugin-dir`, so the kit only changes through `tools/land.sh
   - `answer-check.ts` (Stop, minions and Taskmasters; job-check.ts runs it on each stop it lets
     through): it sends back, once per prompt, a proposal with no card (#1106), a claim of
     another minion's state ("#N is shipped") with no read of it in the turn (#1113), and a
-    `**Needs from you:**` line asking a person to do something by hand with no card posted (#2474); the
+    `**Needs from you:**` line asking a person to do something by hand with no card posted (#2474), neither card one when the turn found the card tools out of reach
+    (`card-tools-down.ts`, #3212); the
     other shapes only count, among them a `<placeholder>` in a tagged command block (#900). It writes a
     `would refuse` retro-log line when a turn of five or more tool calls ends on a thin last
     message (under 200 characters, or ending in a colon), or when its final text proposes work

@@ -17,6 +17,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { faultPoint } from './fault-points.ts';
+import { exists, whyStuck } from './build-output.ts';
 import { HostJobs, moveAsideLater } from './host-job.ts';
 import { pacificStamp } from './pacific.ts';
 import { thrown } from './thrown.ts';
@@ -532,7 +533,7 @@ export class Landings {
 
   /**
    * Delete the compile caches of ships that ended and aren't owed a report (#3185), keeping their log, exit code and
-   * the rest of tmp: `ids`, or every folder. A few folders at a time, in a process of its own at idle disk priority.
+   * the rest of tmp: `ids`, or every folder. One folder at a time, in a process of its own at idle disk priority.
    */
   dropCaches(ids?: number[]): Promise<void> {
     this.dropping = this.dropping.then(() => this.drop(ids)).catch((err) => console.error(`Dropping ended ships' caches failed: ${thrown(err).message ?? err}`));
@@ -542,30 +543,14 @@ export class Landings {
   private async drop(ids?: number[]) {
     await this.scanned;
     ids ??= (await readdir(this.root).catch(() => [])).filter((n) => /^\d+$/.test(n)).map(Number);
-    for (let i = 0; i < ids.length; i += 8) {
-      const found = await Promise.all(
-        ids.slice(i, i + 8).map(async (id) => {
-          const tmp = join(this.dir(id), 'tmp');
-          try {
-            await access(join(this.dir(id), 'code')); // no exit code: still running, or never started
-          } catch {
-            return [];
-          }
-          const there = await Promise.all(
-            CACHES.map((c) =>
-              access(join(tmp, c)).then(
-                () => join(tmp, c),
-                () => null,
-              ),
-            ),
-          );
-          return this.waiting.has(id) || this.launching.has(id) ? [] : there.filter((p) => p !== null);
-        }),
-      );
-      const paths = found.flat();
-      if (!paths.length) continue;
-      // A batch that fails (a leftover process still writing) is logged and left for the next sweep.
-      await promisify(execFile)('nice', ['-n', '19', 'ionice', '-c', '3', 'rm', '-rf', '--', ...paths], { timeout: 10 * 60_000 }).catch((err) => console.error(`Dropping ended ships' caches failed: ${err.message}`));
+    for (const id of ids) {
+      if (!(await exists(join(this.dir(id), 'code')))) continue; // no exit code: still running, or never started
+      const paths: string[] = [];
+      for (const cache of CACHES.map((c) => join(this.dir(id), 'tmp', c))) if (await exists(cache)) paths.push(cache);
+      // Asked right before the delete: a new run of this minion's would be in the same folder.
+      if (!paths.length || this.waiting.has(id) || this.launching.has(id)) continue;
+      // One that fails (a leftover process still writing) is logged and left for the next sweep.
+      await promisify(execFile)('nice', ['-n', '19', 'ionice', '-c', '3', 'rm', '-rf', '--', ...paths], { timeout: 10 * 60_000 }).catch((err) => console.error(`Dropping the caches of minion ${id}'s ship failed: ${whyStuck(err)}`));
     }
   }
 }

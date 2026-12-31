@@ -198,13 +198,13 @@ test('an answer slower than the page waits stays shut and says so, then opens ag
   await page.eval(`asks.at(-1).end(202, { id: 7, project_id: 1, kind: 'ticket', number: 7, title: 'Minion 7', status: 'idle', updated_at: 0, created_at: 0 })`);
   await waitFor(page, 'the retry done', `card.textContent.includes('Answered by')`);
   assert.equal(await page.eval(shut), true);
-  // With no reply at all for about 10 minutes it may never have arrived, so the card opens again.
+  // With no reply at all for 10 minutes it may never have arrived, so the card opens again.
   await page.eval(`asks.length = 0, put('dead')`);
-  for (let n = 1; n <= 20; n++) {
-    await waitFor(page, `try ${n}`, `asks.length === ${n}`);
+  for (const [n, minutes] of [9, 2].entries()) {
+    await waitFor(page, `try ${n + 1}`, `asks.length === ${n + 1}`);
     assert.equal(await page.eval(shut), true);
-    await page.eval('timeUp()');
+    await page.eval(`(() => { const now = Date.now() + ${minutes} * 60_000; Date.now = () => now; timeUp(); })()`);
   }
   await waitFor(page, 'the card open again', `!card.classList.contains('answered')`);
-  assert.equal(await page.eval('asks.length'), 20);
+  assert.equal(await page.eval('asks.length'), 2);
 });

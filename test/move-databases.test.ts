@@ -43,6 +43,7 @@ function box() {
   const store = new Store(join(data, 'coordinator.db'));
   store.setSetting('before', 1);
   store.db.close();
+  let limit = '60';
   const run = (...args: string[]) =>
     new Promise<{ code: number; out: string }>((done) =>
       execFile(
@@ -56,7 +57,8 @@ function box() {
             XDG_RUNTIME_DIR: join(root, 'run'),
             MOVE_LIVE: live,
             MOVE_URL: `http://127.0.0.1:${(health.address() as AddressInfo).port}`,
-            MOVE_OPEN_WAIT: '1',
+            MOVE_OPEN_WAIT: limit === '1' ? '30' : '1',
+            MOVE_LIMIT: limit,
           },
         },
         (err, stdout, stderr) => done({ code: err ? Number(err.code) : 0, out: stdout + stderr }),
@@ -67,8 +69,9 @@ function box() {
     writeFileSync(join(bin, 'cmp'), `#!/bin/bash\ncase "$1" in */${name}) echo differs; exit 1 ;; esac\nexec /usr/bin/cmp "$@"\n`);
     chmodSync(join(bin, 'cmp'), 0o755);
   };
+  const shorten = () => void (limit = '1');
   const dropins = () => readdirSync(join(root, 'run/systemd/user/claude-coordinator.service.d'));
-  return { root, data, there, run, breakCompare, dropins };
+  return { root, data, there, run, shorten, breakCompare, dropins };
 }
 const settings = (db: string) => {
   const d = new DatabaseSync(db, { readOnly: true });
@@ -131,6 +134,14 @@ test('a database another process has open stays put', async () => {
   assert.equal(r.code, 1);
   assert.match(r.out, /state\.db is still open in another process/);
   assert.deepEqual(real(b.data), [true, true, true]);
+
+  // Still waiting for it when its time is up: that is no move either, whatever the last command's exit was.
+  b.shorten();
+  const late = await b.run(b.there);
+  assert.equal(late.code, 1, late.out);
+  assert.match(late.out, /ran out of its 1 s[^]*the move didn't finish/);
+  assert.deepEqual(real(b.data), [true, true, true]);
+  assert.deepEqual(readdirSync(b.there), []);
   tail.kill();
 });
 

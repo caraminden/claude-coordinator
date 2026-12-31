@@ -118,6 +118,7 @@ if [[ ${1-} == --swap ]]; then
   }
   exec 3>&1 >"$result" 2>&1
   trap finish EXIT
+  trap 'say "ran out of its $LIMIT s"; exit 124' TERM # $? alone can be 0 there
   swap "$2"
   exit 0
 fi
@@ -169,19 +170,25 @@ trap undo EXIT
 cat >"$dropin" <<UNIT
 [Service]
 TimeoutStartSec=$((LIMIT + 120))
-ExecStartPre=-/usr/bin/env DATA_DIR=$DATA /usr/bin/timeout -k 10 $LIMIT /usr/bin/bash $self --swap $([[ $1 == --back ]] && echo --back || echo "$there") $result
+ExecStartPre=-/usr/bin/env DATA_DIR=$DATA MOVE_LIMIT=$LIMIT /usr/bin/timeout -k 10 $LIMIT /usr/bin/bash $self --swap $([[ $1 == --back ]] && echo --back || echo "$there") $result
 UNIT
 "$SYSTEMCTL" --user daemon-reload
 say "restarting Citadel with the copy in between ($((need >> 20)) MB). Pages wait until it's done."
 touch "$deploys/cold-restart"
 "$SYSTEMCTL" --user restart "$SERVICE" || true
 
-cat "$result" 2>/dev/null || true
+sed '/^exit /d' "$result" 2>/dev/null || true
 up=''
 for _ in $(seq "${MOVE_HEALTHY_WAIT:-120}"); do
   if curl -fsS --max-time 5 "$URL/api/health" >/dev/null 2>&1; then up=1; break; fi
   sleep 1
 done
 [[ $up ]] || die "Citadel hasn't answered yet. Look at: journalctl --user -u $SERVICE -n 50"
-grep -qx 'exit 0' "$result" 2>/dev/null || die "the move didn't finish. Citadel is up; every database is whole, and running this again is safe."
+# Where the files are, not only what the step said.
+placed=1
+for n in "${NAMES[@]}"; do
+  if [[ $1 == --back ]]; then [[ ! -L $DATA/$n ]] || placed=''
+  else [[ ! -e $DATA/$n || $(readlink "$DATA/$n") == "$there/$n" ]] || placed=''; fi
+done
+{ [[ $placed ]] && grep -qx 'exit 0' "$result" 2>/dev/null; } || die "the move didn't finish. Citadel is up; every database is whole, and running this again is safe."
 say "done: Citadel is up, with its databases in $into"

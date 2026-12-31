@@ -106,7 +106,7 @@ function basePayerLine(/** @type {Ticket} */ t, /** @type {SendText} */ sendText
           class: 'small',
           onclick: (/** @type {Event} */ e) => {
             const form = /** @type {HTMLFormElement | null} */ (/** @type {Element} */ (e.target).closest('.composer'));
-            const box = /** @type {HTMLTextAreaElement | null | undefined} */ (form?.querySelector('.cui-composer-input'));
+            const box = /** @type {HTMLTextAreaElement | null | undefined} */ (form?.querySelector('[data-part="message-box"]'));
             if (!form || !box) return sendText('Carry on.');
             if (!box.value.trim()) box.value = 'Carry on.';
             form.requestSubmit();

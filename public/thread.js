@@ -213,7 +213,7 @@ export async function mountChat(chatId, ticket, page, fromCache) {
   try {
     if (sessionStorage.getItem('cc-refocus')) {
       sessionStorage.removeItem('cc-refocus');
-      /** @type {HTMLElement | null} */ (document.querySelector('.cui-composer-input'))?.focus();
+      /** @type {HTMLElement | null} */ (document.querySelector('[data-part="message-box"]'))?.focus();
     }
   } catch {}
   // What came since the cached copy, or was broadcast while the snapshot was loading (before `view` existed): one

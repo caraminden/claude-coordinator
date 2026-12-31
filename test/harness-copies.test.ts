@@ -32,6 +32,8 @@ const KEPT: Record<string, Record<string, number>> = {
     // A wsl.exe that answers in UTF-16 (#3175).
     'test/worker-install-distro.test.ts': 1,
     'test/apk-release.test.ts': 1,
+    // A turn that keeps writing to its chat until told to stop (#3192).
+    'test/selectact-browser.test.ts': 1,
     // A slow stand-in git, not a fake claude (#3083).
     'test/restore-dir-async.test.ts': 1,
     'test/app-copy.test.ts': 1,

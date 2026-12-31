@@ -56,7 +56,7 @@ export function hideComposerForCardFields() {
     const follow = followChat;
     document.body.classList.toggle('typing-on-card', hide);
     // A draft's box redrawn while hidden has no height to measure: fit it again.
-    const box = /** @type {HTMLTextAreaElement | null} */ (document.querySelector('.chat > .composer .cui-composer-input'));
+    const box = /** @type {HTMLTextAreaElement | null} */ (document.querySelector('.chat > .composer [data-part="message-box"]'));
     if (!hide && box?.value) fitHeight(box);
     if (follow) scrollToBottom();
     field?.scrollIntoView({ block: 'nearest' });

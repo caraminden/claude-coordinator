@@ -229,6 +229,8 @@ export interface TurnState {
   light?: true;
   /** The kinds of its background tasks that run now (TurnCalls.background), which its stored events don't keep. */
   background?: string[];
+  /** The task ids of its background Grunts that run now (src/quiet.ts replayed), which its stored events don't keep either. */
+  grunts?: string[];
 }
 
 /** A turn this server follows: its folder, read up to `offset`. */
@@ -1687,7 +1689,7 @@ export class Runner {
     if (turn.closingByServer) this.closer.serverSetClose(ticketId);
     if (turn.deployed) this.deployedMidTurn.add(ticketId);
     // The calls it had open, in what the chat kept of this turn.
-    live.activity = replayed(live.activity, this.store.eventsOfKinds(ticketId, ['claude'], this.store.lastTurnEvent(ticketId)), live.startedAt, turn.background, (ev) => noteCalls(live.calls, ev));
+    live.activity = replayed(live.activity, this.store.eventsOfKinds(ticketId, ['claude'], this.store.lastTurnEvent(ticketId)), live.startedAt, turn.grunts, (ev) => noteCalls(live.calls, ev));
     this.lanes.run(ticketId, 're-attached turn', () => this.turnLine.reattach(ticketId, () => (this.lendWorker(ticketId), live.ended), live.machine?.id ?? (turn.cloud ? CLOUD_PLACE : 0)));
     // A stop's kill timers went with the last server (#3159). Not on another computer: its agent isn't back yet, so a signal would end it as away.
     if (!ended && (turn.card || ((turn.stopped || turn.paused) && !live.machine))) this.endLive(live, ticketId);
@@ -2383,9 +2385,7 @@ export class Runner {
   }
 
   /** A running turn's sign of life for its Plot's row (#3196), and whether it waits on a person. */
-  lifeOf(ticketId: number) {
-    return turnLife(this.turns.get(ticketId), () => !!this.waitsOnPerson(ticketId));
-  }
+  lifeOf = (ticketId: number) => turnLife(this.turns.get(ticketId), () => !!this.waitsOnPerson(ticketId));
 
   /** "Is this still going?" (#906): a look at the running turn's process, read from /proc; no message, no model call. */
   async checkTurn(ticketId: number): Promise<ProcCheck | null> {

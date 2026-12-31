@@ -108,8 +108,11 @@ function reported(grunts: OpenGrunt[], id: string, content: unknown): OpenGrunt[
   return task ? grunts.filter((g) => g.id || g.task !== task).map((g) => (g.id === id ? { ...g, task } : g)) : grunts.filter((g) => g.id !== id);
 }
 
-/** A turn followed again after a restart, from what the chat kept of it (#3196): its last call keeps its own time, or a stuck turn would look fresh after each restart. The chat keeps no list of background Grunts, only (`background`) the kind of each task that ran: that many stay, the ones that called last. */
-export function replayed(a: Activity, kept: { created_at: number; data: string }[], since: number, background: string[] = [], each: (ev: ClaudeEvent) => void = () => {}): Activity {
+/** The task ids of the background Grunts that run now. */
+export const runningGrunts = (a: Activity) => (a.grunts ?? []).flatMap((g) => (g.task ? [g.task] : []));
+
+/** A turn followed again after a restart, from what the chat kept of it (#3196): its last call keeps its own time, or a stuck turn would look fresh after each restart. The chat keeps no list of background Grunts, so the turn's record does (`running`, runningGrunts): one not on it has ended. */
+export function replayed(a: Activity, kept: { created_at: number; data: string }[], since: number, running: string[] = [], each: (ev: ClaudeEvent) => void = () => {}): Activity {
   let was = a;
   for (const k of kept) {
     if (k.created_at < since) continue;
@@ -117,14 +120,7 @@ export function replayed(a: Activity, kept: { created_at: number; data: string }
     each(ev);
     was = noteEvent(was, ev, k.created_at);
   }
-  const ran = background.filter((kind) => kind === 'local_agent').length;
-  const still = new Set(
-    (was.grunts ?? [])
-      .filter((g) => g.task)
-      .sort((x, y) => y.call - x.call)
-      .slice(0, ran),
-  );
-  return { ...was, at: a.at, grunts: was.grunts?.filter((g) => !g.task || still.has(g)) };
+  return { ...was, at: a.at, grunts: was.grunts?.filter((g) => !g.task || running.includes(g.task)) };
 }
 
 /** A running turn's sign of life on a Plot's row (#3196): what runs now and when it last called a tool, its Grunts' calls included. */

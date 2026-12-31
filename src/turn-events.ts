@@ -16,7 +16,7 @@ import type { Holds } from './prompt-hold.ts';
 import { hideSecrets, hideSecretsIn } from './secrets.ts';
 import { takeStatus, type StatusFields } from './status-trailer.ts';
 import { losesPass, noteCalls, readsSteers, STEER_LAG_MS } from './card-wait.ts';
-import { noteEvent } from './quiet.ts';
+import { noteEvent, runningGrunts } from './quiet.ts';
 import { applyEvent, createProgress, progressLine } from '../public/progress.js';
 import { describeActivity, DROPPED_TYPES, pushKind, slimEvent, thinkingAsText } from './stream-events.ts';
 import type { LoadedCommands } from './turn-messages.ts';
@@ -119,7 +119,7 @@ export class TurnEvents {
         live.unread = undefined;
         this.d.saveTurn(ticketId, { unread: undefined });
       }
-      if (ev.type === 'system' && ev.subtype === 'background_tasks_changed') this.d.saveTurn(ticketId, { background: live.calls.background });
+      if (ev.type === 'system' && ev.subtype === 'background_tasks_changed') this.d.saveTurn(ticketId, { background: live.calls.background, grunts: runningGrunts(live.activity) });
       this.d.lendWorker(ticketId);
       if (this.d.quietSince(ticketId, live) === null && this.d.store.getSetting<TurnState>(turnKey(ticketId))?.quiet) this.d.checkQuiet(ticketId, live);
     }

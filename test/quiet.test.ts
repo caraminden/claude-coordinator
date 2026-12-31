@@ -6,7 +6,7 @@ import { Store } from '../src/db.ts';
 import { Runner } from '../src/runner.ts';
 import { gruntName as pageGruntName } from '../public/ui/chat.js';
 import { tempRoot, testPins } from './helpers.ts';
-import { checkProcess, descendants, GRACE_MS, gruntName, lifeOf, longestTool, noteEvent, QUIET_MS, quietAt, replayed, toolLimit } from '../src/quiet.ts';
+import { checkProcess, descendants, GRACE_MS, gruntName, lifeOf, longestTool, noteEvent, QUIET_MS, quietAt, replayed, runningGrunts, toolLimit } from '../src/quiet.ts';
 import { until } from './wait.ts';
 
 const use = (id: string, name: string, input: object) => ({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } });
@@ -64,6 +64,7 @@ test('a long command is not quiet before its own timeout is past', () => {
 
 test("a background Grunt runs until Claude Code's list drops it, one carried on with a message included", () => {
   let a = run([1000, use('g1', 'Agent', { description: 'Draw the maps', run_in_background: true })], [1001, tasks(['a5f', 'Draw the maps'])], [1002, launched('g1', 'a5f')]);
+  assert.deepEqual(runningGrunts(a), ['a5f'], 'what a restart is told');
   assert.deepEqual([lifeOf(a).grunt, lifeOf(a).more], ['Draw the maps', 0], 'listed once');
   a = noteEvent(a, from('g1', use('b1', 'Bash', { command: 'draw' })), 9000);
   assert.equal(lifeOf(a).call, 9000);
@@ -73,19 +74,19 @@ test("a background Grunt runs until Claude Code's list drops it, one carried on 
   assert.equal(lifeOf(noteEvent(a, tasks(['a5f', 'Draw the maps']), 11_000)).grunt, 'Draw the maps');
 });
 
-test('after a restart the last call keeps its time, and a background Grunt stays only if some ran', () => {
+test('after a restart the last call keeps its time, and only the background Grunts that ran stay', () => {
   const kept = [
     { created_at: 10, data: JSON.stringify(use('old', 'Agent', { description: 'The turn before' })) },
     { created_at: 1000, data: JSON.stringify(use('g1', 'Agent', { description: 'Draw the maps' })) },
     { created_at: 1002, data: JSON.stringify(launched('g1', 'a5f')) },
   ];
-  const back = replayed({ at: 900_000, tools: [] }, kept, 500, ['local_bash', 'local_agent']);
+  const back = replayed({ at: 900_000, tools: [] }, kept, 500, ['a5f']);
   assert.deepEqual([back.at, lifeOf(back).call, lifeOf(back).grunt, lifeOf(back).more], [900_000, 1002, 'Draw the maps', 0]);
-  assert.equal(lifeOf(replayed({ at: 900_000, tools: [] }, kept, 500, ['local_bash'])).grunt, null);
-  // Of two, one had finished: only the one that called last is still running.
+  assert.equal(lifeOf(replayed({ at: 900_000, tools: [] }, kept, 500, [])).grunt, null);
+  // Of two, one had finished: the one still running stays, though the other called last.
   const two = [...kept, { created_at: 1003, data: JSON.stringify(use('g2', 'Agent', { description: 'Check the text' })) }, { created_at: 1004, data: JSON.stringify(launched('g2', 'b6e')) }];
-  const one = lifeOf(replayed({ at: 900_000, tools: [] }, two, 500, ['local_agent']));
-  assert.deepEqual([one.grunt, one.more], ['Check the text', 0]);
+  const one = lifeOf(replayed({ at: 900_000, tools: [] }, two, 500, ['a5f']));
+  assert.deepEqual([one.grunt, one.more], ['Draw the maps', 0]);
 });
 
 test('a turn with no call yet has no age to show', () => {
@@ -200,6 +201,9 @@ test('the runner saves a turn going quiet, not while it waits on a person, and c
   renameSync(join(root, 'grunt-line'), join(root, 'talk'));
   await until("a Grunt's line from the stream reaches the row", () => (r.lifeOf(t.id)?.call ?? 0) > Date.now() - 60_000);
   assert.equal(r.activityOf(t.id)!.quiet_since, null);
+  writeFileSync(join(root, 'grunt-line'), JSON.stringify(tasks(['a5f', 'Draw the maps'])));
+  renameSync(join(root, 'grunt-line'), join(root, 'talk'));
+  await until("the turn's record keeps which Grunts run, for a restart", () => store.getSetting<{ grunts?: string[] }>(`turn:${t.id}`)?.grunts?.join() === 'a5f');
 
   writeFileSync(join(root, 'release'), '');
   await until('!r.isRunning(t.id)', () => !r.isRunning(t.id));

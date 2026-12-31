@@ -168,6 +168,9 @@ test('the weekly run skips free with fewer than two open lines or none new since
   due();
   await runs.runDue();
   assert.equal(made.length, 3, 'one minion in a week is too few');
+  // The lessons and the fault are older than the moved-back run, so only the minion can start it.
+  db.prepare('UPDATE ship_lessons SET at = 1').run();
+  db.prepare('UPDATE events SET created_at = 1 WHERE ticket_id = ?').run(ship.id);
   db.prepare('UPDATE schedules SET last_run_at = ? WHERE id = ?').run(Date.now() - SKILL_LOOK_MS - 1000, s.id);
   due();
   await runs.runDue();

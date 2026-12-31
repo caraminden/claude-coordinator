@@ -1455,10 +1455,11 @@ export function outFiles(out) {
   return files;
 }
 
-// WSL's own Direct3D libraries and the drivers they load. NVIDIA's device list passes only libdxcore.so of the first, so a browser in a job couldn't draw (#3195).
-const WSL_GRAPHICS = ['/usr/lib/wsl/lib', '/usr/lib/wsl/drivers'];
+// WSL's own Direct3D, which a browser draws with. NVIDIA's device list passes the driver and libdxcore.so but not these (#3195).
+// Never their whole folder or the driver's: read-only, they would stop the toolkit making its libcuda link there.
+const WSL_GRAPHICS = ['/usr/lib/wsl/lib/libd3d12.so', '/usr/lib/wsl/lib/libd3d12core.so'];
 
-/** The podman arguments that run a job: the whole wall in one list. `graphics`: the WSL_GRAPHICS folders this machine has. */
+/** The podman arguments that run a job: the whole wall in one list. `graphics`: the WSL_GRAPHICS files this machine has. */
 export function podmanRunArgs(job, block, resume, graphics = []) {
   const dir = join(block.dir, job.id);
   // In a distro podman takes its own Linux paths, not the share's this agent writes through.
@@ -1485,8 +1486,7 @@ export function podmanRunArgs(job, block, resume, graphics = []) {
     '-e',
     'XDG_CACHE_HOME=/cache',
     ...(job.kind.network ? [] : ['--network', 'none']),
-    // Each on its own: both are mounts themselves, which read-only on their parent wouldn't reach.
-    ...(job.kind.gpu && block.gpu ? ['--device', 'nvidia.com/gpu=all', ...graphics.flatMap((d) => ['--mount', `type=bind,src=${d},dst=${d},ro`])] : []),
+    ...(job.kind.gpu && block.gpu ? ['--device', 'nvidia.com/gpu=all', ...graphics.flatMap((f) => ['--mount', `type=bind,src=${f},dst=${f},ro`])] : []),
     ...(resume ? ['-e', 'CITADEL_JOB_RESUME=1'] : []),
     // podman writes the log itself, so it keeps growing while the agent is down.
     '--log-driver',
@@ -1849,11 +1849,13 @@ export class JobRunner {
     }
   }
 
-  /** The WSL_GRAPHICS folders where podman runs, asked in its distro; none on a machine that isn't WSL. */
+  /** The WSL_GRAPHICS files where podman runs, asked in its distro; none on a machine that isn't WSL. */
   async graphics(job) {
     if (!job.kind.gpu || !this.block?.gpu) return [];
-    const { stdout } = await this.exec([...(this.block.distro ? ['wsl.exe', '-d', this.block.distro, '-u', 'root', '--exec'] : []), 'ls', '-d'], WSL_GRAPHICS, 60_000);
-    return WSL_GRAPHICS.filter((d) => stdout.split(/\r?\n/).includes(d));
+    const { code, stdout, out } = await this.exec([...(this.block.distro ? ['wsl.exe', '-d', this.block.distro, '-u', 'root', '--exec'] : []), 'ls'], WSL_GRAPHICS, 60_000);
+    // 2: one isn't there, as on a machine that isn't WSL.
+    if (code !== 0 && code !== 2) this.log(`Job ${job.id}: couldn't look for WSL's graphics libraries, so it may draw on the processor: ${out.slice(-300)}`);
+    return WSL_GRAPHICS.filter((f) => stdout.split(/\r?\n/).includes(f));
   }
 
   /** Runs the job's container (again, on resume); the job's own folders are already there. */

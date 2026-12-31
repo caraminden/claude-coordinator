@@ -11,7 +11,7 @@ reports its state every 10 s. The design is the shared folder's `specs/desktop-g
 | Agent | the ordinary machine agent, installed inside that distro as the owner's own user (not root), a systemd user unit |
 | Container | rootless podman, one job at a time, `--network none` unless the kind asks for it, no capabilities, the owner's uid inside |
 | A job sees | `/in` (its inputs, read-only), `/out`, `/state` (its checkpoints), `/cache` (its kind's model downloads, kept between jobs), `/private/<name>` (the owner's folders the kind names, read-only) |
-| A GPU job also sees | WSL's Direct3D libraries and driver, `/usr/lib/wsl/lib` and `/usr/lib/wsl/drivers`, read-only, where the distro has them. A headless browser draws on the card with `GALLIUM_DRIVER=d3d12` and `LD_LIBRARY_PATH=/usr/lib/wsl/lib`, given an image with Mesa's d3d12 driver |
+| A GPU job also sees | WSL's Direct3D libraries, `libd3d12.so` and `libd3d12core.so` in `/usr/lib/wsl/lib`, read-only, where the distro has them. A headless browser draws on the card with `GALLIUM_DRIVER=d3d12` and `LD_LIBRARY_PATH=/usr/lib/wsl/lib`, given an image with Mesa's d3d12 driver |
 | Leaves the PC | the files in `/out` and the job's log, nothing else; a link in `/out` that points outside it is listed, never read |
 | Kept up by | the task **Citadel WSL citadel-jobs** (at logon; with the PC if run as administrator) (`tools/ci-runner/keep-wsl-up.ps1 -Distro citadel-jobs`) |
 

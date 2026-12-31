@@ -58,8 +58,21 @@ if ($hasWsl) {
 if (-not $hasWsl) { Stop-With "WSL 2 isn't installed here. In PowerShell as administrator run:  wsl --install --no-distribution  then restart the PC and run this again." }
 if ((Get-Distro) -notcontains $distro) {
   Write-Host "Installing the distro $distro (about 1 GB)..."
-  & $wsl --install Ubuntu-24.04 --name $distro --no-launch
-  if ((Get-Distro) -notcontains $distro) { Stop-With "The distro did not install: the lines above say why. An older WSL can't name a distro:  wsl --update  then run this again." }
+  # Continue: with 2>&1, Windows PowerShell 5.1's Stop would throw on wsl.exe's first line to stderr.
+  $ErrorActionPreference = 'Continue'
+  $lines = @(& $wsl --install Ubuntu-24.04 --name $distro --no-launch 2>&1 | ForEach-Object { "$_" -replace "`0", '' } | Where-Object { $_.Trim() } | ForEach-Object { Write-Host $_; $_.Trim() })
+  $ErrorActionPreference = 'Stop'
+  if ((Get-Distro) -notcontains $distro) {
+    # WSL's own words, its error code first: Citadel keeps only the start of a long reason. Windows' language changes the words, not the code.
+    $code = "$($lines | ForEach-Object { if ($_ -match '\bWsl/\S+') { $Matches[0] } } | Select-Object -Last 1)"
+    $words = (@($lines | Where-Object { $_ -notmatch '^\[[=\s]' -and -not ($code -and $_.Contains($code)) } | Select-Object -Last 4 | ForEach-Object { $_.Substring(0, [Math]::Min(120, $_.Length)) }) -join ' ')
+    $said = (@($code, $words) | Where-Object { $_ }) -join ': '
+    $said = if ($said) { " WSL said: $($said.Substring(0, [Math]::Min(360, $said.Length)))" } else { ' WSL gave no reason.' }
+    if ($code -match 'HCS_E_HYPERV_NOT_INSTALLED') { Stop-With "WSL 2 can't start: virtualization is off. In PowerShell as administrator run:  wsl --install --no-distribution  then restart the PC and run this again. If it still fails, turn virtualization on in the PC's firmware (BIOS).$said" }
+    # A WSL too old for --name refuses it by name.
+    if ("$lines" -match '(?<!\S)--name\b') { Stop-With "This WSL is too old to name a distro:  wsl --update  then run this again.$said" }
+    Stop-With "The distro did not install.$said"
+  }
   # A sparse disk gives back what it frees (friends' PCs F3), set now while it has never started. Only WSL 3.0.2 and later
   # take it safely; older ones want --allow-unsafe (a corruption risk), so they keep a disk that only grows.
   $ver = (& $wsl --version | ForEach-Object { $_ -replace "`0", '' } | Select-String '(\d+)\.(\d+)\.(\d+)' | Select-Object -First 1).Matches

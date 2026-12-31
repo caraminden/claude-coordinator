@@ -196,6 +196,25 @@ test("GPU Set up on Windows with no citadel-workers distro makes it with the wor
   assert.ok(broke.steps().includes("1 fail The citadel-workers WSL distro wasn't made"), broke.steps().join('\n'));
 });
 
+const HYPERV_OFF = 'WSL said: Wsl/InstallDistro/Service/RegisterDistro/CreateVm/HCS/HCS_E_HYPERV_NOT_INSTALLED: WSL2 is unable to start since virtualization is not enabled on this machine.';
+
+test("Set up on Windows with virtualization off shows WSL's own error, asks for the administrator command and a restart, and names the firmware", async () => {
+  // Making the distro, and mending one that was made before virtualization went off, whose WSL lines come as UTF-16.
+  const making = { 'wsl.exe -l -q': ok(''), 'powershell.exe -NoProfile -ExecutionPolicy': { code: 1, out: `Installing...\ninstall-worker: The distro did not install. ${HYPERV_OFF}` } };
+  const mending = { [`${VIA} --version`]: { code: 1, out: '' }, 'powershell.exe -NoProfile -ExecutionPolicy': { code: 1, out: `${utf16('Error code: Wsl/Service/CreateInstance/CreateVm/HCS/HCS_E_HYPERV_NOT_INSTALLED')}\ninstall-worker: The clock` } };
+  for (const role of ['gpu', 'turns'])
+    for (const answers of role === 'gpu' ? [making, mending] : [making]) {
+      const p = pc({ platform: 'win32', role, answers: { ...GPU_WIN, ...answers }, config: {} });
+      await p.run();
+      assert.deepEqual(p.said.find((s) => s.admin)?.admin?.needs, ['wsl'], p.steps().join('\n'));
+      const { ok: passed, why } = p.done();
+      assert.equal(passed, false);
+      assert.match(why!, /administrator command on the card, restart the PC, then press Set up again.*still fails.*firmware \(BIOS\)/);
+      assert.match(p.steps().join('\n'), /fail WSL can't start.*HCS_E_HYPERV_NOT_INSTALLED/);
+      if (answers === making) assert.ok(why!.slice(0, 400).includes('HCS_E_HYPERV_NOT_INSTALLED'), 'the code is within what the server keeps');
+    }
+});
+
 test('Windows screen Set up: screenshots on with a lock beside the config, a whole-screen shot, Notepad seen and closed', async () => {
   const p = pc({ role: 'screen', platform: 'win32', config: { workspaces: {} }, answers: { 'powershell.exe -NoProfile -NonInteractive -Command': ok('closed 1') } });
   await p.run();

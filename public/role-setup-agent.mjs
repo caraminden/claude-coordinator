@@ -448,6 +448,14 @@ async function installWorker(ctx, say, end, n) {
     if (await elevate(ctx, say, n + 1, ['wsl'])) await end(false, { why: 'Run the administrator command on the card, restart the PC, then press Set up again.' });
     return null;
   }
+  // WSL answers --version with virtualization off and fails only when it starts a distro. Its own lines are UTF-16.
+  const out = r.out.replace(/\0/g, '');
+  if (r.code !== 0 && /HCS_E_HYPERV_NOT_INSTALLED/.test(out)) {
+    const said = out.match(/install-worker: .*(WSL said: .*)/)?.[1] ?? 'WSL said: HCS_E_HYPERV_NOT_INSTALLED';
+    await say(n, `WSL can't start: virtualization is off on this PC. ${said}`, 'fail');
+    if (await elevate(ctx, say, n + 1, ['wsl'])) await end(false, { why: `Run the administrator command on the card, restart the PC, then press Set up again. If it still fails, turn virtualization on in the PC's firmware (BIOS). ${said}` });
+    return null;
+  }
   if (r.code !== 0) {
     const why = (r.out.match(/install-worker: (.*)/)?.[1] ?? r.out.split(/\r?\n/).at(-1) ?? 'it stopped').slice(0, 400);
     return say(n, `The worker's installer stopped: ${why}`, 'fail')

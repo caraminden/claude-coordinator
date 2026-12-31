@@ -145,7 +145,7 @@ input.machine-jobs-fname { flex: 0 1 8rem; }
 .mjobs-pause span { flex: 1; min-width: 0; }
 .mjobs-pause input { width: auto; margin: 0; }
 /* Under its setting: the grid's last column, on a phone its only one. */
-.mjobs-note { grid-column: -2 / -1; margin: 0; font-size: var(--size-small); }
+.mjobs-note { grid-column: -2 / -1; margin: 0 0 0.4rem; font-size: var(--size-small); }
 .mjobs-chips { display: flex; gap: 0.4rem; flex-wrap: wrap; }
 .mjobs-chip { display: inline-flex; align-items: center; gap: 0.4rem; padding: 2px 4px 2px 10px; border: 1px solid var(--line); border-radius: var(--radius-pill); font-size: var(--size-small); }
 .mjobs-chip button { min-height: 0; padding: 2px 8px; border-radius: var(--radius-pill); }

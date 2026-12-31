@@ -219,7 +219,7 @@ function body(v) {
   const goText = v.go === 'now' ? 'run now' : v.go === 'standing' ? 'always allowed' : 'run in job hours';
   if (v.state === 'needs-go') {
     out.push(h('p', { class: 'jc-why' }, v.when === 'now' ? `Asks to run now: ${v.reason}` : v.auto ? 'Starts by itself when job hours open' : 'Asks to run in job hours'));
-    if (v.auto && v.when === 'now') out.push(h('p', { class: 'jc-why' }, 'Not answered, it starts by itself when job hours open'));
+    if (v.auto && v.when === 'now') out.push(h('p', { class: 'jc-why' }, 'If you don’t answer, it starts by itself when job hours open'));
     out.push(h('p', { class: 'jc-why muted' }, `Asked ${pacific(v.created_at)} · limit ${limitText(v.limit_s)} · reads ${v.kind.reads.join(', ') || 'none of your folders'} · GPU ${v.kind.gpu ? 'on' : 'off'}, network ${v.kind.network ? 'on' : 'off'}`));
   } else if (v.state === 'queued' || v.state === 'starting') {
     out.push(h('p', { class: 'jc-why' }, v.state === 'starting' ? `Starting on ${v.machine}` : `Waiting: ${v.waits ?? 'next in line'}`));
@@ -433,7 +433,7 @@ export function jobRecipe(r) {
     row('GPU · network', `${r.kind.gpu ? 'GPU on' : 'GPU off'} · ${r.kind.network ? 'network on' : 'network off'}`),
     row('Limit', limitText(r.limit_s)),
     row('Inputs', r.inputs.length ? r.inputs.map((i, n) => h('span', {}, n ? ', ' : '', i.name, h('span', { class: 'muted' }, ` (${formatSize(i.size)})`))) : 'none'),
-    row('When', r.when === 'now' ? h('span', {}, h('b', {}, 'Now'), `: ${r.reason}`, r.auto ? '. Not answered, it starts by itself when job hours open' : '') : r.auto ? 'By itself when job hours open, or sooner if you run it now' : 'In job hours'),
+    row('When', r.when === 'now' ? h('span', {}, h('b', {}, 'Now'), `: ${r.reason}`, r.auto ? '. If you don’t answer, it starts by itself when job hours open' : '') : r.auto ? 'By itself when job hours open, or sooner if you run it now' : 'In job hours'),
   );
 }
 
@@ -542,8 +542,8 @@ function newSection(machineId) {
     settingsEl.replaceChildren(
       h('span', { class: 'muted' }, 'Job hours'),
       h('div', { class: 'row' }, time('start'), h('span', {}, 'to'), time('end'), h('span', { class: 'muted' }, zone)),
-      h('span', { class: 'muted' }, 'Go card'),
-      h('label', { class: 'row mjobs-pause' }, auto, h('span', {}, 'In job hours, jobs start with no card')),
+      h('span', { class: 'muted' }, 'Start without asking'),
+      h('label', { class: 'row mjobs-pause' }, auto, h('span', {}, 'In job hours, jobs start by themselves')),
       h('p', { class: 'muted mjobs-note' }, `They can read the folders this computer offers to jobs (${folders.join(', ') || 'none now'}) without asking. Outside job hours a card still offers Run now.`),
       h('span', { class: 'muted' }, 'One-off window'),
       untilOn ? h('div', { class: 'row' }, h('span', {}, `Jobs may run until ${pacific(set.until)}`), h('button', { type: 'button', class: 'small secondary', onclick: () => patch({ until: null }, 'end the window') }, 'End it')) : h('div', { class: 'row' }, h('span', {}, 'Jobs may run until'), untilInput, untilBtn),

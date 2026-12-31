@@ -1048,7 +1048,10 @@ test('a folder that cannot be listed, here or there, says nothing about what it 
     put(join(s.prefix + s.server, 'shared', '7', 'shut', 'a.txt'), 'unsent');
     chmodSync(join(s.prefix + s.server, 'shared', '7', 'shut'), 0);
     // Root reads any folder, so there it lists them and nothing is left unread.
-    if (process.getuid!() !== 0) assert.match((await s.machine.clear(false)).stays ?? '', /server/, 'a copy that could not be read whole is not deleted');
+    if (process.getuid!() !== 0) {
+      assert.ok((await s.machine.clear(false)).stays);
+      assert.ok(existsSync(join(s.prefix + s.server, 'shared', '7', 'shut')), 'a copy that could not be read whole is not deleted');
+    }
   } finally {
     chmodSync(join(there, 'one', 'sub'), 0o755);
     chmodSync(join(shared, 'two', 'sub'), 0o755);

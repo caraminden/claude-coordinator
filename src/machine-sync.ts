@@ -213,7 +213,7 @@ async function lookGit(d: StateDeps, dir: string, at: string, t: Ticket, w: Work
 }
 
 /** A ref keepLost made. */
-const GONE = /^refs\/citadel\/kept\/.*\/gone-[0-9a-f]+$/;
+const GONE = /^refs\/citadel\/kept\/\d+\/[^/]+\/gone-[0-9a-f]+$/;
 /** Files deleted at once that the chat hears of: what a turn does by itself is no news, a whole folder may be a mistake. */
 const MANY = 50;
 

@@ -119,8 +119,8 @@ export type WorkerView = {
   test: SelfTest | null;
   /** The last self-test that passed whole. */
   passed: number | null;
-  /** It took a turn and could not start it: since when, and what it was doing ("copying its files"). No turn goes there until a self-test passes. */
-  stuck: { at: number; on: string } | null;
+  /** It took a turn and could not start it: since when, and what it was doing ("copying its files"). No turn goes there until a self-test passes, or, set up by hand (`tests` false: it can run none), until a wait is over. */
+  stuck: { at: number; on: string; tests: boolean } | null;
   /** The PC's agent has a worker block too, and its syncs are refused. */
   twice: boolean;
 };
@@ -368,7 +368,7 @@ export class WorkerJoin {
       folder_problems: facts?.folder_problems ?? [],
       test: running.id ? (running as SelfTest) : (kept?.test ?? null),
       passed: kept?.passed ?? null,
-      stuck: stuck && !stuck.ok ? { at: stuck.at, on: stuckOn(stuck.step) } : null,
+      stuck: stuck && !stuck.ok ? { at: stuck.at, on: stuckOn(stuck.step), tests: !!kept } : null,
       twice: this.d.now() - (this.twice.get(machine.id) ?? 0) < 60_000,
     };
   }

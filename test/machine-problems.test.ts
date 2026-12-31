@@ -132,7 +132,8 @@ const STATES: [string, Bits, RegExp, string, boolean][] = [
   ['full', { row: { worker: worker({ full: true, disk_gb: 60 }), report: { disk_free_gb: 500 } } }, /filled the 60 GB/, 'Raise to 90 GB', true],
   ['full', { row: { worker: worker({ full: true, disk_gb: 60 }), report: { disk_free_gb: 0 } } }, /no room for more/, 'See what fills it', true],
   ['test', { row: { worker: worker({ passed: null, test: { at: NOW - HOUR, done: NOW - HOUR, ok: false, why: null, lines: [{ name: 'Can it build', state: 'fail', text: 'no compiler' }] } }) } }, /self-test failed: No compiler|self-test failed: no compiler/, 'Test again', true],
-  ['stuck', { row: { worker: worker({ stuck: { at: NOW - HOUR, on: 'copying its files' } }) } }, /No new minion starts on cara-desktop\. It took a minion’s turn and got stuck copying its files, so the turn went elsewhere/, 'Test it now', true],
+  ['stuck', { row: { worker: worker({ stuck: { at: NOW - HOUR, on: 'copying its files', tests: true } }) } }, /No new minion starts on cara-desktop\. It took a minion’s turn and got stuck copying its files, so the turn went elsewhere/, 'Test it now', true],
+  ['stuck', { row: { worker: worker({ stuck: { at: NOW - HOUR, on: 'copying its files', tests: false } }) } }, /so the turn went elsewhere\. Citadel tries it again by itself, within an hour\.$/, 'Citadel retries it', false],
   ['untested', { row: { worker: worker({ passed: null }) } }, /once a self-test passes/, 'Run the self-test', true],
   ['noscheme', { row: { roles: [role('turns', { projects: [] })] } }, /None of your schemes/, 'Allow all my schemes', true],
   ['image', { row: { worker: worker({ image: { state: 'failed', text: 'pull failed' } }) } }, /tries again by itself within 10/, 'Citadel retries it', false],
@@ -326,7 +327,7 @@ test('a test box held by its PC, or just let go, has no "runner isn\u2019t conne
 });
 
 test('a computer being tested after a turn it could not start says so on its entry, and one whose test then failed has that one alone (#3198)', () => {
-  const stuck = { at: NOW - HOUR, on: 'copying its files' };
+  const stuck = { at: NOW - HOUR, on: 'copying its files', tests: true };
   const testing = held([pc({ row: { worker: worker({ stuck, test: { at: NOW, done: null, ok: false, why: null, lines: [] } }) } })]);
   assert.deepEqual(
     testing.map((p) => [p.kind, p.busy]),

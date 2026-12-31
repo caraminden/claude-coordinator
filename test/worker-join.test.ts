@@ -727,7 +727,7 @@ test('a worker that took a turn and never started it gets no more until a self-t
   join.startFailed(7, 'files');
   assert.match(join.hold(7)!, /took a turn and got stuck copying its files/);
   assert.equal(join.renews(7), false, 'waiting there is not for something that ends by itself');
-  assert.equal(join.view(machine).stuck?.on, 'copying its files');
+  assert.deepEqual(join.view(machine).stuck, { at: at.now, on: 'copying its files', tests: true });
   assert.equal(join.testing(7), false, "not over a ship's tests");
   at.ships = false;
   join.tick();
@@ -760,6 +760,7 @@ test('a worker that took a turn and never started it gets no more until a self-t
   // Set up by hand, with no self-test: tried again after a while.
   join.startFailed(7, 'box');
   assert.ok(join.hold(7));
+  assert.equal(join.view(machine).stuck?.tests, false, 'and the Machines page says no test is coming');
   at.now += 10 * MIN;
   join.tick();
   assert.equal(join.hold(7), null);

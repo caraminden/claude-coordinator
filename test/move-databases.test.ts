@@ -42,8 +42,10 @@ function box() {
   chmodSync(join(bin, 'systemctl'), 0o755);
   const store = new Store(join(data, 'coordinator.db'));
   store.setSetting('before', 1);
+  store.db.exec("WITH RECURSIVE i(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM i WHERE x < 30) INSERT INTO state.claude_state (path, project_id, ticket_id, size, mtime, data) SELECT x, 1, 1, 1, 1, 'x' FROM i");
   store.db.close();
   let limit = '60';
+  let url = `http://127.0.0.1:${(health.address() as AddressInfo).port}`;
   const run = (...args: string[]) =>
     new Promise<{ code: number; out: string }>((done) =>
       execFile(
@@ -56,7 +58,8 @@ function box() {
             DATA_DIR: data,
             XDG_RUNTIME_DIR: join(root, 'run'),
             MOVE_LIVE: live,
-            MOVE_URL: `http://127.0.0.1:${(health.address() as AddressInfo).port}`,
+            MOVE_URL: url,
+            MOVE_HEALTHY_WAIT: '1',
             MOVE_OPEN_WAIT: limit === '1' ? '30' : '1',
             MOVE_LIMIT: limit,
           },
@@ -70,8 +73,10 @@ function box() {
     chmodSync(join(bin, 'cmp'), 0o755);
   };
   const shorten = () => void (limit = '1');
+  /** Citadel answers nobody, and its unit isn't active. */
+  const down = () => void (url = 'http://127.0.0.1:1');
   const dropins = () => readdirSync(join(root, 'run/systemd/user/claude-coordinator.service.d'));
-  return { root, data, there, run, shorten, breakCompare, dropins };
+  return { root, data, there, run, shorten, down, breakCompare, dropins };
 }
 const settings = (db: string) => {
   const d = new DatabaseSync(db, { readOnly: true });
@@ -93,6 +98,11 @@ test('moves the three databases, leaves links and the old files, and comes back 
   const [kept] = readdirSync(join(b.data, 'backups/before-move'));
   assert.deepEqual(real(join(b.data, 'backups/before-move', kept)), [true, true, true]);
   assert.deepEqual(b.dropins(), [], 'the extra step is gone from the service');
+
+  // Cut off between a database's link and its log's, and run again.
+  for (const s of ['-wal', '-shm']) rmSync(join(b.data, `state.db${s}`));
+  assert.equal((await b.run(b.there)).code, 0);
+  for (const s of ['-wal', '-shm']) assert.equal(readlinkSync(join(b.data, `state.db${s}`)), join(b.there, `state.db${s}`));
 
   const store = new Store(join(b.data, 'coordinator.db'));
   store.setSetting('since', 1);
@@ -144,6 +154,14 @@ test('the old files may go only once the live ones and a nightly backup made sin
   assert.equal(ok.code, 0, ok.out);
   assert.match(ok.out, /can go, once a person says so/);
 
+  // Rows gone from the live file: the sessions are what only the old one still has.
+  const s = new DatabaseSync(join(b.data, 'state.db'), { timeout: 30_000 });
+  s.exec('DELETE FROM claude_state');
+  s.close();
+  const emptied = await b.run('--check');
+  assert.equal(emptied.code, 1, emptied.out);
+  assert.match(emptied.out, /state\.db: claude_state had 30 rows and the live file has 0[^]*keep the old files/);
+
   // A table the live file lost, and a backup that is not whole.
   const d = new DatabaseSync(join(b.data, 'coordinator.db'), { timeout: 30_000 });
   d.exec('DROP TABLE settings');
@@ -154,6 +172,15 @@ test('the old files may go only once the live ones and a nightly backup made sin
   assert.match(bad.out, /coordinator\.db: the live file has no table settings/);
   assert.match(bad.out, /events\.db: the nightly file FAILS/);
   assert.match(bad.out, /keep the old files/);
+});
+
+test('the databases come back even when Citadel can no longer start', async () => {
+  const b = box();
+  assert.equal((await b.run(b.there)).code, 0);
+  b.down();
+  const back = await b.run('--back');
+  assert.match(back.out, /moved coordinator\.db events\.db state\.db[^]*Citadel hasn't answered yet/);
+  assert.deepEqual(real(b.data), [true, true, true]);
 });
 
 test('a database another process has open stays put', async () => {
@@ -229,7 +256,7 @@ test('the guards and the watchers follow the databases', async () => {
   const folder = { reads: { dirs: [drive], closed: [], git: [], trees: [] }, data, repo: null, own: [], tmp: '/tmp/t', configDir: '/c', sessions: '/s', pin: '/p' };
   assert.ok(commandBox(folder).closed.includes(there));
   const denies = credentialDenies('/home/u', '/home/u/.claude', data);
-  for (const f of [`${there}/state.db*`, `${data}/backups/before-move/*/state.db*`]) assert.ok(denies.includes(`Read(/${f})`), f);
+  for (const f of [`${there}/state.db*`, `${there}/before-move/*/state.db*`, `${there}/leftover-*/state.db*`, `${data}/backups/before-move/*/state.db*`]) assert.ok(denies.includes(`Read(/${f})`), f);
   assert.equal(moveToNoCow(join(data, 'coordinator.db'), hostOps).note, ON_ANOTHER_DRIVE);
   assert.ok(lstatSync(join(data, 'coordinator.db')).isSymbolicLink());
 

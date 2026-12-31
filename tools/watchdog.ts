@@ -3,10 +3,11 @@
 // Environment: DATA_DIR (Citadel's, default ~/.local/share/claude-coordinator), WATCHDOG_STATE (its
 // state file, default $STATE_DIRECTORY/state.json), WATCHDOG_MINUTES (default 10; Citadel itself: 2), CITADEL_SYSTEMCTL (a stand-in systemctl, for tests),
 // WATCHDOG_SYSTEM_STATE (the system timer's state file, for tests).
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { pathToFileURL } from 'node:url';
 import { loadVapidKeys, postPush, type PushMessage } from '../src/push.ts';
 import { readBackups, backupProblems } from '../src/backup-freshness.ts';
 import { mandateDevices } from '../src/mandate-push.ts';
@@ -32,7 +33,19 @@ if (!dry && env.STATE_DIRECTORY && stateFile !== systemState && Date.now() - (st
   process.exit(0);
 }
 
-const db = new DatabaseSync(join(dataDir, 'coordinator.db'), { readOnly: true });
+// With the databases' drive gone (#3186) Citadel is down, and last night's backup, on the data folder's own drive, still knows who to tell.
+// Immutable: a plain read-only open would leave a -wal and -shm beside the backup.
+const live = join(dataDir, 'coordinator.db');
+const kept = join(dataDir, 'backups');
+const backup =
+  existsSync(live) || !existsSync(kept)
+    ? undefined
+    : readdirSync(kept)
+        .filter((f) => /^coordinator-\d.*\.db$/.test(f))
+        .sort()
+        .at(-1);
+if (backup) console.log(`${live} isn't there: reading who to tell from ${backup}`);
+const db = new DatabaseSync(backup ? new URL(`${pathToFileURL(join(kept, backup))}?immutable=1`) : live, { readOnly: true });
 let prev: WatchState = {};
 try {
   prev = JSON.parse(readFileSync(stateFile, 'utf8'));

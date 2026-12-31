@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createECDH, randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingHttpHeaders, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
@@ -232,6 +232,16 @@ test('tools/watchdog.ts pushes the admins a readable message and saves its state
   await again({ PUSH_SUBJECT: 'mailto:ops@example.com' });
   assert.equal(sub(), 'mailto:ops@example.com');
   assert.equal(got.length, 3);
+
+  // The databases' drive is gone, and Citadel with it (#3186): last night's backup still knows who to tell.
+  const backup = join(dir, 'backups', 'coordinator-2026-11-20.db');
+  store.db.exec(`VACUUM INTO '${backup}'`);
+  store.db.close();
+  for (const s of ['', '-wal', '-shm']) rmSync(join(dir, `coordinator.db${s}`), { force: true });
+  symlinkSync(join(dir, 'no-such-drive/coordinator.db'), join(dir, 'coordinator.db'));
+  assert.match(await again(), /reading who to tell from coordinator-2026-11-20\.db[^]*Pushing to Cara/);
+  assert.equal(got.length, 4);
+  assert.deepEqual(readdirSync(join(dir, 'backups')).sort(), ['coordinator-2026-11-19.db', 'coordinator-2026-11-20.db'], 'nothing left beside it');
 });
 
 test('tools/watchdog.ts pushes once when the newest backup is a day old, and names what is missing', async () => {

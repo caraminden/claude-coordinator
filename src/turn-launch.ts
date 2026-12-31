@@ -528,7 +528,16 @@ export function credentialDenies(home: string, claudeConfig: string, dataDir: st
   // podman's storage and socket (#213) for every tool. If Claude Code's sandbox is ever turned on for
   // turns, those folders go in its filesystem denyRead list.
   const dbs = databaseFolder(dataDir);
-  const files = [join(home, '.claude/.credentials.json'), join(claudeConfig, '.credentials.json'), join(home, '.config/gh/hosts.yml'), join(dataDir, 'state.db*'), join(dataDir, 'backups/state-*'), join(dataDir, 'backups/before-move/*/state.db*'), join(dataDir, 'vapid.json'), ...(dbs ? [join(dbs, 'state.db*')] : [])];
+  const files = [
+    join(home, '.claude/.credentials.json'),
+    join(claudeConfig, '.credentials.json'),
+    join(home, '.config/gh/hosts.yml'),
+    join(dataDir, 'state.db*'),
+    join(dataDir, 'backups/state-*'),
+    join(dataDir, 'backups/before-move/*/state.db*'),
+    join(dataDir, 'vapid.json'),
+    ...(dbs ? ['state.db*', 'before-move/*/state.db*', 'leftover-*/state.db*'].map((f) => join(dbs, f)) : []),
+  ];
   // `//` makes the path absolute.
   return [...new Set(files)].map((f) => `Read(/${f})`);
 }

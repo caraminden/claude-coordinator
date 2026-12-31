@@ -58,6 +58,9 @@ copy() {
   [[ ! -s $from-wal ]] || die "$from was written to during the copy"
 }
 
+# Link $1's log and its index too: the checkpoint and warm-up workers open those by name (src/checkpoint.ts).
+logs() { local s; for s in -wal -shm; do ln -sfnT "$there/$1$s" "$DATA/$1$s"; done; }
+
 # The step inside the restart: $1 is the folder, or --back. Run plainly, never in an if or with ||, so set -e ends it at any failure.
 swap() {
   local back='' stamp aside n s todo=()
@@ -66,6 +69,9 @@ swap() {
   [[ -n $there ]] || die "the databases are not on another drive"
   stamp=$(date +%Y%m%d-%H%M%S)
   if [[ $back ]]; then aside=$there/before-move/$stamp; else aside=$DATA/backups/before-move/$stamp; fi
+
+  # A run cut off between a database's link and its log's leaves the log's out.
+  if [[ ! $back ]]; then for n in "${NAMES[@]}"; do [[ ! -L $DATA/$n ]] || logs "$n"; done; fi
 
   # Every copy first, so a failure in one moves none.
   for n in "${NAMES[@]}"; do
@@ -98,9 +104,7 @@ swap() {
       mv -T "$there/$n.moving" "$there/$n"
       ln -s "$there/$n" "$DATA/$n.moving"
       mv -fT "$DATA/$n.moving" "$DATA/$n"
-      # The log and its index too: the checkpoint and warm-up workers open those by name (src/checkpoint.ts).
-      ln -sfnT "$there/$n-wal" "$DATA/$n-wal"
-      ln -sfnT "$there/$n-shm" "$DATA/$n-shm"
+      logs "$n"
     fi
   done
   sync "$DATA" "$there" "$aside"
@@ -124,10 +128,11 @@ if [[ ${1-} == --swap ]]; then
   exit 0
 fi
 
-# May the old files go? Each old file, the live one and the first nightly backup made from the new place must be whole and hold
-# the same tables. The copies were compared byte for byte in the move, so a table with fewer rows since is the app's own deleting.
+# May the old files go? Each old file, the live one and the newest nightly backup made from the new place must be whole and hold
+# the same tables, with most of their rows: the app deletes some of its own, so a table that shrank is named, and one of 20 rows or
+# more that lost over half fails.
 check() {
-  local n old live night since f label bad='' was now table rows
+  local n old live night since f label bad='' shrank='' was now table rows
   there=$(linked)
   [[ -n $there ]] || die "the databases are in $DATA: nothing to check"
   curl -fsS --max-time 10 "$URL/api/health" >/dev/null || die "Citadel isn't answering"
@@ -147,13 +152,18 @@ check() {
       while IFS='|' read -r table rows; do
         f=$(awk -F'|' -v t="$table" '$1 == t { print $2 }' <<<"$now")
         if [[ -z $f ]]; then say "$n: the $label file has no table $table"; bad=1
-        elif ((f < rows)) && [[ $label != nightly || $table != contraption_turn_audit ]]; then say "$n: $table had $rows rows and the $label file has $f"; fi
+        elif ((f < rows)) && [[ $label != nightly || $table != contraption_turn_audit ]]; then # backup.sh leaves that one out
+          say "$n: $table had $rows rows and the $label file has $f"
+          shrank=1
+          ((rows < 20 || f * 2 >= rows)) || bad=1
+        fi
       done <<<"$was"
       say "$n: the $label file is whole ($(wc -l <<<"$now") tables, $(awk -F'|' '{ s += $2 } END { print s + 0 }' <<<"$now") rows)"
     done
   done
   [[ ! $bad ]] || die "keep the old files: not everything above passed"
   say "all three are whole in the old files, the live ones and a nightly backup made since. The old files in $DATA/backups/before-move can go, once a person says so."
+  [[ ! $shrank ]] || say "But some tables have fewer rows than in the old files (above): be sure Citadel deleted those itself."
 }
 # Behind the app's own reads: these go through whole files.
 calm() { nice ionice -c 3 sqlite3 -readonly -cmd ".timeout 30000" "$@"; }
@@ -198,6 +208,8 @@ mkdir -p "$deploys"
 exec 7>"$deploys/restart.lock"
 flock -n 7 || die "a deploy is restarting Citadel: try again in a few minutes"
 cut=$(curl -fsS --max-time 10 "$URL/api/health" | sed -n 's/.*"interruptible":\([0-9]*\).*/\1/p') || true
+# A Citadel that can't start has no turns to cut, and going back may be the way out.
+[[ $cut || $("$SYSTEMCTL" --user show -p ActiveState --value "$SERVICE") == active ]] || cut=0
 [[ $cut == 0 ]] || die "a restart would cut off ${cut:-an unknown number of} running turns: try again in a few minutes"
 
 self=$(realpath "$0")

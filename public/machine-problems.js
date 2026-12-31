@@ -90,8 +90,24 @@ export function takeProblems(next) {
 }
 
 /** Ask for the list again: the page's first draw, and after the stream was down. */
-export const loadProblems = () => api('api/machine-problems').then(takeProblems, () => {});
+export function loadProblems() {
+  const from = signedOut;
+  return api('api/machine-problems').then(
+    (next) => void (from === signedOut && takeProblems(next)),
+    () => {},
+  );
+}
 let asked = false;
+/** How many times this page was signed out: an answer asked for before the last isn't the next person's (#3202). */
+let signedOut = 0;
+
+/** Signing out: the next person asks for their own. Nothing is drawn here, as drawing the strip would ask again at once. */
+export function forgetProblems() {
+  signedOut++;
+  asked = false;
+  list = null;
+  for (const kept of [pressed, sending, fixed, opened, rounds, panels, hosts]) kept.clear();
+}
 
 /** A finished sign-in with another account to go starts that one's (Cara's pick: "Sign-in 1 of 2"). */
 function nextSignIn() {

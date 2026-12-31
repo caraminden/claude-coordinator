@@ -55,3 +55,9 @@ export function slowOpen(retry, drop) {
 }
 export let endSlowOpen = () => {};
 const SLOW_OPEN_MS = 6000;
+
+/** The page being opened is drawn, or given up: the old one's dimming goes. */
+export function undim() {
+  document.body.classList.remove('navigating');
+  document.getElementById('app')?.classList.remove('nav-dim');
+}

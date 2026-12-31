@@ -172,14 +172,15 @@ test('signing out forgets the kept chat, and what was asked, so the next person 
   await waitFor(page, "the page to ask for your computers' problems", `performance.getEntriesByType('resource').some((r) => r.name.endsWith('/api/machine-problems'))`);
   // Asked again here, so an answer has been through the keeping by the time the kept ones are read.
   assert.equal(await page.eval(`import(new URL('base.js', location.href)).then(async (m) => (await m.api('api/machine-problems'), 'api/machine-problems' in m.keptAnswers(${ticket.project_id}, ${ticket.id})))`), false);
-  // Answers still on their way at the sign-out, which come after it (#3202): a list, an open chat's news and a chat
-  // prefetched as its row is pointed at. Held from before that chat exists, as an idle page may prefetch it by itself.
+  // Answers still on their way at the sign-out, which come after it (#3202): a list, an open chat's news, your computers'
+  // problems and a chat being opened. Held from before that chat exists, as an idle page may prefetch it by itself.
   await page.eval(`(() => {
     const real = window.fetch;
     window.held = [];
     window.fetch = async (url, opts) => {
-      const res = await real(url, opts);
-      if (/api\\/projects$|\\/events/.test(String(url))) await new Promise((letGo) => window.held.push({ url: String(url), letGo }));
+      const problem = { id: 'p1', kind: 'off', machine: 'their-pc', what: 'Their PC is off', why: '', since: 0, exact: true, act: null };
+      const res = String(url).endsWith('api/machine-problems') ? new Response(JSON.stringify([problem])) : await real(url, opts);
+      if (/\\/events/.test(String(url)) || (window.late && /api\\/(projects|machine-problems)$/.test(String(url)))) await new Promise((letGo) => window.held.push({ url: String(url), letGo }));
       return res;
     };
   })()`);
@@ -187,16 +188,23 @@ test('signing out forgets the kept chat, and what was asked, so the next person 
   await until("the second chat's turn to end", async () => (await srv.call(`/api/tickets/${other.id}`)).data.ticket.status !== 'running');
   const row = `document.querySelector('a.thread-row[data-id="${other.id}"]')`;
   await waitFor(page, "the second chat's row", row);
-  await page.eval(`Promise.all([import(new URL('base.js', location.href)), import(new URL('core.js', location.href))]).then(([b, c]) => {
-    window.late = [b.api('api/projects'), c.loadEvents(${ticket.id})];
-    ${row}.dispatchEvent(new Event('pointerover', { bubbles: true }));
-    window.late.push(b.api('api/tickets/${other.id}/events')); // shares the prefetch's request, and has its answer just after it
+  const theirs = `import(new URL('machine-problems.js', location.href)).then((m) => m.problems().map((p) => p.machine))`;
+  await page.eval(`import(new URL('machine-problems.js', location.href)).then((m) => m.loadProblems())`);
+  assert.deepEqual(await page.eval(theirs), ['their-pc']);
+  await page.eval(`Promise.all(['base.js', 'core.js', 'machine-problems.js'].map((f) => import(new URL(f, location.href)))).then(([b, c, p]) => {
+    window.late = [];
+    window.late.push(b.api('api/projects'), c.loadEvents(${ticket.id}), p.loadProblems());
+    ${row}.click();
+    window.late.push(b.api('api/tickets/${other.id}/events')); // shares the chat's request, and has its answer just after it
   })`);
-  for (const path of ['api/projects', `api/tickets/${ticket.id}/events`, `api/tickets/${other.id}/events`]) await waitFor(page, `${path} to be held`, `window.held.some((x) => x.url.includes('${path}'))`);
+  for (const path of ['api/projects', 'api/machine-problems', `api/tickets/${ticket.id}/events`, `api/tickets/${other.id}/events`]) await waitFor(page, `${path} to be held`, `window.held.some((x) => x.url.includes('${path}'))`);
   await page.eval(`import(new URL('core.js', location.href)).then((m) => m.logout())`);
   assert.equal(await page.eval(`localStorage.getItem('cc-last-chat')`), null);
+  assert.deepEqual(await page.eval(theirs), [], "nor their computers' problems");
   await page.eval(`(window.held.forEach((x) => x.letGo()), Promise.all(window.late).then(() => undefined))`);
   assert.equal(await page.eval(asked), 0);
+  assert.deepEqual(await page.eval(theirs), []);
+  assert.deepEqual(await page.eval(`[!!document.getElementById('login-form'), document.querySelectorAll('.navigating, .nav-dim, .route-error').length]`), [true, 0], 'the sign-in form stays, not dimmed');
   const chats = `import(new URL('core.js', location.href)).then((m) => [${ticket.id}, ${other.id}].filter((id) => m.cachedEvents(id)))`;
   assert.deepEqual(await page.eval(chats), [], 'no chat of theirs is drawn for the next person');
 });

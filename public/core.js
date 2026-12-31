@@ -3,7 +3,7 @@
 import { accountLine, combineWindows } from './claudeusage.js';
 import { markCeiling } from './ai-use.js';
 import { reloadMoment, shouldReload } from './update-when.js';
-import { endSlowOpen, quietFor, reconnecting, slowOpen } from './connection.js';
+import { endSlowOpen, quietFor, reconnecting, slowOpen, undim } from './connection.js';
 import { placeNow, saveScroll, USER_SCROLL } from './chat-place.js';
 import { inMerged } from './mine.js';
 import { cutToKeep, openView, reloadQuietly, ago, api, baseName, fileExt, fileHref, fileKind, fileUrl, h, isLocalPath, jittered, keepChat, me, missedNews, newsArrived, replayKept, setAccount, setShowLogin, setView, shortPath, threadHref, threadLabel, view } from './base.js';
@@ -1176,8 +1176,7 @@ export async function route() {
   } finally {
     opened();
     if (seq === routeSeq) {
-      document.body.classList.remove('navigating');
-      document.getElementById('app')?.classList.remove('nav-dim');
+      undim();
       routedHash = hash;
       chatUncovered();
     }
@@ -1293,6 +1292,7 @@ function renderLogin() {
   stopCatchingUp();
   eventCache = new Map(); // here, so a sign-in that ran out forgets them as signing out does
   forgetSchemes();
+  routeSeq++, undim(); // a page still opening would be drawn over the form
   setView(null);
   hideRail();
   dropFrames();

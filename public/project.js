@@ -46,6 +46,7 @@ import * as help from './help.js';
 import { gloss } from './help-words.js';
 import { toast } from './ui/status.js';
 import { homeOverview, homePanel, refreshHome, startVisit } from './home.js';
+import { forgetProblems } from './machine-problems.js';
 import { tabs } from './ui/state.js';
 
 // The page modules the table of pages (settings-pages.js) names, by file name. A row's `page` is an export of its `module`.
@@ -529,6 +530,7 @@ function rememberScheme() {
 /** Signing out: the next person mustn't see this one's schemes drawn, even for a moment. */
 export function forgetSchemes() {
   schemeCache.clear();
+  forgetProblems();
 }
 
 /**

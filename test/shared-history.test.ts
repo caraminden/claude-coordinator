@@ -1,0 +1,165 @@
+// The shared folders' nightly history (#3189): tools/shared-history.ts, run last by deploy/backup.sh.
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { after, test } from 'node:test';
+import { backupProblems, readBackups } from '../src/backup-freshness.ts';
+import { Store } from '../src/db.ts';
+import { deleted, getFile, remove, saveAll, versions } from '../tools/shared-history.ts';
+
+const root = mkdtempSync(join(tmpdir(), 'shared-history-'));
+after(() => rmSync(root, { recursive: true, force: true })); // timing-ok: own temp dir
+const MON = Date.parse('2026-12-28T12:00:00Z'); // 04:00 Pacific
+const TUE = MON + 86_400_000;
+const WED = TUE + 86_400_000;
+
+function world() {
+  const data = mkdtempSync(join(root, 'data-'));
+  const folder = (id: number) => join(data, 'projects', String(id), 'shared', 'project');
+  const put = (id: number, path: string, body: string | Buffer) => {
+    mkdirSync(dirname(join(folder(id), path)), { recursive: true });
+    writeFileSync(join(folder(id), path), body);
+  };
+  const get = (path: string, on?: string, id = 1) => getFile(data, String(id), path, on).body.toString();
+  return { data, folder, put, get, repo: (id: number) => join(data, 'projects', String(id), 'shared-history.git') };
+}
+
+test('a file changed on two days reads as it was on each, and a second run the same day adds only what changed', () => {
+  const w = world();
+  w.put(1, 'notes/a "plan".md', 'monday');
+  w.put(1, 'same.txt', 'same');
+  w.put(2, 'b.py', 'print(1)');
+  assert.deepEqual(saveAll(w.data, MON), { schemes: 2, files: 3, bytes: 18, changed: 3, problems: [] });
+  assert.equal(saveAll(w.data, MON + 60_000).changed, 0, 'nothing changed: nothing written');
+  w.put(1, 'notes/a "plan".md', 'tuesday');
+  assert.equal(saveAll(w.data, TUE).changed, 1);
+  w.put(1, 'notes/a "plan".md', 'tuesday, later');
+  assert.equal(saveAll(w.data, TUE + 3_600_000).changed, 1);
+
+  assert.equal(w.get('notes/a "plan".md', '2026-12-28'), 'monday');
+  assert.equal(w.get('notes/a "plan".md', '2026-12-29'), 'tuesday, later');
+  assert.equal(w.get('same.txt', '2026-12-29'), 'same', 'a night it did not change on still has it');
+  assert.throws(() => w.get('same.txt', '2026-12-27'), /no same\.txt on or before 2026-12-27/);
+  assert.equal(versions(w.data, '1', 'notes/a "plan".md').match(/^2026-12-2/gm)?.length, 3);
+  assert.equal(statSync(w.repo(1)).mode & 0o777, 0o700);
+  assert.deepEqual(readdirSync(w.folder(1)).sort(), ['notes', 'same.txt'], 'nothing is added to the shared folder');
+});
+
+test('a deleted file comes back, and a scheme added later is covered by itself', () => {
+  const w = world();
+  w.put(1, 'gone.md', 'keep me');
+  w.put(1, 'thing', 'a file, then a folder');
+  saveAll(w.data, MON);
+  rmSync(join(w.folder(1), 'gone.md'));
+  rmSync(join(w.folder(1), 'thing'));
+  w.put(1, 'thing/inside.md', 'in');
+  w.put(7, 'first.md', 'new scheme');
+  assert.deepEqual(saveAll(w.data, TUE).problems, []);
+  assert.equal(w.get('gone.md'), 'keep me');
+  assert.equal(w.get('thing/inside.md'), 'in');
+  assert.equal(w.get('first.md', undefined, 7), 'new scheme');
+  assert.deepEqual(deleted(w.data, '1').sort(), ['2026-12-29  gone.md', '2026-12-29  thing']);
+});
+
+test('pictures, big files, caches, links and what Citadel promises to delete are left out', () => {
+  const w = world();
+  w.put(1, 'kept.jsonl', '{}');
+  w.put(1, 'notes/jobs/kept.md', 'only the top jobs/ expires');
+  w.put(1, 'picture.png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0]));
+  w.put(1, 'late-nul.bin', Buffer.concat([Buffer.alloc(9000, 'x'), Buffer.from([0])]));
+  w.put(1, 'latin.bin', Buffer.from([0xff, 0xfe, 0x41]));
+  w.put(1, 'big.json', 'x'.repeat(1024 * 1024 + 1));
+  for (const p of ['tool/node_modules/m/index.js', 'tool/__pycache__/x.txt', 'clone/.git/config', 'jobs/12/out.txt', '.replay/app/chat.jsonl']) w.put(1, p, 'x');
+  symlinkSync(join(w.folder(1), 'kept.jsonl'), join(w.folder(1), 'link.jsonl'));
+  assert.equal(saveAll(w.data, MON).files, 2);
+  assert.deepEqual(
+    execFileSync('git', ['--git-dir', w.repo(1), 'ls-tree', '-r', '--name-only', 'main'], { encoding: 'utf8' })
+      .trim()
+      .split('\n'),
+    ['kept.jsonl', 'notes/jobs/kept.md'],
+  );
+});
+
+test("what can't be read is named, keeps its last version, and doesn't stop the rest", { skip: process.getuid?.() === 0 && 'root reads everything' }, () => {
+  const w = world();
+  w.put(1, 'shut/a.md', 'a');
+  w.put(1, 'open.md', 'one');
+  w.put(2, 'b.md', 'b');
+  w.put(3, 'c.md', 'c');
+  saveAll(w.data, MON);
+  w.put(1, 'open.md', 'two');
+  w.put(3, 'c.md', 'c2');
+  chmodSync(join(w.folder(1), 'shut'), 0);
+  chmodSync(w.folder(2), 0);
+  try {
+    const n = saveAll(w.data, TUE);
+    assert.deepEqual(n.problems, ["scheme 1: can't read shut (EACCES)", "scheme 2: can't read its shared folder (EACCES)"]);
+    assert.equal(n.changed, 2);
+  } finally {
+    chmodSync(join(w.folder(1), 'shut'), 0o700);
+    chmodSync(w.folder(2), 0o700);
+  }
+  assert.equal(w.get('open.md'), 'two');
+  assert.equal(w.get('c.md', undefined, 3), 'c2');
+  assert.deepEqual([...deleted(w.data, '1'), ...deleted(w.data, '2')], [], 'not taken for deleted');
+  rmSync(w.repo(3), { recursive: true }); // timing-ok: own temp dir
+  writeFileSync(w.repo(3), 'not a repo');
+  const broken = saveAll(w.data, WED);
+  assert.equal(broken.schemes, 2);
+  assert.match(broken.problems.join(), /^scheme 3: /);
+});
+
+test('a removed file leaves no trace in any night, and the others keep theirs', () => {
+  const w = world();
+  w.put(1, 'token.txt', 'hunter2-secret');
+  w.put(1, 'note.md', 'one');
+  saveAll(w.data, MON);
+  w.put(1, 'token.txt', 'hunter3-secret');
+  w.put(1, 'note.md', 'two');
+  saveAll(w.data, TUE);
+  assert.throws(() => remove(w.data, '1', 'token.txt'), /still in the shared folder/);
+  rmSync(join(w.folder(1), 'token.txt'));
+  saveAll(w.data, WED);
+  remove(w.data, '1', 'token.txt');
+  assert.throws(() => w.get('token.txt'), /no token\.txt/);
+  const objects = execFileSync('git', ['--git-dir', w.repo(1), 'cat-file', '--batch-all-objects', '--batch'], { encoding: 'utf8' });
+  assert.match(objects, /^two$/m);
+  assert.doesNotMatch(objects, /secret|token/);
+  assert.equal(w.get('note.md', '2026-12-28'), 'one');
+  assert.equal(statSync(w.repo(1)).mode & 0o777, 0o700);
+  assert.deepEqual(readdirSync(dirname(w.repo(1))).sort(), ['shared', 'shared-history.git']);
+  w.put(1, 'note.md', 'three');
+  assert.equal(saveAll(w.data, WED + 60_000).changed, 1, 'and the next night saves on top');
+});
+
+test('the nightly backup saves it, and a night that failed, stopped part-way or never came is a backup problem', async () => {
+  const w = world();
+  w.put(1, 'a.md', 'a');
+  const store = new Store(join(w.data, 'coordinator.db'));
+  const project = store.createProject('Demo', null);
+  store.createTicket({ project_id: project.id, title: 't', permission_mode: 'default', created_by: 't' });
+  store.db.close();
+  const problems = async (now = Date.now()) => backupProblems(await readBackups(w.data, w.data, [], now), now).filter((p) => p.includes('shared folder history'));
+  const backup = (more: NodeJS.ProcessEnv = {}) => spawnSync(join(import.meta.dirname, '..', 'deploy', 'backup.sh'), { env: { ...process.env, ...more, DATA_DIR: w.data, APPS_DATA: join(w.data, 'apps'), KEY_DIR: join(w.data, 'keys') }, encoding: 'utf8' });
+
+  assert.deepEqual(await problems(), [], 'before its first run there is nothing to miss');
+  const good = backup();
+  assert.equal(good.status, 0, good.stderr);
+  assert.match(good.stdout, /Shared folder history: 1 files, 0\.0 MB across 1 schemes, 1 changed/);
+  assert.deepEqual(await problems(), []);
+  assert.deepEqual(await problems(Date.now() + 30 * 3_600_000), ['the shared folder history was last saved 30 h ago']);
+
+  // Node told to load a file that isn't there dies before the tool runs, as a killed run would: the database backup still passes.
+  const cut = backup({ NODE_OPTIONS: `--import=${join(w.data, 'missing.mjs')}` });
+  assert.equal(cut.status, 0, cut.stderr);
+  assert.deepEqual(await problems(), ['the shared folder history had a problem: the last run did not finish']);
+
+  rmSync(w.repo(1), { recursive: true }); // timing-ok: own temp dir
+  writeFileSync(w.repo(1), 'not a repo');
+  assert.equal(backup().status, 0, "a failed history never fails the night's database backup");
+  assert.match((await problems()).join(), /had a problem: scheme 1: /);
+  assert.ok(existsSync(join(w.data, 'offbox', 'SHA256SUMS')));
+  assert.ok(!readFileSync(join(w.data, 'offbox', 'SHA256SUMS'), 'utf8').includes('shared-history'), 'it stays on this box');
+});

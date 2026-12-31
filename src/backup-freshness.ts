@@ -1,10 +1,11 @@
 // Backup freshness (#1142): one reading of the nightly backups, for the Status page's line and the watchdog's push.
 // Reads files only and changes no backup: the newest database backup (deploy/backup.sh) and its size, when the desktop
 // last pulled the off-box copy (deploy/offbox-serve.sh touches offbox/.pulled), when that set was last made (offbox.sh
-// renames SHA256SUMS into place only once every step before it passed), and which apps wrote a dated folder
+// renames SHA256SUMS into place only once every step before it passed), how the shared folders' history went
+// (tools/shared-history.ts), and which apps wrote a dated folder
 // under their own DATA_DIR/backups/<day>/ (the #828 convention, before 04:00 PST).
 import type { Dirent } from 'node:fs';
-import { lstat, readdir, stat } from 'node:fs/promises';
+import { lstat, readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pacificDay } from './pacific.ts';
 
@@ -28,6 +29,8 @@ export interface BackupInfo {
   pulledAt: number | null;
   /** When the off-box set was last made (SHA256SUMS); null: off-box isn't set up here. */
   setAt: number | null;
+  /** The shared folders' history (tools/shared-history.ts): its last run and what went wrong in it. Null: it never ran. */
+  history: { at: number; problems: string[] } | null;
   apps: AppBackup[];
 }
 
@@ -101,6 +104,16 @@ export async function appBackup(appData: string, now: number): Promise<{ day: st
   return { day, ok: !!day && day >= pacificDay(now - 30 * HOUR), ...(empty ? { empty: true } : {}) };
 }
 
+async function readHistory(file: string): Promise<BackupInfo['history']> {
+  try {
+    const at = (await stat(file)).mtimeMs;
+    const { problems } = JSON.parse(await readFile(file, 'utf8')) as { problems: string[] };
+    return { at, problems };
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? null : { at: 0, problems: ["its record can't be read"] };
+  }
+}
+
 export async function readBackups(dataDir: string, home: string, apps: { name: string; title: string }[], now: number): Promise<BackupInfo> {
   const dir = join(dataDir, 'backups');
   const file = await newest(dir, /^coordinator-\d{4}-\d{2}-\d{2}\.db$/);
@@ -116,8 +129,8 @@ export async function readBackups(dataDir: string, home: string, apps: { name: s
       (s) => s.mtimeMs,
       () => null,
     );
-  const [pulledAt, setAt, rows] = await Promise.all([mtime('.pulled'), mtime('SHA256SUMS'), Promise.all(apps.map(async (a) => ({ name: a.name, title: a.title, ...(await appBackup(join(home, '.local/share', a.name), now)) })))]);
-  return { db, pulledAt, setAt, apps: rows };
+  const [pulledAt, setAt, history, rows] = await Promise.all([mtime('.pulled'), mtime('SHA256SUMS'), readHistory(join(dir, 'shared-history.json')), Promise.all(apps.map(async (a) => ({ name: a.name, title: a.title, ...(await appBackup(join(home, '.local/share', a.name), now)) })))]);
+  return { db, pulledAt, setAt, history, apps: rows };
 }
 
 /**
@@ -132,6 +145,10 @@ export function backupProblems(b: BackupInfo, now: number): string[] {
   if (b.setAt === null && b.pulledAt !== null) out.push('the off-box set is missing (no SHA256SUMS)');
   else if (b.setAt !== null && now - b.setAt > DB_STALE_H * HOUR) out.push(`the off-box set was last made ${Math.round((now - b.setAt) / HOUR)} h ago`);
   if (b.pulledAt !== null && now - b.pulledAt > PULL_STALE_H * HOUR) out.push(`the off-box copy was last pulled ${Math.round((now - b.pulledAt) / HOUR)} h ago`);
+  if (b.history?.problems.length) {
+    const [first, ...more] = b.history.problems;
+    out.push(`the shared folder history had a problem: ${first}${more.length ? ` (and ${more.length} more)` : ''}`);
+  } else if (b.history && now - b.history.at > DB_STALE_H * HOUR) out.push(`the shared folder history was last saved ${Math.round((now - b.history.at) / HOUR)} h ago`);
   for (const a of b.apps) {
     if (a.empty) out.push(`${a.title} has nothing to copy in its backup folders (files must sit directly in the day folder)`);
     else if (a.day && !a.ok) out.push(`${a.title} last wrote a backup on ${a.day}`);

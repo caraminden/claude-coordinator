@@ -1,0 +1,242 @@
+// Every scheme's shared folder, its text files saved each night (#3189): one bare git repo per scheme at
+// projects/<id>/shared-history.git, beside the shared folder and never in it. deploy/backup.sh runs `run`.
+//
+//   node tools/shared-history.ts run                                  save tonight's versions, every scheme
+//   node tools/shared-history.ts versions <scheme> <path>             the days a file changed
+//   node tools/shared-history.ts get <scheme> <path> [YYYY-MM-DD]     print it as it was that night (or last), deleted or not
+//   node tools/shared-history.ts deleted <scheme>                     files an earlier night has and the last one doesn't
+//   node tools/shared-history.ts remove <scheme> <path>               take a file or folder out of every night (a secret)
+//
+// <scheme> is the number in its address (/p/<id>), <path> is from the shared folder's top, days are Pacific.
+// Every night is kept, and nothing serves these repos.
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { isUtf8 } from 'node:buffer';
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { thrown } from '../src/thrown.ts';
+
+const MAX_FILE = 1024 * 1024;
+/** One scheme's changed text in one night: it is held in memory, and this much is a cache someone left there, not notes. */
+const MAX_NIGHT = 500 * 1024 * 1024;
+const REF = 'refs/heads/main';
+const CACHES = new Set(['.git', 'node_modules', '__pycache__', '.cache', '.venv', 'venv']);
+/** Top-level folders Citadel empties on a promise: people's kept app chats (src/replay-keep.ts, opt-outs too) and job results (src/machine-jobs.ts). */
+const EXPIRES = new Set(['.replay', 'jobs']);
+
+export interface Night {
+  files: number;
+  bytes: number;
+  /** Files written or deleted since the last save. */
+  changed: number;
+  problems: string[];
+}
+
+const schemeDir = (dataDir: string, id: string) => {
+  if (!/^\d+$/.test(id)) throw new Error(`"${id}" is not a scheme's number`);
+  return join(dataDir, 'projects', id);
+};
+const repoOf = (dataDir: string, id: string) => join(schemeDir(dataDir, id), 'shared-history.git');
+const git = (repo: string, args: string[], input?: Buffer): Buffer => execFileSync('git', ['--git-dir', repo, ...args], { input, maxBuffer: 2 ** 30, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, TZ: 'America/Los_Angeles', GIT_LITERAL_PATHSPECS: '1' } });
+
+/** A file's bytes when it is text of a size to keep, else null. Media is told by its first 8 KB, so it isn't read whole. */
+function text(path: string): Buffer | null {
+  if (statSync(path).size > MAX_FILE) return null;
+  const fd = openSync(path, 'r');
+  try {
+    const head = Buffer.alloc(8192);
+    if (head.subarray(0, readSync(fd, head, 0, head.length, 0)).includes(0)) return null;
+  } finally {
+    closeSync(fd);
+  }
+  const all = readFileSync(path);
+  return all.length <= MAX_FILE && !all.includes(0) && isUtf8(all) ? all : null;
+}
+
+/** Save one scheme's folder. Null when it has no shared folder and never had one saved. */
+function saveScheme(dataDir: string, id: string, now: number): Night | null {
+  const root = join(schemeDir(dataDir, id), 'shared', 'project');
+  const repo = repoOf(dataDir, id);
+  const night: Night = { files: 0, bytes: 0, changed: 0, problems: [] };
+  if (!existsSync(root)) {
+    if (!existsSync(repo)) return null;
+    night.problems.push(`scheme ${id}'s shared folder is gone`);
+    return night;
+  }
+  if (!existsSync(join(repo, 'HEAD'))) {
+    mkdirSync(repo, { recursive: true, mode: 0o700 });
+    git(repo, ['init', '--quiet', '--bare', '--initial-branch=main']);
+    git(repo, ['config', 'gc.autoDetach', 'false']); // systemd ends what outlives the backup
+  }
+
+  const has = spawnSync('git', ['--git-dir', repo, 'rev-parse', '--verify', '--quiet', REF]).status === 0;
+  const before = new Map<string, string>(); // path -> blob id
+  if (has)
+    for (const row of git(repo, ['ls-tree', '-r', '-z', REF]).toString().split('\0')) {
+      const tab = row.indexOf('\t');
+      if (tab > 0) before.set(row.slice(tab + 1), row.slice(0, tab).split(' ')[2]);
+    }
+
+  const seen = new Set<string>();
+  const unread: string[] = []; // what couldn't be read keeps its last saved version: it isn't deleted
+  const stream: Buffer[] = [];
+  let size = 0;
+  const quoted = (p: string) => `"${p.replace(/["\\]/g, '\\$&').replaceAll('\n', '\\n')}"`;
+  const failed = (rel: string, err: unknown) => {
+    const { code, message } = thrown(err);
+    if (code === 'ENOENT') return; // deleted since the listing
+    unread.push(rel);
+    night.problems.push(`scheme ${id}: can't read ${rel || 'its shared folder'} (${code ?? message})`);
+  };
+  const walk = (rel: string) => {
+    let entries;
+    try {
+      entries = readdirSync(join(root, rel), { withFileTypes: true });
+    } catch (err) {
+      return failed(rel, err);
+    }
+    for (const e of entries) {
+      const path = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) {
+        if (!CACHES.has(e.name) && !(rel === '' && EXPIRES.has(e.name))) walk(path);
+        continue;
+      }
+      if (!e.isFile()) continue; // a link's target is kept where it lives
+      let body: Buffer | null;
+      try {
+        body = text(join(root, path));
+      } catch (err) {
+        failed(path, err);
+        continue;
+      }
+      if (!body) continue;
+      seen.add(path);
+      night.files++;
+      night.bytes += body.length;
+      if (before.get(path) === createHash('sha1').update(`blob ${body.length}\0`).update(body).digest('hex')) continue;
+      size += body.length;
+      if (size > MAX_NIGHT) throw new Error('over 500 MB of changed text in one night: look for a cache or raw output left there');
+      night.changed++;
+      stream.push(Buffer.from(`M 100644 inline ${quoted(path)}\ndata ${body.length}\n`), body, Buffer.from('\n'));
+    }
+  };
+  walk('');
+
+  const gone = [...before.keys()].filter((p) => !seen.has(p) && !unread.some((u) => u === '' || p === u || p.startsWith(`${u}/`)));
+  night.changed += gone.length;
+  if (!night.changed) return night;
+  const message = `${night.files} files`;
+  const head = `commit ${REF}\ncommitter Citadel <citadel@localhost> ${Math.floor(now / 1000)} +0000\ndata ${message.length}\n${message}\n${has ? `from ${REF}^0\n` : ''}`;
+  // Deletions first: a file can have become a folder of the same name.
+  git(repo, ['fast-import', '--quiet', '--date-format=raw'], Buffer.concat([Buffer.from(head + gone.map((p) => `D ${quoted(p)}\n`).join('')), ...stream, Buffer.from('\n')]));
+  git(repo, ['gc', '--auto', '--quiet']);
+  return night;
+}
+
+/** Save every scheme's folder; one that fails is named in `problems` and the rest are still saved. */
+export function saveAll(dataDir: string, now = Date.now()): Night & { schemes: number } {
+  const all = { schemes: 0, files: 0, bytes: 0, changed: 0, problems: [] as string[] };
+  const projects = join(dataDir, 'projects');
+  for (const id of existsSync(projects) ? readdirSync(projects).filter((n) => /^\d+$/.test(n)) : []) {
+    try {
+      const n = saveScheme(dataDir, id, now);
+      if (!n) continue;
+      all.schemes++;
+      all.files += n.files;
+      all.bytes += n.bytes;
+      all.changed += n.changed;
+      all.problems.push(...n.problems);
+    } catch (err) {
+      all.problems.push(`scheme ${id}: ${thrown(err).message?.trim()}`);
+    }
+  }
+  return all;
+}
+
+const day = (s: string) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) throw new Error(`"${s}" is not a day like 2026-12-30`);
+  return s;
+};
+
+/** A file as the last save on or before `on` had it; one deleted by then comes back as it last was. */
+export function getFile(dataDir: string, id: string, path: string, on?: string): { savedOn: string; body: Buffer } {
+  const repo = repoOf(dataDir, id);
+  const until = on ? [`--before=${day(on)} 23:59:59`] : [];
+  const [commit, savedOn] = git(repo, ['log', '-1', '--diff-filter=AMT', '--format=%H %cd', '--date=format-local:%Y-%m-%d', ...until, REF, '--', path])
+    .toString()
+    .trim()
+    .split(' ');
+  if (!commit) throw new Error(`scheme ${id}'s history has no ${path}${on ? ` on or before ${on}` : ''}`);
+  return { savedOn, body: git(repo, ['cat-file', 'blob', `${commit}:${path}`]) };
+}
+
+/** The days a file changed, newest first, each with what happened (A added, M changed, D deleted). */
+export const versions = (dataDir: string, id: string, path: string): string => git(repoOf(dataDir, id), ['log', '--format=%cd', '--date=format-local:%Y-%m-%d %H:%M', '--name-status', REF, '--', path]).toString().replaceAll('\n\n', '\n');
+
+/** Files the history has and the last save didn't, with the night each was first found gone. */
+export function deleted(dataDir: string, id: string): string[] {
+  const repo = repoOf(dataDir, id);
+  const still = new Set(git(repo, ['ls-tree', '-r', '-z', '--name-only', REF]).toString().split('\0'));
+  const out = new Map<string, string>();
+  let on = '';
+  // Each commit is `\x01<day>\0`, then (after a newline) its deleted paths, each ended by \0.
+  for (const part of git(repo, ['log', '-z', '--diff-filter=D', '--name-only', '--format=%x01%cd', '--date=format-local:%Y-%m-%d', REF]).toString().split('\0')) {
+    const p = part.replace(/^\n/, '');
+    if (p.startsWith('\x01')) on = p.slice(1).trim();
+    else if (p && !still.has(p) && !out.has(p)) out.set(p, on);
+  }
+  return [...out].map(([p, d]) => `${d}  ${p}`);
+}
+
+/** Take a file or folder out of every night: the repo is written again without it, so no trace of it stays in the old one. */
+export function remove(dataDir: string, id: string, path: string): void {
+  const repo = repoOf(dataDir, id);
+  if (!git(repo, ['log', '-1', '--format=%H', REF, '--', path]).length) throw new Error(`scheme ${id}'s history has no ${path}`);
+  if (existsSync(join(schemeDir(dataDir, id), 'shared', 'project', path))) throw new Error(`${path} is still in the shared folder, so tonight would save it again: delete it there first`);
+  const fresh = `${repo}.new`;
+  rmSync(fresh, { recursive: true, force: true });
+  mkdirSync(fresh, { mode: 0o700 });
+  git(fresh, ['init', '--quiet', '--bare', '--initial-branch=main']);
+  git(fresh, ['config', 'gc.autoDetach', 'false']);
+  const kept = execFileSync('git', ['--git-dir', repo, 'fast-export', REF, '--', ':/', `:(exclude,literal)${path}`], { maxBuffer: 2 ** 31 - 1 });
+  git(fresh, ['fast-import', '--quiet'], kept);
+  rmSync(`${repo}.old`, { recursive: true, force: true });
+  renameSync(repo, `${repo}.old`);
+  renameSync(fresh, repo);
+  rmSync(`${repo}.old`, { recursive: true });
+}
+
+if (import.meta.main) {
+  process.umask(0o077);
+  const dataDir = process.env.DATA_DIR || join(homedir(), '.local/share/claude-coordinator');
+  const [cmd, id = '', path = '', on] = process.argv.slice(2);
+  try {
+    if (cmd === 'run') {
+      const all = saveAll(dataDir);
+      // Read by src/backup-freshness.ts. Renamed into place, so it is never read half-written.
+      const record = join(dataDir, 'backups', 'shared-history.json');
+      mkdirSync(join(dataDir, 'backups'), { recursive: true, mode: 0o700 });
+      writeFileSync(`${record}.tmp`, JSON.stringify(all));
+      renameSync(`${record}.tmp`, record);
+      console.log(`Shared folder history: ${all.files} files, ${(all.bytes / 1e6).toFixed(1)} MB across ${all.schemes} schemes, ${all.changed} changed since the last save`);
+      for (const p of all.problems) console.error(`Shared folder history: ${p}`);
+      if (all.problems.length) process.exitCode = 1;
+    } else if (cmd === 'versions' && path) process.stdout.write(versions(dataDir, id, path));
+    else if (cmd === 'get' && path) {
+      const f = getFile(dataDir, id, path, on);
+      console.error(`${path} as saved on ${f.savedOn}`);
+      process.stdout.write(f.body);
+    } else if (cmd === 'deleted' && id) console.log(deleted(dataDir, id).join('\n'));
+    else if (cmd === 'remove' && path) {
+      remove(dataDir, id, path);
+      console.log(`${path} is out of scheme ${id}'s history`);
+    } else {
+      console.error('Usage: node tools/shared-history.ts run | versions <scheme> <path> | get <scheme> <path> [YYYY-MM-DD] | deleted <scheme> | remove <scheme> <path>');
+      process.exitCode = 2;
+    }
+  } catch (err) {
+    console.error(thrown(err).message);
+    process.exitCode = 1;
+  }
+}

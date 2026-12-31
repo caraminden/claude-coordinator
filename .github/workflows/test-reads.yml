@@ -1,0 +1,42 @@
+# What each test file really reaches (#3209): tools/test-reads.ts runs every one under V8's coverage and notes what it
+# reads, for the quick test pick (tools/affected.ts). It judges nothing: a red test is recorded as far as it got.
+name: test reads
+on:
+  push:
+    branches: ['test-reads/**']
+permissions:
+  contents: read
+concurrency:
+  group: test-reads
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] # half the account's slots, so a ship's shards still find room
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - run: git checkout -q --detach && git branch -f main HEAD
+      - run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo loginctl enable-linger "$(id -un)"
+          for _ in $(seq 50); do [ -S "/run/user/$(id -u)/bus" ] && break; sleep 0.2; done
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >>"$GITHUB_ENV"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: ./.github/actions/ci-tools
+        with:
+          cache: restore
+      - run: tools/citadel-node tools/test-reads.ts record "$RUNNER_TEMP/reach.jsonl" "${{ matrix.part }}/10"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: reach-${{ matrix.part }}
+          path: ${{ runner.temp }}/reach.jsonl
+          retention-days: 1

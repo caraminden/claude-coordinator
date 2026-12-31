@@ -2,7 +2,7 @@
 // protocol on a pipe as tools/boot-check.ts does: no dependency, no port to clash with anyone's.
 // Uses Playwright's chrome-headless-shell from $PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright; `chromium()` is null without one.
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
@@ -53,6 +53,7 @@ export async function launch(bin: string, args: string[] = []): Promise<Browser>
   let next = 0;
   const pending = new Map<number, { ok: (v: any) => void; no: (e: Error) => void }>();
   let gone: Error | null = null;
+  const covered: string[] = [];
   chrome.once('exit', (code) => {
     gone = new Error(`Chromium exited (code ${code}):\n${log.slice(-2000)}`);
     for (const p of pending.values()) p.no(gone);
@@ -86,6 +87,12 @@ export async function launch(bin: string, args: string[] = []): Promise<Browser>
       const s = (method: string, params: object = {}) => send(method, params, sessionId);
       await s('Runtime.enable');
       await s('Page.enable');
+      if (process.env.CITADEL_READS_DIR) {
+        // Which of public/'s functions this page runs, for the quick test pick (tools/test-reads.ts, #3209).
+        await s('Profiler.enable');
+        await s('Profiler.startPreciseCoverage', { callCount: true, detailed: false });
+        covered.push(sessionId);
+      }
       // A page lists only its first 250 requests, and the app makes about that many opening: the next one to finish, which a
       // test may be looking for, was silently left out (#3202).
       await s('Page.addScriptToEvaluateOnNewDocument', { source: 'performance.setResourceTimingBufferSize(100_000)' });
@@ -120,6 +127,10 @@ export async function launch(bin: string, args: string[] = []): Promise<Browser>
       };
     },
     async close() {
+      for (const [i, id] of covered.entries()) {
+        const cov = await send('Profiler.takePreciseCoverage', {}, id).catch(() => null); // a page the test closed itself
+        if (cov) writeFileSync(join(process.env.CITADEL_READS_DIR!, 'cov', `page-${chrome.pid}-${i}.json`), JSON.stringify(cov));
+      }
       if (chrome.exitCode === null && chrome.signalCode === null) {
         chrome.kill();
         await new Promise((r) => chrome.once('exit', r));

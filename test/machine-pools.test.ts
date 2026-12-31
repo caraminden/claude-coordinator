@@ -177,6 +177,20 @@ test('each reason a turn can never run there', () => {
   assert.deepEqual(why(), { why: 'that computer was removed', never: true });
 });
 
+test('a failed Set up or self-test is the reason given for a PC lent to the scheme, with its fix (#3188)', () => {
+  const why = () => t.pools.refuses(t.m.id, { project_id: t.project.id }, t.josh.id)?.why ?? null;
+  const save = (run: object) => t.store.writeMachineRoles(t.m.id, (roles) => roles.map((r) => (r.role === 'turns' ? { ...r, setup: { run: { role: 'turns', steps: [], ...run } } } : r)));
+  const said = "its Minion turns set-up failed (No image): press Set up again under Minion turns on that computer's card, on the Machines page";
+  save({ done: 1, ok: false, why: 'No image' });
+  assert.equal(why(), said);
+  save({ done: null, ok: null, why: null, failed_before: 'No image' });
+  assert.equal(why(), said, 'still so while it is tried again');
+  save({ done: 1, ok: false, why: 'A check failed: its line says why.', steps: [{ text: 'Self-test: A container runs: podman is missing', state: 'fail' }] });
+  assert.match(why()!, /podman is missing/);
+  t.store.setMachineRole(t.m.id, 'turns', { on: true, projects: [] });
+  assert.equal(why(), 'it is not lent to this scheme');
+});
+
 test('a scheme whose repo pins its tools with mise runs its turns only where the worker said it has mise (#2456)', () => {
   // Peek #1038, 2026-11-29: its turn went to a laptop with no mise, and its checks and pre-push failed ("mise: command not found").
   // Since machine needs (N1), mise is the scheme's found need, and an agent that says only `mise` still counts for it.

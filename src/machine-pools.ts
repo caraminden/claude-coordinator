@@ -2,12 +2,13 @@
 // a turn may run there. The line that starts turns (src/turn-line.ts) asks this; nothing here starts one. A machine runs
 // only its owner's turns (Josh, 2026-11-25, "owner's turns only"), in schemes it is lent to, and starts none while a ship's
 // tests run on that computer. Its size stays under its owner's cap, which its agent holds too.
-import { lendsRole } from './access.ts';
+import { lendsRole, ownerAsked } from './access.ts';
 import type { Machine, Store, Ticket } from './db.ts';
 import { sameClaude, type WorkerInfo } from './machine-turn.ts';
 import { pacificStamp } from './pacific.ts';
 import { type Has, lacks } from './machine-needs.ts';
 import type { PressureReading } from './pressure.ts';
+import { reasonOf, storedRun, turnsFailure } from './role-setup.ts';
 import type { PoolBox } from './turn-limits.ts';
 import type { RetryKind } from './turn-outcome.ts';
 
@@ -66,7 +67,7 @@ const EXPIRED = 'worker-expired';
 const SAME_FAILURE_MS = 5000;
 
 export interface MachinePoolsDeps {
-  store: Pick<Store, 'listMachines' | 'getMachine' | 'getProject' | 'getUser' | 'getSetting' | 'setSetting' | 'machineGranted' | 'roleGrants' | 'canSee'>;
+  store: Pick<Store, 'listMachines' | 'getMachine' | 'getProject' | 'getUser' | 'getSetting' | 'setSetting' | 'machineGranted' | 'roleGrants' | 'roleTicked' | 'canSee'>;
   online: (machineId: number) => boolean;
   /** Its owner's Minion turns switch. */
   lends: (m: Machine) => boolean;
@@ -296,7 +297,13 @@ export class MachinePools {
     if (!this.d.lends(m)) return never(`${owner} has switched Minion turns off there`);
     if (person !== m.owner_id) return never(`it runs only ${owner}'s turns, and this one is ${person === null ? 'nobody' : (this.d.store.getUser(person)?.name ?? 'someone else')}'s`);
     const project = this.d.store.getProject(ticket.project_id);
-    if (!project || !lendsRole(this.d.store as Store, m, 'turns', project, [m.owner_id ?? -1])) return never('it is not lent to this scheme');
+    if (!project || !lendsRole(this.d.store as Store, m, 'turns', project, [m.owner_id ?? -1])) {
+      // Lent, and a failed Set up or self-test is what keeps turns off (machine-roles.ts setupFailed).
+      const run = project && this.d.store.roleTicked(m.id, 'turns', project.id) && ownerAsked(this.d.store as Store, m.owner_id, [m.owner_id ?? -1], project.id) ? storedRun(this.d.store as Store, m.id, 'turns') : null;
+      const failure = turnsFailure(run);
+      if (run && failure) return never(`its Minion turns set-up failed (${reasonOf(run, failure).why}): press Set up again under Minion turns on that computer's card, on the Machines page`);
+      return never('it is not lent to this scheme');
+    }
     const info = this.d.info(m.id);
     // What its minion needs there (machine needs, N1; #2456's mise for a repo pinning its tools with mise among them).
     const need = this.d.needs ? this.d.needs(ticket) : [];

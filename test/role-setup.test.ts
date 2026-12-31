@@ -289,6 +289,44 @@ test('Minion turns on Windows: the agent installs it; no worker in time fails', 
   assert.match(t.run('turns')!.why!, /No worker came up/);
 });
 
+test("Minion turns' Set up waits while a ship's tests, or another self-test, run on the PC, then tests itself, holding no other role's set-up back (#3188)", () => {
+  const t = world({ os: 'windows' });
+  const scheme = t.store.createProject('Delve', null, t.josh.id);
+  t.store.setMachineRole(t.machine().id, 'turns', { on: true, projects: [scheme.id] });
+  let ships = true;
+  t.deps.ships = () => ships;
+  const run = t.setups.start(t.machine(), 'turns', 'setup', t.josh);
+  t.setups.heard(t.machine(), { id: run.id, done: { ok: true } });
+  t.w.here = true;
+  // Ship after ship: longer than the wait for a worker.
+  for (let i = 0; i < 3; i++) t.tick(WORKER_WAIT_MS);
+  const waiting = t.run('turns')!;
+  assert.deepEqual([waiting.id, waiting.done, waiting.why], [run.id, null, null]);
+  assert.deepEqual(waiting.steps, [
+    { text: 'The worker connected to Citadel', state: 'ok' },
+    { text: "Waiting for a ship's tests on that PC to end; the self-test starts by itself then", state: 'running' },
+  ]);
+  t.setups.start(t.machine(), 'screen', 'setup', t.josh);
+  assert.equal(t.run('screen')!.done, null, 'another role sets up meanwhile');
+  // Its worker drops for a while: the same run goes on once it is back, and no second one starts beside it.
+  t.w.here = false;
+  t.tick(5000);
+  t.setups.heard(t.machine(), { id: t.run('screen')!.id, done: { ok: true } });
+  assert.throws(() => t.setups.start(t.machine(), 'turns', 'setup', t.josh), /Minion turns Set up is still running/);
+  t.w.here = true;
+  t.w.testing = true;
+  ships = false;
+  t.tick(5000);
+  assert.equal(t.run('turns')!.steps.at(-1)!.text, 'Waiting for the self-test already running there to end; this one starts by itself then');
+  t.w.testing = false;
+  t.tick(5000);
+  assert.equal(t.w.test?.id, 'tst', 'the self-test started by itself');
+  t.w.test = { ...t.w.test!, done: 1, ok: true };
+  t.tick(5000);
+  const end = t.run('turns')!;
+  assert.deepEqual([end.id, end.ok, end.steps.map((s) => s.state)], [run.id, true, ['ok', 'ok', 'ok', 'ok']]);
+});
+
 test('a long Windows install still gets its whole wait for the worker, counted from when it finished', () => {
   const t = world({ os: 'windows' });
   const run = t.setups.start(t.machine(), 'turns', 'setup', t.josh);

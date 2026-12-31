@@ -199,7 +199,7 @@ export class RoleSetups {
   private d: RoleSetupDeps;
   /** The run going on each machine: its agent does one at a time. */
   private active = new Map<number, Active>();
-  /** Minion turns' self-test on each machine: the worker's program runs it, so it goes beside another role's run, whose wait may be 30 minutes. */
+  /** Minion turns' self-test on each machine, or its Set up waiting to start one: the worker's program runs it, so it goes beside another role's run, whose wait may be 30 minutes. */
   private selfTests = new Map<number, Active>();
   /** The roles still to set up again on each machine after its restart (F8's paste at sign-in), one at a time. */
   private resumes = new Map<number, SetupRole[]>();
@@ -261,7 +261,7 @@ export class RoleSetups {
     const testing = turnsRun();
     if (testing?.phase === 'test') this.mirror(testing, machine);
     const alone = role === 'turns' && !!this.d.workers?.here(machine.id);
-    const going = alone ? turnsRun() : this.active.get(machine.id);
+    const going = alone ? turnsRun() : ((role === 'turns' ? turnsRun() : undefined) ?? this.active.get(machine.id));
     if (going) throw new HttpError(409, `${ROLE_NAMES[going.run.role]} ${going.run.kind === 'setup' ? 'Set up' : 'test'} is still running on ${machine.name}: one at a time`);
     const report = storedReport(machine);
     const fresh = (report?.agent ?? 0) >= SETUP_AGENT;
@@ -424,8 +424,15 @@ export class RoleSetups {
   /** T5's own refusals (routes/machines.ts self-test), so Set up and the old button agree. */
   private canTest(machine: Machine) {
     if (!this.d.lendsWorker(machine)) throw new HttpError(409, `Minion turns are off for ${machine.name}: switch them on, then press it again`);
-    if (this.d.ships(machine.id)) throw new HttpError(409, "A ship's tests are running on that PC: run it once they end");
-    if (this.d.workers?.testing(machine.id)) throw new HttpError(409, 'Its self-test is already running');
+    const wait = this.testWait(machine.id);
+    if (wait) throw new HttpError(409, wait.refusal);
+  }
+
+  /** What a self-test there waits for, which ends by itself: a press is refused meanwhile, a Set up's own test waits. */
+  private testWait(machineId: number): { refusal: string; step: string } | null {
+    if (this.d.ships(machineId)) return { refusal: "A ship's tests are running on that PC: run it once they end", step: "Waiting for a ship's tests on that PC to end; the self-test starts by itself then" };
+    if (this.d.workers?.testing(machineId)) return { refusal: 'Its self-test is already running', step: 'Waiting for the self-test already running there to end; this one starts by itself then' };
+    return null;
   }
 
   /** Tools: nothing to install; its test is check_machine, the way a turn would use it. */
@@ -557,11 +564,21 @@ export class RoleSetups {
       else if (a.phase === 'agent' && now - a.heard > QUIET_MS) this.finish(a, false, `${machine.name}'s agent said nothing for ${QUIET_MS / 60_000} minutes`);
       else if (a.phase === 'worker') {
         if (this.d.workers?.here(a.machineId)) {
+          const wait = this.d.lendsWorker(machine) ? this.testWait(a.machineId) : null;
+          if (wait) a.heard = now; // a worker that drops meanwhile gets its whole wait again
+          if (wait && a.run.steps.at(-1)?.text === wait.step) continue;
           const at = a.run.steps.findIndex((s) => s.text.startsWith('The worker connects'));
           // Every step before it is done now: the install command (one to paste, or the agent's own) worked.
           a.run.steps = a.run.steps.map((s) => (s.state === 'running' ? { ...s, state: 'ok' } : s));
           if (at >= 0) this.step(a, at, { text: 'The worker connected to Citadel', state: 'ok' }, false);
           a.run.worker_install = false;
+          if (wait) {
+            // No limit: ships may follow one another, and beside the self-tests it holds up no other role's run.
+            if (this.active.get(a.machineId) === a) this.active.delete(a.machineId);
+            this.selfTests.set(a.machineId, a);
+            this.step(a, a.run.steps.length, { text: wait.step, state: 'running' });
+            continue;
+          }
           try {
             this.canTest(machine);
           } catch (err) {

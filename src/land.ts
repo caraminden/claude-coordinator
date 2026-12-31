@@ -15,6 +15,7 @@ import { existsSync, readFileSync, realpathSync, renameSync, statSync, writeFile
 import { access, link, mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import { faultPoint } from './fault-points.ts';
 import { HostJobs, moveAsideLater } from './host-job.ts';
 import { pacificStamp } from './pacific.ts';
@@ -30,6 +31,8 @@ export interface Landing {
 const MAX_OUTPUT = 64 * 1024;
 /** Finished landings' folders older than this go at the daily prune (server.ts). */
 const KEEP_MS = 14 * 24 * 3600_000;
+/** The compile caches a ship's tools leave in its TMPDIR (tools/citadel-node's, and Node's own): thousands of files each, unread once it ended. */
+const CACHES = ['citadel-node-cache', 'node-compile-cache'];
 /** How many of a minion's last tries keep their output (keep()). */
 const KEEP_TRIES = 5;
 /** Said when the wrapper ended without writing a code: its unit was stopped, or a restart cut off a child. */
@@ -356,6 +359,7 @@ export class Landings {
         if (this.settling.get(ticketId) === done) this.settling.delete(ticketId);
       });
     this.settling.set(ticketId, done);
+    void done.then(() => this.dropCaches([ticketId]));
     return done;
   }
 
@@ -519,6 +523,49 @@ export class Landings {
       } catch {
         // Still running, or never started: left alone.
       }
+    }
+    await this.dropCaches(); // the ones that ended before #3185, and any a settle missed
+  }
+
+  /** One drop at a time, so a sweep and a settle never put two deletes on the disk. */
+  private dropping: Promise<void> = Promise.resolve();
+
+  /**
+   * Delete the compile caches of ships that ended and aren't owed a report (#3185), keeping their log, exit code and
+   * the rest of tmp: `ids`, or every folder. A few folders at a time, in a process of its own at idle disk priority.
+   */
+  dropCaches(ids?: number[]): Promise<void> {
+    this.dropping = this.dropping.then(() => this.drop(ids)).catch((err) => console.error(`Dropping ended ships' caches failed: ${thrown(err).message ?? err}`));
+    return this.dropping;
+  }
+
+  private async drop(ids?: number[]) {
+    await this.scanned;
+    ids ??= (await readdir(this.root).catch(() => [])).filter((n) => /^\d+$/.test(n)).map(Number);
+    for (let i = 0; i < ids.length; i += 8) {
+      const found = await Promise.all(
+        ids.slice(i, i + 8).map(async (id) => {
+          const tmp = join(this.dir(id), 'tmp');
+          try {
+            await access(join(this.dir(id), 'code')); // no exit code: still running, or never started
+          } catch {
+            return [];
+          }
+          const there = await Promise.all(
+            CACHES.map((c) =>
+              access(join(tmp, c)).then(
+                () => join(tmp, c),
+                () => null,
+              ),
+            ),
+          );
+          return this.waiting.has(id) || this.launching.has(id) ? [] : there.filter((p) => p !== null);
+        }),
+      );
+      const paths = found.flat();
+      if (!paths.length) continue;
+      // A batch that fails (a leftover process still writing) is logged and left for the next sweep.
+      await promisify(execFile)('nice', ['-n', '19', 'ionice', '-c', '3', 'rm', '-rf', '--', ...paths], { timeout: 10 * 60_000 }).catch((err) => console.error(`Dropping ended ships' caches failed: ${err.message}`));
     }
   }
 }

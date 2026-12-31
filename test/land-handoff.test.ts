@@ -1859,6 +1859,31 @@ test("a last run's folder a restart left mid-delete is no hand-off, and the dail
   assert.deepEqual(readdirSync(dir), ['6']);
 });
 
+test("an ended ship's compile caches go once it is reported, its log and other scratch stay (#3185)", async () => {
+  const data = mkdtempSync(join(root, 'caches-'));
+  const dir = join(data, 'run', 'landings');
+  const kept = ['code', 'output.log', 'tmp/citadel-test.log'];
+  const caches = ['tmp/citadel-node-cache/a', 'tmp/node-compile-cache/b'];
+  const has = (id: string, files: string[]) => files.map((f) => existsSync(join(dir, id, f)));
+  for (const id of ['1', '2', '3']) {
+    for (const f of caches) mkdirSync(join(dir, id, f), { recursive: true });
+    for (const f of kept.slice(1)) writeFileSync(join(dir, id, f), 'x');
+    if (id !== '3') writeFileSync(join(dir, id, 'code'), '1'); // 3 is still running
+  }
+  writeFileSync(join(dir, '2', 'handoff.json'), '{}'); // 2 ended but isn't reported
+  const l = new Landings(data);
+  await l.prune(Date.now());
+  assert.deepEqual(has('1', caches), [false, false], 'ended and reported');
+  assert.deepEqual(has('1', kept), [true, true, true]);
+  assert.deepEqual(has('2', caches), [true, true], 'unreported');
+  assert.deepEqual(has('3', caches), [true, true], 'running');
+
+  await l.settled(2);
+  await l.dropCaches([]); // after the drop settled() queued
+  assert.deepEqual(has('2', caches), [false, false], 'reported now');
+  assert.deepEqual(has('2', kept), [true, true, true]);
+});
+
 test('a land settled while the start scans is not added back by the scan (#1463)', async () => {
   const data = mkdtempSync(join(root, 'scan-race-'));
   mkdirSync(join(data, 'run', 'landings', '8'), { recursive: true });

@@ -18,10 +18,10 @@ import { join } from 'node:path';
 import { thrown } from '../src/thrown.ts';
 
 const MAX_FILE = 1024 * 1024;
-/** One scheme's changed text in one night: it is held in memory, and this much is a cache someone left there, not notes. */
+/** One scheme's changed text in one night, as it is held in memory: the rest waits for the next night, and says so. */
 const MAX_NIGHT = 500 * 1024 * 1024;
 const REF = 'refs/heads/main';
-const CACHES = new Set(['.git', 'node_modules', '__pycache__', '.cache', '.venv', 'venv']);
+const CACHES = new Set(['node_modules', '__pycache__', '.cache', '.venv', 'venv']);
 /** People's kept app chats (src/replay-keep.ts), at the folder's top: Citadel promises they go after 30 days, or when the person opts out. */
 const CHATS = '.replay';
 
@@ -43,6 +43,13 @@ const schemeDir = (dataDir: string, id: string) => {
 const repoOf = (dataDir: string, id: string) => join(schemeDir(dataDir, id), 'shared-history.git');
 const git = (repo: string, args: string[], input?: Buffer): Buffer => execFileSync('git', ['--git-dir', repo, ...args], { input, maxBuffer: 2 ** 30, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, TZ: 'America/Los_Angeles', GIT_LITERAL_PATHSPECS: '1' } });
 
+function makeRepo(repo: string): void {
+  mkdirSync(repo, { recursive: true, mode: 0o700 });
+  git(repo, ['init', '--quiet', '--bare', '--initial-branch=main']);
+  git(repo, ['config', 'gc.autoDetach', 'false']); // systemd ends what outlives the backup
+  git(repo, ['config', 'core.protectNTFS', 'false']); // it refuses names like git~1, and one refused name fails the whole save
+}
+
 /** A file's bytes when it is text, 'big' when it is text over the limit, else null. Media is told by its first 8 KB, so it isn't read whole. */
 function text(path: string): Buffer | 'big' | null {
   const fd = openSync(path, 'r');
@@ -60,7 +67,7 @@ function text(path: string): Buffer | 'big' | null {
 }
 
 /** Save one scheme's folder. Null when it has no shared folder and never had one saved. */
-function saveScheme(dataDir: string, id: string, now: number): Night | null {
+function saveScheme(dataDir: string, id: string, now: number, maxNight: number): Night | null {
   const root = join(schemeDir(dataDir, id), 'shared', 'project');
   const repo = repoOf(dataDir, id);
   const night: Night = { files: 0, bytes: 0, changed: 0, problems: [], notes: [] };
@@ -69,11 +76,7 @@ function saveScheme(dataDir: string, id: string, now: number): Night | null {
     night.problems.push(`scheme ${id}'s shared folder is gone`);
     return night;
   }
-  if (!existsSync(join(repo, 'HEAD'))) {
-    mkdirSync(repo, { recursive: true, mode: 0o700 });
-    git(repo, ['init', '--quiet', '--bare', '--initial-branch=main']);
-    git(repo, ['config', 'gc.autoDetach', 'false']); // systemd ends what outlives the backup
-  }
+  if (!existsSync(join(repo, 'HEAD'))) makeRepo(repo);
 
   const has = spawnSync('git', ['--git-dir', repo, 'rev-parse', '--verify', '--quiet', REF]).status === 0;
   const before = new Map<string, string>(); // path -> blob id
@@ -88,10 +91,11 @@ function saveScheme(dataDir: string, id: string, now: number): Night | null {
   const still = new Set<string>(); // there but not saved tonight (too big now, or no longer text): its last version stays, as it isn't deleted
   const stream: Buffer[] = [];
   let size = 0;
+  let waiting = 0;
   const quoted = (p: string) => `"${p.replace(/["\\]/g, '\\$&').replaceAll('\n', '\\n')}"`;
   const failed = (rel: string, err: unknown) => {
     const { code, message } = thrown(err);
-    if (code === 'ENOENT') return; // deleted since the listing
+    if (code === 'ENOENT' && !rel.includes('\uFFFD')) return; // deleted since the listing, unless its name isn't UTF-8: then it can't be opened
     unread.push(rel);
     night.notes.push(`scheme ${id}: can't read ${rel || 'its shared folder'} (${code ?? message})`);
   };
@@ -104,6 +108,7 @@ function saveScheme(dataDir: string, id: string, now: number): Night | null {
     }
     for (const e of entries) {
       const path = rel ? `${rel}/${e.name}` : e.name;
+      if (/^\.git$/i.test(e.name)) continue; // a clone's folder or a worktree's file: git refuses to store the name
       if (e.isDirectory()) {
         if (!CACHES.has(e.name) && path !== CHATS) walk(path);
         continue;
@@ -117,6 +122,7 @@ function saveScheme(dataDir: string, id: string, now: number): Night | null {
         continue;
       }
       if (body === 'big') night.notes.push(`scheme ${id}: ${path} is over 1 MB, so it isn't saved`);
+      else if (!body && before.has(path)) night.notes.push(`scheme ${id}: ${path} is no longer text, so only its earlier versions are kept`);
       if (!body || body === 'big') {
         still.add(path);
         continue;
@@ -125,14 +131,19 @@ function saveScheme(dataDir: string, id: string, now: number): Night | null {
       night.files++;
       night.bytes += body.length;
       if (before.get(path) === createHash('sha1').update(`blob ${body.length}\0`).update(body).digest('hex')) continue;
+      if (size + body.length > maxNight) {
+        still.add(path);
+        waiting++;
+        continue;
+      }
       size += body.length;
-      if (size > MAX_NIGHT) throw new Error('over 500 MB of changed text in one night: look for a cache or raw output left there');
       night.changed++;
       stream.push(Buffer.from(`M 100644 inline ${quoted(path)}\ndata ${body.length}\n`), body, Buffer.from('\n'));
     }
   };
   walk('');
   if (unread.length) night.problems.push(`scheme ${id}: ${unread.length} of its files or folders can't be read`);
+  if (waiting) night.problems.push(`scheme ${id}: ${waiting} changed files wait for the next night, as over ${maxNight / 1024 / 1024} MB changed in this one`);
 
   const gone = [...before.keys()].filter((p) => !seen.has(p) && !still.has(p) && !unread.some((u) => u === '' || p === u || p.startsWith(`${u}/`)));
   night.changed += gone.length;
@@ -146,12 +157,12 @@ function saveScheme(dataDir: string, id: string, now: number): Night | null {
 }
 
 /** Save every scheme's folder; one that fails is named in `problems` and the rest are still saved. */
-export function saveAll(dataDir: string, now = Date.now()): Night & { schemes: number } {
+export function saveAll(dataDir: string, now = Date.now(), maxNight = MAX_NIGHT): Night & { schemes: number } {
   const all = { schemes: 0, files: 0, bytes: 0, changed: 0, problems: [] as string[], notes: [] as string[] };
   const projects = join(dataDir, 'projects');
   for (const id of existsSync(projects) ? readdirSync(projects).filter((n) => /^\d+$/.test(n)) : []) {
     try {
-      const n = saveScheme(dataDir, id, now);
+      const n = saveScheme(dataDir, id, now, maxNight);
       if (!n) continue;
       all.schemes++;
       all.files += n.files;
@@ -160,7 +171,8 @@ export function saveAll(dataDir: string, now = Date.now()): Night & { schemes: n
       all.problems.push(...n.problems);
       all.notes.push(...n.notes);
     } catch (err) {
-      all.problems.push(`scheme ${id}: ${thrown(err).message?.trim()}`);
+      all.problems.push(`scheme ${id} couldn't be saved`);
+      all.notes.push(`scheme ${id}: ${thrown(err).message?.trim()}`);
     }
   }
   return all;
@@ -208,9 +220,7 @@ export function remove(dataDir: string, id: string, path: string): void {
   if (existsSync(join(schemeDir(dataDir, id), 'shared', 'project', path))) throw new Error(`${path} is still in the shared folder, so tonight would save it again: delete it there first`);
   const fresh = `${repo}.new`;
   rmSync(fresh, { recursive: true, force: true });
-  mkdirSync(fresh, { mode: 0o700 });
-  git(fresh, ['init', '--quiet', '--bare', '--initial-branch=main']);
-  git(fresh, ['config', 'gc.autoDetach', 'false']);
+  makeRepo(fresh);
   const kept = execFileSync('git', ['--git-dir', repo, 'fast-export', REF, '--', ':/', `:(exclude,literal)${path}`], { maxBuffer: 2 ** 31 - 1 });
   git(fresh, ['fast-import', '--quiet'], kept);
   rmSync(`${repo}.old`, { recursive: true, force: true });

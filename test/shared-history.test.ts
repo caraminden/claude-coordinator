@@ -74,7 +74,7 @@ test('pictures, big files, caches, links and kept app chats are left out, and a 
   w.put(1, 'late-nul.bin', Buffer.concat([Buffer.alloc(9000, 'x'), Buffer.from([0])]));
   w.put(1, 'latin.bin', Buffer.from([0xff, 0xfe, 0x41]));
   w.put(1, 'big.json', 'x'.repeat(1024 * 1024 + 1));
-  for (const p of ['tool/node_modules/m/index.js', 'tool/__pycache__/x.txt', 'clone/.git/config', '.replay/app/chat.jsonl']) w.put(1, p, 'x');
+  for (const p of ['tool/node_modules/m/index.js', 'tool/__pycache__/x.txt', 'clone/.git/config', 'worktree/.git', '.GIT', '.replay/app/chat.jsonl']) w.put(1, p, 'x');
   symlinkSync(join(w.folder(1), 'kept.jsonl'), join(w.folder(1), 'link.jsonl'));
   w.put(1, 'film.mp4', Buffer.alloc(1024 * 1024 + 1));
   const n = saveAll(w.data, MON);
@@ -125,7 +125,38 @@ test("what can't be read is named, keeps its last version, and doesn't stop the 
   writeFileSync(w.repo(3), 'not a repo');
   const broken = saveAll(w.data, WED);
   assert.equal(broken.schemes, 2);
-  assert.match(broken.problems.join(), /^scheme 3: /);
+  assert.deepEqual(broken.problems, ["scheme 3 couldn't be saved"]);
+  assert.match(broken.notes.join(), /^scheme 3: EEXIST/);
+});
+
+test('odd names are saved, and a file that stops being text or whose name is not UTF-8 is told', () => {
+  const w = world();
+  for (const p of ['git~1', 'a\tb\nc.md', '-x', ':(top)*', 'back\\slash', 'é.md']) w.put(1, p, p);
+  w.put(1, 'log.txt', 'text');
+  assert.equal(saveAll(w.data, MON).files, 7);
+  for (const p of ['git~1', 'a\tb\nc.md', '-x', ':(top)*', 'back\\slash', 'é.md']) assert.equal(w.get(p), p);
+  w.put(1, 'log.txt', Buffer.from([0]));
+  writeFileSync(Buffer.concat([Buffer.from(`${w.folder(1)}/caf`), Buffer.from([0xe9])]), 'latin name');
+  const n = saveAll(w.data, TUE);
+  assert.equal(n.changed, 0);
+  assert.deepEqual(n.problems, ["scheme 1: 1 of its files or folders can't be read"]);
+  assert.ok(n.notes.includes('scheme 1: log.txt is no longer text, so only its earlier versions are kept'));
+});
+
+test('more changed text than one night takes is saved over several, and says so', () => {
+  const w = world();
+  for (const p of ['a', 'b', 'c']) w.put(1, p, p.repeat(600_000));
+  const nights = [MON, TUE, WED].map((at) => saveAll(w.data, at, 1024 * 1024));
+  assert.deepEqual(
+    nights.map((n) => [n.changed, n.problems.length]),
+    [
+      [1, 1],
+      [1, 1],
+      [1, 0],
+    ],
+  );
+  assert.match(nights[0].problems[0], /^scheme 1: 2 changed files wait for the next night, as over 1 MB changed/);
+  assert.deepEqual(deleted(w.data, '1'), []);
 });
 
 test('a removed file leaves no trace in any night, and the others keep theirs', () => {
@@ -176,7 +207,7 @@ test('the nightly backup saves it, and a night that failed, stopped part-way or 
   rmSync(w.repo(1), { recursive: true }); // timing-ok: own temp dir
   writeFileSync(w.repo(1), 'not a repo');
   assert.equal(backup().status, 0, "a failed history never fails the night's database backup");
-  assert.match((await problems()).join(), /had a problem: scheme 1: /);
+  assert.match((await problems()).join(), /had a problem: scheme 1 couldn't be saved$/);
   assert.ok(existsSync(join(w.data, 'offbox', 'SHA256SUMS')));
   assert.ok(!readFileSync(join(w.data, 'offbox', 'SHA256SUMS'), 'utf8').includes('shared-history'), 'it stays on this box');
 });

@@ -458,7 +458,8 @@ missing the server refuses to start and says so in its journal.
 **Shared folder history.** Last in that run, `tools/shared-history.ts` saves every scheme's shared folder into a git repo
 of its own, `$DATA_DIR/projects/<id>/shared-history.git` (mode 700, every night kept, deleted with the scheme). It takes
 text files up to 1 MB (the backup's log names each bigger one); pictures, video, archives, caches and `.replay/` (people's
-kept app chats, which Citadel promises to delete) stay out. To get a file back as it was one night, deleted since or not (leave the day out for its last version):
+kept app chats, which Citadel promises to delete) stay out. A job's text results stay in the history after
+`jobs/` is cleared. To get a file back as it was one night, deleted since or not (leave the day out for its last version):
 
 ```sh
 node tools/shared-history.ts get 2 reports/plan.md 2026-12-30 > plan.md

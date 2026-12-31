@@ -296,7 +296,7 @@ void fillPinSpares();
 // The front end as it was when this server started, or last reloaded on SIGHUP. Serving this copy,
 // not the files on disk, keeps pages in step with the running server: a deploy that changes the
 // server swaps both at the restart, so a tab never gets a new front end that calls API routes the old
-// server doesn't have yet. A deploy that changes only public/ or light paths sends SIGHUP instead (tools/deploy.sh).
+// server doesn't have yet. A deploy that changes only public/ (no file in SERVER_HELD) or light paths sends SIGHUP instead (tools/deploy.sh).
 let ASSETS = new Map<string, Buffer>();
 // Fingerprint of the front end, so open tabs can tell they are stale after a deploy.
 let ASSET_VERSION = '';

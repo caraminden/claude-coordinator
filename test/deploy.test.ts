@@ -325,7 +325,7 @@ test("deploy.sh's SERVER_HELD names every kit/, tools/ and public/ file the serv
   for (const file of seen) {
     const text = readFileSync(join(repo, file), 'utf8');
     const js = file.endsWith('.ts') ? stripTypeScriptTypes(text) : text;
-    for (const m of js.matchAll(/^\s*(?:import|export)\s[^'";]*?from\s*['"](\.[^'"]+)['"]|^\s*import\s*['"](\.[^'"]+)['"]|\bawait import\(['"](\.[^'"]+)['"]\)/gm)) seen.add(join(dirname(file), (m[1] ?? m[2] ?? m[3])!));
+    for (const m of js.matchAll(/^\s*(?:import|export)\s[^'";]*?from\s*['"](\.[^'"]+)['"]|^\s*import\s*['"](\.[^'"]+)['"]|(?:\bawait|\breturn|\bvoid|=>?)\s*import\(['"](\.[^'"]+)['"]\)/gm)) seen.add(join(dirname(file), (m[1] ?? m[2] ?? m[3])!));
   }
   const found = [...seen].filter((f) => /^(kit|tools|public)\//.test(f)).sort();
   assert.ok(found.includes('public/machine-setup.js'), 'the walk follows imports');

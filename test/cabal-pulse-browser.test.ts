@@ -23,8 +23,9 @@ const STUB = pageStub(
   function route(path) {
     if (path === 'api/projects') return reply(200, [{ id: 1, name: 'Alpha', inbox: 0, icon: null }]);
     if (path === 'api/projects/1') return reply(200, { project: { id: 1, name: 'Alpha', instructions: '' }, coordinator, tickets: [], cabals: [] });
-    if (path === 'api/projects/1/cabal/7/pulse') return (window.asked = (window.asked ?? 0) + 1), window.pulse ? reply(200, { pulse: window.pulse }) : reply(500, { error: 'down' });
-    if (path === 'api/projects/1/cabal/7') return reply(200, { lead: 101, pulse: window.pulse, board: { lead: { id: 101, number: 7, title: 'Lead', spend: 0, project_id: 1, open: true }, name: 'Plot 10', kind: 'goal', build: null, members: window.members, asks: [], log: [], red: null, counts: { members: 3, started: 3, merged: 0, open: 3, running: 2, spend: 0 } } });
+    if (path === 'api/projects/1/cabal/7/pulse') return (window.asked = (window.asked ?? 0) + 1), window.pulse ? reply(200, { pulse: { now: Date.now(), ...window.pulse } }) : reply(500, { error: 'down' });
+    if (path === 'api/projects/1/cabal/7' && window.boardDown) return window.boardDown--, reply(500, { error: 'down' });
+    if (path === 'api/projects/1/cabal/7') return reply(200, { lead: 101, pulse: { now: Date.now(), ...window.pulse }, board: { lead: { id: 101, number: 7, title: 'Lead', spend: 0, project_id: 1, open: true }, name: 'Plot 10', kind: 'goal', build: null, members: window.members, asks: [], log: [], red: null, counts: { members: 3, started: 3, merged: 0, open: 3, running: 2, spend: 0 } } });
     if (path === 'api/projects/1/recap') return reply(200, { since: null, turns: {} });
   }
 `,
@@ -55,12 +56,15 @@ for (const width of [1440, 390]) {
     assert.equal(await page.eval(seen(2, '.cabal-life')), 'No call for 20m · Running tests');
     assert.equal(await page.eval(seen(3, '.cabal-life')), '');
     assert.deepEqual(await page.eval(`[1, 2].map((r) => getComputedStyle(document.querySelector('.cabal-row[data-row="' + r + '"] .cabal-dot')).animationName)`), ['cabal-pulse', 'none'], "a quiet member's dot is still");
+    const height = `document.querySelector('.cabal-row[data-row="1"]').getBoundingClientRect().height`;
+    const tall = await page.eval(height);
     assert.equal(await page.eval(`document.documentElement.scrollWidth <= innerWidth`), true, 'nothing runs off the side');
 
     // Another Grunt calls: the same row element says so, still focused.
-    await page.eval(`(() => { window.row = document.querySelector('.cabal-row[data-row="1"]'); row.focus(); pulse.live[1].grunt = 'Check the text'; })()`);
-    await waitFor(page, 'the new Grunt', `${seen(1, '.cabal-life')}.endsWith('Grunt: Check the text')`);
+    await page.eval(`(() => { window.row = document.querySelector('.cabal-row[data-row="1"]'); row.focus(); pulse.live[1].grunt = 'Check the text of every page at phone width with the longest names there are, twice over'; pulse.live[1].more = 2; })()`);
+    await waitFor(page, 'the new Grunt', `${seen(1, '.cabal-life')}.includes('Grunt: Check the text')`);
     assert.equal(await page.eval(`row.isConnected && document.activeElement === row`), true);
+    assert.equal(await page.eval(height), tall, 'a longer name moves nothing below it');
 
     // A read that fails says nothing new, so it never ages a member into a quiet one.
     const said = await page.eval(seen(1, '.cabal-life'));
@@ -68,8 +72,8 @@ for (const width of [1440, 390]) {
     await waitFor(page, 'three failed reads', `window.asked >= 3`);
     assert.equal(await page.eval(seen(1, '.cabal-life')), said);
 
-    // It finishes: the mark moves, the board is read again and nothing says it works.
-    await page.eval(`(() => { members[0].state = 'done'; members[0].word = 'done'; window.pulse = { mark: 'b', live: {} }; })()`);
+    // It finishes: the mark moves, the board is read again (and once more when that read fails) and nothing says it works.
+    await page.eval(`(() => { members[0].state = 'done'; members[0].word = 'done'; window.boardDown = 1; window.pulse = { mark: 'b', live: {} }; })()`);
     await waitFor(page, 'the finished row to leave the open list', `!document.querySelector('.cabal-row[data-row="1"]') && ${seen(2, '.cabal-life')} === ''`);
   });
 }

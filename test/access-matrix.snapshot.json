@@ -2580,6 +2580,16 @@
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
+ "GET /api/projects/:p/cabal/1/pulse": {
+  "anon": "401 Not logged in",
+  "person": "404 #1 leads no Plot in this scheme",
+  "member": "404 #1 leads no Plot in this scheme",
+  "outsider": "404 No such scheme",
+  "tmA": "404 #1 leads no Plot in this scheme",
+  "tmB": "403 Outside this Taskmaster's scheme: only the Citadel scheme's reads other schemes, on a turn a Citadel member or admin asked for",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
  "GET /api/projects/:p/chains": {
   "anon": "401 Not logged in",
   "person": "200",

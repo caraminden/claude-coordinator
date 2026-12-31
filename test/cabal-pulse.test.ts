@@ -116,10 +116,10 @@ test('a row shows the newer of the status note and the board note, with its time
 });
 
 test('a busy member names what runs and its last call; a quiet one leads with its silence, which keeps growing', () => {
-  assert.deepEqual(lifeText(life, 13_000), { text: 'Last call 12s ago · Grunt: Draw the maps', quiet: false });
-  assert.deepEqual(lifeText({ ...life, more: 2 }, 121_000), { text: 'Last call 2m ago · Grunt: Draw the maps +2 more', quiet: false });
-  assert.deepEqual(lifeText(life, 301_000), { text: 'No call for 5m · Grunt: Draw the maps', quiet: true });
-  assert.deepEqual(lifeText(life, 1_981_000), { text: 'No call for 33m · Grunt: Draw the maps', quiet: true });
-  assert.deepEqual(lifeText({ ...life, waits: true }, 1_981_000), { text: "Waiting on a person's answer", quiet: true });
-  assert.deepEqual(lifeText({ ...life, grunt: null, call: null, quiet_at: null }, 5000), { text: 'Turn started, no call yet', quiet: false });
+  assert.deepEqual(lifeText(life, 13_000), { text: 'Last call 12s ago · Grunt: Draw the maps', tone: null });
+  assert.deepEqual(lifeText({ ...life, more: 2 }, 121_000), { text: 'Last call 2m ago · Grunt: Draw the maps +2 more', tone: null });
+  assert.deepEqual(lifeText(life, 301_000), { text: 'No call for 5m · Grunt: Draw the maps', tone: 'quiet' });
+  assert.deepEqual(lifeText(life, 1_981_000), { text: 'No call for 33m · Grunt: Draw the maps', tone: 'quiet' });
+  assert.deepEqual(lifeText({ ...life, waits: true }, 1_981_000), { text: "Waiting on a person's answer", tone: 'waits' });
+  assert.deepEqual(lifeText({ ...life, grunt: null, call: null, quiet_at: null }, 5000), { text: 'Turn started, no call yet', tone: null });
 });

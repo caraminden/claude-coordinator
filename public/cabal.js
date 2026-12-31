@@ -14,7 +14,7 @@ import { loadingLine } from './ui/state.js';
  * @typedef {{ id: number, from: string, number: number | null, scheme: string | null, text: string, blocking: boolean, opened_at: number, answer: string | null, answered_at: number | null }} BoardAsk
  * @typedef {{ lead: { id: number, number: number | null, title: string, spend: number, project_id: number, open: boolean }, name: string, kind: 'build' | 'goal', build: number | null, members: BoardMember[], asks: BoardAsk[], log: { at: number, by: string, text: string }[], red: { text: string, at: number } | null, counts: { members: number, started: number, merged: number, open: number, running: number, spend: number } }} Board
  * @typedef {{ grunt: string | null, more: number, doing: string | null, call: number | null, quiet_at: number | null, waits: boolean }} Life a running member's sign of life (src/cabal-pulse.ts)
- * @typedef {{ mark: string, live: Record<number, Life> }} Pulse
+ * @typedef {{ mark: string, now: number, live: Record<number, Life> }} Pulse
  * @typedef {'open' | 'all' | 'done'} Filter
  * @typedef {{ filter: Filter, open: number | null, shown: boolean, lines: Set<string>, pulse?: Pulse | null }} LedgerState
  */
@@ -162,23 +162,24 @@ export function noteOf(m) {
   return { text: m.after ? `after ${m.after}` : DONE.has(m.state) && m.risk ? `${m.word} · risk ${m.risk}` : '', at: null };
 }
 
-/** A running member's line in words (#3196): how long since its last call, then what runs now. Times lead, so a phone's two lines never cut them. @param {Life} l @param {number} [now] */
-export function lifeText(l, now = Date.now()) {
-  if (l.waits) return { text: "Waiting on a person's answer", quiet: true };
+/** A running member's line in words (#3196): how long since its last call, then what runs now. Times lead, so a phone's two lines never cut them. @param {Life} l @param {number} now the pulse's own clock @returns {{ text: string, tone: 'waits' | 'quiet' | null }} */
+export function lifeText(l, now) {
+  if (l.waits) return { text: "Waiting on a person's answer", tone: 'waits' };
   const what = l.grunt ? `Grunt: ${l.grunt}${l.more ? ` +${l.more} more` : ''}` : (l.doing ?? '');
-  if (l.call == null) return { text: 'Turn started, no call yet', quiet: false };
+  if (l.call == null) return { text: 'Turn started, no call yet', tone: null };
   const ms = Math.max(0, now - l.call);
   const since = ms < 60_000 ? `${Math.floor(ms / 1000)}s` : span(ms);
   const quiet = l.quiet_at != null && now >= l.quiet_at;
-  return { text: [quiet ? `No call for ${since}` : `Last call ${since} ago`, what].filter(Boolean).join(' · '), quiet };
+  return { text: [quiet ? `No call for ${since}` : `Last call ${since} ago`, what].filter(Boolean).join(' · '), tone: quiet ? 'quiet' : null };
 }
 
 /** Fill a row's sign of life and note age from the newest pulse, in place: the row keeps its focus and its open details. @param {HTMLElement} root @param {LedgerState} s */
 function paintLife(root, s) {
   for (const row of /** @type {NodeListOf<HTMLElement>} */ (root.querySelectorAll('.cabal-row'))) {
     const life = s.pulse?.live[Number(row.dataset.row)];
-    const said = life && lifeText(life);
-    row.toggleAttribute('data-quiet', !!said?.quiet);
+    const said = life && lifeText(life, s.pulse?.now ?? 0);
+    if (said?.tone) row.dataset.life = said.tone;
+    else delete row.dataset.life;
     for (const el of /** @type {NodeListOf<HTMLElement>} */ (row.querySelectorAll('.cabal-life'))) {
       el.hidden = !said;
       el.textContent = said?.text ?? '';
@@ -287,23 +288,28 @@ const onShow = () => [
 
 /** Ask for the pulse while a board is on show, and stop once none is. A member whose state or note changed has the board read again; a read that fails leaves the row as it was, so a lost connection never reads as a quiet member. */
 function keepPulse() {
-  pulsing ??= setInterval(async () => {
-    const boards = onShow();
-    if (!boards.length) {
-      clearInterval(/** @type {NonNullable<typeof pulsing>} */ (pulsing));
-      pulsing = null;
-      return;
-    }
-    if (document.hidden) return;
-    for (const { b, s, root, reread } of boards) {
-      const got = /** @type {{ pulse: Pulse } | null} */ (await api(`api/projects/${b.lead.project_id}/cabal/${b.lead.number}/pulse`).catch(() => null));
-      if (!got) continue;
-      const moved = s.pulse?.mark !== got.pulse.mark;
-      s.pulse = got.pulse;
-      if (moved) reread();
-      else if (root) paintLife(root, s);
-    }
-  }, PULSE_MS);
+  if (pulsing) return;
+  pulsing = setInterval(beat, PULSE_MS);
+  document.addEventListener('visibilitychange', beat);
+}
+
+async function beat() {
+  const boards = onShow();
+  if (!boards.length) {
+    clearInterval(pulsing ?? undefined);
+    document.removeEventListener('visibilitychange', beat);
+    pulsing = null;
+    return;
+  }
+  if (document.hidden) return;
+  for (const { b, s, root, reread } of boards) {
+    const got = /** @type {{ pulse: Pulse } | null} */ (await api(`api/projects/${b.lead.project_id}/cabal/${b.lead.number}/pulse`).catch(() => null));
+    if (!got) continue;
+    const mark = s.pulse?.mark ?? '';
+    s.pulse = { ...got.pulse, mark }; // the board's own read brings its mark, so one that fails is asked for again
+    if (root) paintLife(root, s);
+    if (mark !== got.pulse.mark) reread();
+  }
 }
 
 /** Open / All / Merged: the filter row. @param {Board} b @param {LedgerState} s @param {() => void} redraw */
@@ -350,12 +356,15 @@ export async function renderCabalPanel(fresh = false) {
   if (!slot || !t) return;
   if (!panel || panel.ticket !== t.id) panel = { ticket: t.id, board: null, read: false, s: { filter: 'open', open: null, shown: false, lines: new Set() } };
   const mine = panel;
-  if (fresh || !mine.read) {
+  // Back on show after the pulse stopped: what ran then may be long over.
+  if (fresh || !mine.read || (mine.board && !pulsing)) {
     mine.read = true; // once a chat open, then on the stream's news: every head redraw calls this
     const r = await api(`api/tickets/${t.id}/cabal`).catch(() => null);
     if (panel !== mine) return; // another chat opened meanwhile
-    mine.board = r && r.lead === t.id ? /** @type {Board} */ (r.board) : null;
-    mine.s.pulse = r?.pulse;
+    if (r) {
+      mine.board = r.lead === t.id ? /** @type {Board} */ (r.board) : null;
+      mine.s.pulse = r.pulse;
+    }
     if (mine.board) keepPulse();
   }
   drawPanel(slot, mine);

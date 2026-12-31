@@ -7,6 +7,8 @@ import type { Life } from './quiet.ts';
 export interface Pulse {
   /** The parts of the members a page can't see change by itself (state, seal, ship, notes): when it differs, the page reads the board again. */
   mark: string;
+  /** The server's clock at the read: ages count from it, so neither a page's own clock nor an old pulse adds to a silence. */
+  now: number;
   /** The members whose turn runs now, by board row. */
   live: Record<number, Life & { waits: boolean }>;
 }
@@ -29,5 +31,5 @@ export function readPulse(store: Store, leadId: number, deps: PulseDeps, sees: (
     const life = t?.status === 'running' ? deps.life(t.id) : null;
     if (life) live[r.id] = open ? life : { ...life, grunt: null, more: 0, doing: null };
   }
-  return { mark: JSON.stringify(marks), live };
+  return { mark: JSON.stringify(marks), now: Date.now(), live };
 }

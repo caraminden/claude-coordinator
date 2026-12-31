@@ -169,7 +169,9 @@ test('the runner saves a turn going quiet, not while it waits on a person, and c
   const waiting = (r as any).approvals.waiting;
   (r as any).approvals.waiting = (id: number) => id === t.id;
   const restartedAt = 4_000_000_000_000;
+  live.activity = { ...live.activity, call: 5, grunts: [{ id: 'g1', task: null, name: 'Draw the maps', call: 5 }] };
   (r as any).checkQuiet(t.id, live, restartedAt);
+  assert.deepEqual([r.lifeOf(t.id)!.grunt, r.lifeOf(t.id)!.call], ['Draw the maps', restartedAt], 'the wait keeps its Grunt, and its silence starts once the person answers');
   assert.equal(saved(), null);
   assert.equal(live.activity.at, restartedAt, 'the quiet clock restarted at the time it was given');
   goQuiet();

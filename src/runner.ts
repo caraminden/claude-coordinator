@@ -84,7 +84,7 @@ import { KEEPALIVE_TEXT, keepaliveKey, type KeepaliveSeries } from './keepalive.
 import { homedir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { answerPrompt, callOf, CARD_HOLD_MS, cardHeld, cardWait, keptCards, newCalls, noteCalls, repliedPrompt, sameCall, type CardPass, type KeptCard, type TurnCalls } from './card-wait.ts';
-import { lastDone, quietAt, replayed, turnLife, type Activity, type ProcCheck } from './quiet.ts';
+import { heldFor, lastDone, quietAt, replayed, turnLife, type Activity, type ProcCheck } from './quiet.ts';
 import { planEstimate, planTrack, progressLine, stepInfo } from '../public/progress.js';
 import { readGrunts } from './grunts.ts';
 import { budgetCard, budgetFor, startHoldKey, passed, turnLine } from './minion-budget.ts';
@@ -2368,7 +2368,7 @@ export class Runner {
   /** Save and show a turn going quiet or talking again: the list's chip and the requester's Needs you read it. */
   private checkQuiet(ticketId: number, live: LiveTurn, now = Date.now()) {
     // The quiet clock restarts once the person answers: a tool held for approval starts then.
-    if (this.waitsOnPerson(ticketId)) live.activity = { at: now, tools: live.activity.tools.map((t) => ({ ...t, started: now })) };
+    if (this.waitsOnPerson(ticketId)) live.activity = heldFor(live.activity, now);
     const since = this.quietSince(ticketId, live, now);
     const turn = this.store.getSetting<TurnState>(turnKey(ticketId));
     if (!turn || (turn.quiet ?? null) === since) return;

@@ -140,6 +140,9 @@ export function lifeOf(a: Activity): Life {
   };
 }
 
+/** While a turn waits on a person, its clocks stand still at `now`: a tool held for approval starts once they answer. */
+export const heldFor = (a: Activity, now: number): Activity => ({ ...a, at: now, tools: a.tools.map((t) => ({ ...t, started: now })), ...(a.call == null ? {} : { call: now }) });
+
 /** A turn's sign of life as its row gets it, with whether it waits on a person; null when no turn runs. */
 export const turnLife = (a: Activity | undefined, waits: () => boolean) => (a ? { ...lifeOf(a), waits: waits() } : null);
 

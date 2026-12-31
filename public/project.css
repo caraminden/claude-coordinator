@@ -1082,11 +1082,18 @@ a.cabal-more { justify-self: start; display: inline-flex; align-items: center; m
 .cabal-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .cabal-note { color: var(--muted); font-size: 0.9em; }
 .cabal-doubled { color: var(--error); font-size: 0.85em; }
-/* A running member's sign of life (#3196): its last call and what runs. Past the usual silence it loses its blue and its dot stops, as a quiet chip does (#906). */
+/* A running member's sign of life (#3196): its last call and what runs. One line until the row opens, so a new name never moves the rows below. Past the usual silence it turns amber with a still ring for a dot (idle's is filled); red while a person has to answer. */
 .cabal-life { color: var(--running); font-variant-numeric: tabular-nums; }
 .cabal-life[hidden] { display: none; }
-.cabal-row[data-quiet] .cabal-life { color: var(--ink); }
-.cabal-row[data-quiet] .cabal-dot { animation: none; background: none; box-shadow: inset 0 0 0 2px var(--running); }
+.cabal-life:not([hidden]) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; contain: inline-size; }
+.cabal-note-col { width: 52%; } /* the live line adds no width of its own (contain), or a longer name would rewrap the titles */
+.cabal-row.open .cabal-life { -webkit-line-clamp: none; }
+.cabal-row[data-life] .cabal-life { font-weight: 600; }
+.cabal-row[data-life="quiet"] .cabal-life { color: var(--waiting); }
+.cabal-row[data-life="waits"] .cabal-life { color: var(--error); }
+.cabal-row[data-life] .cabal-dot { animation: none; }
+.cabal-row[data-life="quiet"] .cabal-dot { background: none; box-shadow: inset 0 0 0 2px var(--waiting-tint); }
+.cabal-row[data-life="waits"] .cabal-dot { background: var(--error); }
 .cabal-age { white-space: nowrap; }
 .cabal-det { font-size: 0.88em; color: var(--muted); padding-bottom: var(--space-2) !important; }
 .cabal-det > * + * { margin-top: 2px; }
@@ -1098,9 +1105,10 @@ a.cabal-more { justify-self: start; display: inline-flex; align-items: center; m
 @media (max-width: 640px) {
   .cabal-page { margin: var(--space-2); }
   .cabal-note-col { display: none; }
-  .cabal-narrow { display: block; }
-  .cabal-narrow > div:not([hidden]) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-  .cabal-row.open .cabal-narrow > div:not([hidden]) { -webkit-line-clamp: none; } /* open, all of it */
+  .cabal-scroll, .cabal-page { container-type: inline-size; }
+  .cabal-narrow { display: block; width: calc(100cqw - 32px); margin-right: calc(32px - 100cqw); } /* under State and Spent too; the margin keeps it from widening its column */
+  .cabal-narrow > .cabal-said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .cabal-row.open .cabal-narrow > .cabal-said { -webkit-line-clamp: none; } /* open, all of it */
   .cabal-acts a.small, a.cabal-more { min-height: 40px; }
   .cabal-line > summary .preview { display: none; } /* a phone shows only a few letters of it */
   #chat-cabal .cabal-scroll { max-height: 30vh; } /* the open ledger leaves the chat room above it */

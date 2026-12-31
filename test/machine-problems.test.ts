@@ -114,7 +114,7 @@ test('Dec 29: two expired sign-ins, a failed set-up and a refused scheme on five
 /** Each state: what makes it, its words, what it asks for, and whether it counts. */
 const STATES: [string, Bits, RegExp, string, boolean][] = [
   ['new', { row: { online: false, worker: null }, notice: { here: false, lastSeenAt: null } }, /^Nothing runs on cara-desktop yet/, 'Show its line', true],
-  ['away', { row: { online: false, worker: null, roles: [role('turns'), role('ci')] }, notice: { here: false, lastSeenAt: NOW - 3 * HOUR } }, /^Your minions and CI don’t run on cara-desktop/, 'Comes back by itself', false],
+  ['away', { row: { online: false, worker: null, roles: [role('turns'), role('ci')] }, notice: { here: false, lastSeenAt: NOW - 3 * HOUR } }, /^cara-desktop is offline\. It is off or has no network\. Your minions and CI can’t run there until it’s back\. It comes back by itself\.$/, 'Nothing to do', false],
   ['copies', { row: { copies: { picked: false } } }, /^One of two copies/, 'Pick one', true],
   ['restarts', { notice: { reconnects: 5 } }, /^cara-desktop keeps reconnecting\. Its agent reconnected 5 times in 30 minutes\. It comes back by itself/, 'See each time', true],
   ['idle', { row: { worker: null, roles: [] } }, /isn’t doing anything yet/, 'Set it up', true],
@@ -156,10 +156,19 @@ for (const [kind, bits, words, asks, counts] of STATES)
     );
     const p = list[0]!;
     assert.match(`${p.what}. ${p.why}`, words);
+    assert.match(p.what, /cara-desktop/, 'the headline names the computer');
+    assert.doesNotMatch(p.what.split('cara-desktop')[0]!, /\bits?\b/i, 'nothing is "it" before the name');
     assert.deepEqual([p.act?.label ?? p.waits?.text, p.counts], [asks, counts]);
     assert.ok(p.since > 0 && p.since <= NOW, 'a start');
     assert.ok(p.short && p.fixed, 'its row name and what a fix says');
   });
+
+test('an offline computer with every role on: its name leads, and what stops is under it, its tools last (#3194)', () => {
+  const roles = (['tools', 'screen', 'ci', 'turns', 'gpu', 'builds'] as const).map((r) => role(r));
+  const p = held([pc({ row: { online: false, worker: null, roles }, notice: { here: false, lastSeenAt: NOW - 3 * HOUR } })])[0]!;
+  assert.equal(p.what, 'cara-desktop is offline');
+  assert.equal(p.why, 'It is off or has no network. Windows screen jobs, CI, your minions, GPU jobs, builds, and its tools can’t run there until it’s back. It comes back by itself.');
+});
 
 test('a PC that keeps reconnecting: the row says only what is known, never blames a network that held, and tells of no cut that was not (#3150)', () => {
   const drop = (o = {}) => ({ at: NOW - MIN, ended: NOW - 2 * MIN, why: 'the connection closed', restarted: false, cut: 0, ...o });

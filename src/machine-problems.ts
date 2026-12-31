@@ -462,7 +462,7 @@ export function problemsOf(f: PcFacts, env: Env): Found[] {
   if (!here && !seen) return m.paused?.length ? [] : [{ ...whole, work: 'turns', id: 'new', kind: 'new', since: m.created_at, what: `Nothing runs on ${pc} yet`, why: 'It has never connected.', act: { kind: 'connect', label: 'Show its line' }, short: 'Not connected yet', fixed: 'It is connected.', clears: null }];
   // Gone for good reason (its pause, its lending hours) or for under 2 hours, casesOf says nothing, and neither does this.
   if (casesOf(f.notice, 'UTC').some((c) => c.kind === 'away')) {
-    const names = roles.map((r) => (r.role === 'turns' ? 'your minions' : r.role === 'ci' ? 'CI' : r.role === 'builds' ? 'builds' : r.role === 'gpu' ? 'GPU jobs' : r.role === 'screen' ? 'Windows screen jobs' : 'its tools'));
+    const names = [...roles].sort((a, b) => Number(a.role === 'tools') - Number(b.role === 'tools')).map((r) => (r.role === 'turns' ? 'your minions' : r.role === 'ci' ? 'CI' : r.role === 'builds' ? 'builds' : r.role === 'gpu' ? 'GPU jobs' : r.role === 'screen' ? 'Windows screen jobs' : 'its tools'));
     const list = new Intl.ListFormat('en').format(names);
     return [
       {
@@ -470,10 +470,10 @@ export function problemsOf(f: PcFacts, env: Env): Found[] {
         id: 'away',
         kind: 'away',
         since: seen,
-        what: `${list[0]!.toUpperCase()}${list.slice(1)} ${roles.length === 1 && ['ci'].includes(roles[0]!.role) ? 'doesn’t' : 'don’t'} run on ${pc}`,
-        why: 'It is off or has no network. It comes back by itself.',
+        what: `${pc} is offline`,
+        why: `It is off or has no network. ${list[0]!.toUpperCase()}${list.slice(1)} can’t run there until it’s back. It comes back by itself.`,
         act: null,
-        waits: { who: 'self', text: 'Comes back by itself' },
+        waits: { who: 'self', text: 'Nothing to do' },
         short: 'Away',
         fixed: 'It is back.',
         clears: null,

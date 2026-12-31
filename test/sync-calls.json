@@ -216,9 +216,7 @@
  "src/runner.ts": {
   "Runner.noteStrays": ["boot",3,"Runner.recover at startup"],
   "Runner.recover": ["boot",4,"runner.recover() at startup, server.ts:488"],
-  "Runner.reattach": ["boot",1,"Runner.recover re-attach at startup"],
-  "TurnFollow.spawnWrapper": ["rare",1,"writeFileSync only if the wrapper spawn errors; turn start path"],
-  "TurnFollow.readStreamAtBoot": ["boot",3,"Runner.reattach at startup, for a turn found ended; the poll reads off the thread (#2134)"]
+  "Runner.reattach": ["boot",1,"Runner.recover re-attach at startup"]
  },
  "src/running-turn.ts": {
   "pids": ["rare",1,"the \"still going?\" chip (ChildTurn.look); the stop and the poll read pid.json off the thread (pidsOff, #2134)"],
@@ -295,6 +293,10 @@
  },
  "src/turn-files.ts": {
   "unsentSteersAtBoot": ["boot",1,"Runner.recover, before listen: steers a turn that ended while the server was down never read"]
+ },
+ "src/turn-follow.ts": {
+  "TurnFollow.spawnWrapper": ["rare",1,"writeFileSync only if the wrapper spawn errors; turn start path"],
+  "TurnFollow.readStreamAtBoot": ["boot",3,"Runner.reattach at startup, for a turn found ended; the poll reads off the thread (#2134)"]
  },
  "src/turn-launch.ts": {
   "pinTurnFiles": ["rare",39,"boot, plus re-pin on SIGHUP after a kit/tools deploy"],

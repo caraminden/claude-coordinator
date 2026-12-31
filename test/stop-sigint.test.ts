@@ -71,7 +71,7 @@ async function started(text: string, r = runner) {
 
 /** Stop a started turn, and wait for the stop to act: it asks the turn's folder off the server's thread first (#2134). */
 let stops = 0;
-const stopSignals = runner['following']['stopSignals'].bind(runner);
+const stopSignals = runner['following']['stopSignals'].bind(runner['following']);
 runner['following']['stopSignals'] = (live, id) => {
   stopSignals(live, id);
   stops++;

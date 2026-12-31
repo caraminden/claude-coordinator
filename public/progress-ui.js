@@ -265,7 +265,7 @@ export function renderProgress() {
   // count shows only when no plan is underway.
   const count = stripped !== line ? `${done}/${total}` : !planned && live && p.turnActions ? `${p.turnActions} action${p.turnActions === 1 ? '' : 's'}` : '';
   // The minion's own guesses for its steps (#551, Josh's pick). Only while no wait has a real estimate of its own.
-  const est = !w && live ? planEstimate(p, running, Date.now(), view.ticket.step_ratio) : null;
+  const est = !w && !view.ticket.machine_away && live ? planEstimate(p, running, Date.now(), view.ticket.step_ratio) : null;
   const left = est && h('span', { class: 'left', title: view.ticket.step_ratio && view.ticket.step_ratio !== 1 ? `The minion's guesses for the steps left, times ${view.ticket.step_ratio.toFixed(2)}: what steps have really taken against their guesses` : "The minion's own guess for the steps left" }, leftText(est));
   // The step's time against its guess, then what's left of the whole plan (#630): in the line, or on a phone in the opened part (#2859).
   const stepClock = est && waitClock({ since: est.since, usual: est.usual, ended: est.ended }, `wait-time${waitLate(est) ? ' late' : ''}`);

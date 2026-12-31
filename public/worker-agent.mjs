@@ -80,8 +80,8 @@ export const HOST_SRC = '/mnt/citadel-host';
 /** A host folder's name: its place in a marked minion's container, /host/<name>. */
 export const FOLDER_NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 
-/** @param {string} cmd @param {string[]} args @param {number} [timeout] @returns {Promise<{ code: number, out: string, err: string }>} */
-const run = (cmd, args, timeout = 60_000) => new Promise((done) => execFile(cmd, args, { timeout, maxBuffer: 8 << 20 }, (err, out, stderr) => done({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, out: String(out), err: String(stderr || err?.message || '') })));
+/** @param {string} cmd @param {string[]} args @param {number} [timeout] @param {AbortSignal} [signal] @returns {Promise<{ code: number, out: string, err: string }>} */
+const run = (cmd, args, timeout = 60_000, signal = undefined) => new Promise((done) => execFile(cmd, args, { timeout, maxBuffer: 8 << 20, signal }, (err, out, stderr) => done({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, out: String(out), err: String(stderr || err?.message || '') })));
 const lastLine = (/** @type {string} */ s) => s.trim().split('\n').pop()?.slice(0, 300) ?? '';
 
 /** The owner's config, checked; throws with what is wrong. @param {unknown} raw */
@@ -201,7 +201,7 @@ export class WorkerAgent {
     this.exec = o.run ?? run;
     this.spawn = o.spawn ?? spawn;
     /** @type {typeof run} */
-    this.podman = (cmd, args, timeout) => (args.includes(NO_IMAGE) ? Promise.resolve({ code: 1, out: '', err: 'no image yet' }) : this.exec(cmd, args, timeout));
+    this.podman = (cmd, args, timeout, signal) => (args.includes(NO_IMAGE) ? Promise.resolve({ code: 1, out: '', err: 'no image yet' }) : this.exec(cmd, args, timeout, signal));
     this.exit = o.exit ?? ((code) => process.exit(code));
     this.boot = randomBytes(8).toString('hex');
     this.installed = o.installed ?? 0;

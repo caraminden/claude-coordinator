@@ -133,11 +133,12 @@ export function startLine(dir: string): string | null {
     folder: ' to start it',
     box: ': opening its container',
     line: ": copying another minion's files first",
-    files: s.left || s.got > 1e6 ? `: ${size(s.got)} of ${size(s.got + s.left)} copied` : ': copying files',
+    files: ': copying files',
     packages: ': installing packages',
     launch: ' to start it',
   };
-  // Short: the chat's bar cuts it, on a phone at about 32 letters.
+  // The amount first: the chat's bar is cut on a phone at about 32 letters.
+  if (s.step === 'files' && (s.left || s.got > 1e6)) return `Copied ${size(s.got)} of ${size(s.got + s.left)} to ${s.name}`;
   return `Waiting for ${s.name}${doing[s.step ?? 'folder']}`;
 }
 

@@ -16,6 +16,7 @@ import { filesSent, folderSent, machineStarts, startTimes, syncCall } from '../s
 import { awayTimes, machineLink, placeTurn, syncTurns, type MachineLaunch } from '../src/machine-turn.ts';
 import { wrapperAlive } from '../src/running-turn.ts';
 import { Worker } from '../public/machine-worker.mjs';
+import { WorkerAgent } from '../public/worker-agent.mjs';
 
 testPins();
 const tmp = tempRoot('machine-start-');
@@ -133,14 +134,14 @@ test('the minion says what its computer is doing until the turn runs there', asy
   await sync(4, { [dir]: 'files' });
   assert.equal(awayLine(dir), 'Waiting for laptop: copying files');
   filesSent(dir, 340e6, 1.06e9);
-  assert.equal(awayLine(dir), 'Waiting for laptop: 340 MB of 1.4 GB copied');
+  assert.equal(awayLine(dir), 'Copied 340 MB of 1.4 GB to laptop');
   assert.equal(told, 2, 'open pages hear of it');
   filesSent(dir, 1, 1.06e9);
   await sync(4, { [dir]: 'files' });
   assert.equal(told, 2, 'but not at every file');
   filesSent(dir, 1, 0);
   filesSent(dir, 5e6, 45e6);
-  assert.equal(awayLine(dir), 'Waiting for laptop: 5 MB of 50 MB copied', 'the next folder counts from its own start');
+  assert.equal(awayLine(dir), 'Copied 5 MB of 50 MB to laptop', 'the next folder counts from its own start');
   await sync(4, { [dir]: 'line' });
   assert.equal(awayLine(dir), "Waiting for laptop: copying another minion's files first");
   await sync(4, { [dir]: undefined }, { put: { 'pid.json': '{"claude":1}' } });
@@ -154,25 +155,28 @@ test('the minion says what its computer is doing until the turn runs there', asy
   assert.equal(awayLine(old), null);
 });
 
-/** A worker with one turn whose copy never ends, and whose podman says what it was asked. */
-function worker(stuckAt: 'files' | 'launch') {
+/** A computer's worker, in the program that runs it there, with one turn whose start hangs at `stuckAt` and a podman that says what it was asked. */
+function worker(stuckAt: 'box' | 'files' | 'launch') {
   const root = tmp.path(`worker-${++n}`);
   const dir = '/data/turns/t1';
   const asked: string[] = [];
   let freed = false;
   let release = () => {};
-  const w = new Worker({
-    config: { root, image: 'img', max: 1 },
+  const { worker: w } = new WorkerAgent({
+    config: { root, workers: 6, threads: 8, memory_gb: 24, disk_gb: 60 },
     appUrl: 'http://127.0.0.1:9',
     token: 't',
+    Worker,
     run: async (_cmd: string, args: string[], _timeout?: number, signal?: AbortSignal) => {
-      const hangs = stuckAt === 'files' ? args.some((a) => a.includes('machine-sync')) : args.includes('-d') && args[0] === 'exec';
+      const hangs = stuckAt === 'files' ? args.some((a) => a.includes('machine-sync')) : args.includes('-d') && args[0] === (stuckAt === 'box' ? 'run' : 'exec');
+      if (stuckAt === 'box' && args.includes('inspect')) return { code: 1, out: '', err: 'no such container' };
       asked.push(args.join(' '));
       if (hangs) await new Promise<void>((done) => ((release = done), signal?.addEventListener('abort', () => ((freed = true), done()))));
       return hangs && signal?.aborted ? { code: 1, out: '', err: 'aborted' } : { code: 0, out: args.includes('inspect') ? 'true x' : '{"ok":true}', err: '' };
     },
   });
-  w.ensureBox = async () => {};
+  w.cfg.image = 'img';
+  if (stuckAt !== 'box') w.ensureBox = async () => {};
   w.deps = async () => {};
   w.syncProgram = async () => '/data/state/machine-sync-1.mjs';
   w.fetchFolder = async (t: { local: string }) => {
@@ -183,7 +187,7 @@ function worker(stuckAt: 'files' | 'launch') {
   const t = () => w.turns.get(dir)!;
   const said = () => w.report(t()).body as { start?: string; gaveUp?: string; put: Record<string, string> };
   const launched = () => asked.some((a) => a.startsWith('exec -d'));
-  return { w, t, begun, said, launched, freed: () => freed, release: () => release(), spec: join(root, 'fs', dir, 'spec.json') };
+  return { w, t, begun, said, asked, launched, freed: () => freed, release: () => release(), spec: join(root, 'fs', dir, 'spec.json') };
 }
 
 test('a worker asked to give up a start stuck copying drops it for good: nothing launches, its line is free, and no end of its own is told', async () => {
@@ -195,6 +199,22 @@ test('a worker asked to give up a start stuck copying drops it for good: nothing
   assert.deepEqual([s.freed(), s.launched()], [true, false]);
   assert.equal(s.said().put['exit.json'], undefined);
   assert.equal(s.said().gaveUp, 'files', 'said until the app has it');
+});
+
+test('a container that never comes up is given up too, and leaves the way free for the next', async () => {
+  const s = worker('box');
+  await until('its container starts', () => s.said().start === 'box' && s.asked.some((a) => a.startsWith('run -d')));
+  await s.w.heard(s.t(), { put: {} }, { sizes: {}, signals: [], giveUp: true });
+  await s.begun;
+  assert.deepEqual([s.said().gaveUp, s.freed(), s.w.ensuring.size], ['box', true, 0]);
+});
+
+test('a command its worker gives up ends there', async () => {
+  const agent = new WorkerAgent({ config: { root: tmp.path('agent'), workers: 6, threads: 8, memory_gb: 24, disk_gb: 60 }, appUrl: 'http://127.0.0.1:9', token: 't', Worker });
+  const stop = new AbortController();
+  const ran = agent.podman('sleep', ['600'], 600_000, stop.signal);
+  stop.abort();
+  assert.equal((await ran).code, 1);
 });
 
 test('given up while its folder comes down, its unpacking there ends too', async () => {
@@ -265,7 +285,7 @@ test('taken back, its message runs again as a plain turn, with the reason in the
     assert.equal(store.getSetting<{ retries?: unknown }>(`turn:${t.id}`)?.retries, undefined, 'counted towards no cap');
     const said = store.eventsOfKinds(t.id, ['note', 'error']).map((e) => String(JSON.parse(e.data).text));
     assert.ok(
-      said.some((s) => s.startsWith("laptop didn't start this turn")),
+      said.some((s) => s === "laptop didn't start this turn: it got stuck copying its files. No Claude ran, so it is back in line, and laptop gets no turns until it passes a test."),
       said.join('\n'),
     );
   } finally {

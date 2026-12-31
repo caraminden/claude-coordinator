@@ -264,7 +264,7 @@ function turnsProblems({ row: m, notice, spells, ci, expired }: PcFacts): Found[
       kind: 'stuck',
       since: stuck.at,
       what: `No new minion starts on ${pc}`,
-      why: `It took a minion’s turn and got stuck ${stuck.on}, so the turn went elsewhere. Citadel tests it by itself, and minions start there again once it passes.`,
+      why: `It took a minion’s turn and got stuck ${stuck.on}, so the turn went elsewhere. Citadel retests it automatically, and minions start there again once it passes.`,
       act: { kind: 'test', label: 'Test it now' },
       short: 'Didn’t start a turn',
       fixed: 'Passed.',

@@ -18,6 +18,7 @@ import { appendFileSync, closeSync, existsSync, openSync, readdirSync, readSync,
 import { createServer, request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { isAbsolute, join, normalize, resolve } from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
@@ -831,14 +832,14 @@ export class Worker {
     let err = '';
     tar.stderr.on('data', (d) => (err += d));
     const done = new Promise((ok, fail) => tar.on('error', fail).on('exit', (code) => (code ? fail(new Error(`tar: ${err.trim() || `exit ${code}`}`)) : ok(null))));
-    tar.stdin.on('error', () => {});
+    done.catch(() => {}); // it may fail while the download goes on
     try {
-      for await (const chunk of res.body) if (!tar.stdin.write(chunk)) await new Promise((r) => tar.stdin.once('drain', r));
+      await pipeline(res.body, tar.stdin, { signal: t.stop.signal });
     } catch (err) {
       tar.kill();
+      if (err.code === 'EPIPE') await done; // tar stopped reading, and says why
       throw err;
     }
-    tar.stdin.end();
     await done;
   }
 
@@ -937,7 +938,7 @@ export class Worker {
       if (!this.boxes.has(container)) this.boxes.set(container, await this.boxFacts(container, has === want ? systemd : null));
       return;
     }
-    const r = await this.exec(podman, ['run', '-d', ...args], 15 * 60_000);
+    const r = await this.exec(podman, ['run', '-d', ...args], 15 * 60_000, self?.stop.signal);
     try {
       if (r.code) throw new Error(`the worker container did not start: ${r.err.trim().split('\n').pop()}`);
       if (systemd) await this.bootSystemd(container, launch.home);

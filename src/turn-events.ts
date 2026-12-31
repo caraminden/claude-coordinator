@@ -1,6 +1,6 @@
 // What the server does with each line of a running turn's stream: what it stores and shows, the turn's result, the
 // commands it loaded, its status trailer, sent-back replies, the pushes it makes, and load errors.
-// Reading the stream itself stays in runner.ts; one event's shape is src/stream-events.ts.
+// Reading the stream itself is src/turn-follow.ts; one event's shape is src/stream-events.ts.
 // Moved out of runner.ts (#1840): it takes what it needs from the Runner as `TurnEventsDeps`.
 import type { EventRow, Store, TicketState, TurnResult } from './db.ts';
 import type { CompactWatch } from './compactions.ts';

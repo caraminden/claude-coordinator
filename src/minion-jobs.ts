@@ -260,7 +260,7 @@ export class MinionJobs {
     if (job.container) {
       const exec = ['podman', 'exec', '-d', job.container, ...wrapper];
       if (!this.d.units()) return run(exec);
-      // In a scope of its own, as a container's turns are (runner.ts spawnInContainer): a restart of the server leaves it alone.
+      // In a scope of its own, as a container's turns are (turn-follow.ts spawnInContainer): a restart of the server leaves it alone.
       try {
         await run(['systemd-run', '--user', '--scope', '--collect', '--quiet', unit, '--slice=citadel-turns.slice', ...exec]);
         fallbacks.started('scope');

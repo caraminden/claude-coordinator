@@ -162,6 +162,20 @@ test('Back and Forward work after the app opened on its kept chat (#1854)', { sk
   await until('the way forward again', async () => (await page.eval(nav)) === 'back false, forward true');
 });
 
+/** Keep each answer `which` (an expression on `url`) picks in `window.held` until its letGo(). The computers' problems are made up: a test server has none. */
+const hold = (page: Page, which: string) =>
+  page.eval(`(() => {
+    const real = window.fetch;
+    window.held = [];
+    window.fetch = async (at, opts) => {
+      const url = String(at);
+      const problem = { id: 'p1', kind: 'off', machine: 'their-pc', what: 'Their PC is off', why: '', since: 0, exact: true, act: null };
+      const res = url.endsWith('api/machine-problems') ? new Response(JSON.stringify([problem])) : await real(at, opts);
+      if (${which}) await new Promise((letGo) => window.held.push({ url, letGo }));
+      return res;
+    };
+  })()`);
+
 test('signing out forgets the kept chat, and what was asked, so the next person signing in on that page keeps none of it', { skip }, async (t) => {
   const { srv, hash, ticket } = await server(t);
   const page = await openOnce(srv, hash);
@@ -174,16 +188,7 @@ test('signing out forgets the kept chat, and what was asked, so the next person 
   assert.equal(await page.eval(`import(new URL('base.js', location.href)).then(async (m) => (await m.api('api/machine-problems'), 'api/machine-problems' in m.keptAnswers(${ticket.project_id}, ${ticket.id})))`), false);
   // Answers still on their way at the sign-out, which come after it (#3202): a list, an open chat's news, your computers'
   // problems and a chat being opened. Held from before that chat exists, as an idle page may prefetch it by itself.
-  await page.eval(`(() => {
-    const real = window.fetch;
-    window.held = [];
-    window.fetch = async (url, opts) => {
-      const problem = { id: 'p1', kind: 'off', machine: 'their-pc', what: 'Their PC is off', why: '', since: 0, exact: true, act: null };
-      const res = String(url).endsWith('api/machine-problems') ? new Response(JSON.stringify([problem])) : await real(url, opts);
-      if (/\\/events/.test(String(url)) || (window.late && /api\\/(projects|machine-problems)$/.test(String(url)))) await new Promise((letGo) => window.held.push({ url: String(url), letGo }));
-      return res;
-    };
-  })()`);
+  await hold(page, String.raw`/\/events/.test(url) || (window.late && /api\/(projects|machine-problems)$/.test(url))`);
   const other = (await srv.call(`/api/projects/${ticket.project_id}/tickets`, { title: 'Other', message: 'a second chat' })).data;
   await until("the second chat's turn to end", async () => (await srv.call(`/api/tickets/${other.id}`)).data.ticket.status !== 'running');
   const row = `document.querySelector('a.thread-row[data-id="${other.id}"]')`;
@@ -214,10 +219,31 @@ test('a sign-in that ran out forgets the chats read too, as signing out does (#3
   const page = await openOnce(srv, hash);
   const cached = `import(new URL('core.js', location.href)).then((m) => !!m.cachedEvents(${ticket.id}))`;
   assert.equal(await page.eval(cached), true);
+  await page.eval(`localStorage.setItem('cc-home', '{"me":"Cara"}')`); // as a visit to Home leaves
   await page.send('Network.clearBrowserCookies');
   await page.eval(`import(new URL('base.js', location.href)).then((m) => m.api('api/me').catch(() => undefined)).then(() => undefined)`);
   await waitFor(page, 'the sign-in screen', `document.querySelector('#login-form:not([hidden])')`);
   assert.equal(await page.eval(cached), false);
+  assert.equal(await page.eval(`localStorage.getItem('cc-home')`), null);
+});
+
+test("a Home answer that comes after a sign-out isn't the next person's (#3202)", { skip }, async (t) => {
+  const { srv, hash, ticket } = await server(t);
+  const made = (await srv.call('/api/people', { name: 'Bob' })).data;
+  const invited = await fetch(`${srv.base}/api/invite/${made.token}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: PASSWORD }) });
+  assert.equal(invited.status, 200);
+  assert.equal((await srv.call(`/api/projects/${ticket.project_id}/members`, { person: made.person.id })).status, 200); // Home is for someone in a scheme
+  const page = await openOnce(srv, hash);
+  await page.eval(`(location.hash = '#/home', undefined)`);
+  await waitFor(page, "Cara's Home", `JSON.parse(localStorage.getItem('cc-home') ?? '{}').me === 'Cara'`);
+  await hold(page, String.raw`/api\/home/.test(url)`);
+  await page.eval(`import(new URL('home.js', location.href)).then((m) => { window.asked = m.refreshHome(); })`);
+  await waitFor(page, "Cara's next answer to be held", 'window.held.length === 1');
+  await page.eval(`import(new URL('core.js', location.href)).then((m) => m.logout())`);
+  await page.eval(`(() => { const f = document.getElementById('login-form'); f.login.value = 'Bob'; f.password.value = ${JSON.stringify(PASSWORD)}; f.requestSubmit(); })()`);
+  await waitFor(page, "Bob's own answer to be held", `!document.getElementById('login-form') && window.held.length > 1`);
+  await page.eval(`(window.held[0].letGo(), window.asked)`);
+  assert.equal(await page.eval(`localStorage.getItem('cc-home')`), null, "Cara's answer isn't kept as Bob's");
 });
 
 test('signed out, the top bar has no usage meter or chips (#1439); signing back in brings them back with no reload', { skip }, async (t) => {

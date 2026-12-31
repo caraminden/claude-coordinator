@@ -279,7 +279,7 @@ export async function api(path, opts = {}) {
   }
   if (res.status === 401 && path !== 'api/login') {
     me = null;
-    forgetKept();
+    forgetKept(), forgetHome();
     answers = new Map();
     showLogin();
     throw new Error('Not logged in');

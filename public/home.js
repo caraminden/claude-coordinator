@@ -122,10 +122,12 @@ export function refreshHomeSoon() {
 export async function refreshHome() {
   if (!view?.home) return;
   const mine = ++reads;
+  const who = me;
   // Its time zone rides along, for the night hold on its person's machine notices (friends' PCs F2): kept only when it changes.
   const got = await api(`api/home?tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`).catch(() => null);
   // Two reads overlap: the older answer, landing last, must not draw over the newer (as inbox.js).
-  if (!view?.home || mine < drawn) return;
+  // And one asked for before a sign-out is the last person's (#3202).
+  if (!view?.home || mine < drawn || who !== me) return;
   drawn = mine;
   failed = !got;
   if (!got) return void drawPanel();

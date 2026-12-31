@@ -166,7 +166,7 @@ export class MachineCopies {
     if (!stays) delete copies[dir];
     else if (c.stays !== stays) {
       c.stays = stays;
-      this.d.note(c.ticket, `${c.name} keeps its copy of this minion: ${stays.slice(0, 300)} can't come home (a git repo of its own, or a key), so deleting it would lose them. Delete them there, or move them, and it goes.`);
+      this.d.note(c.ticket, `${c.name} keeps its copy of this minion: ${stays.slice(0, 300)} can't come home (a git repo of its own, a key, or a folder that can't be read), so deleting it would lose them. Delete them there, or move them, and it goes.`);
     }
     this.save(machineId, copies);
   }

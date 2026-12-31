@@ -620,7 +620,9 @@ function configText(entries) {
 /** @typedef {[size: number, mtime: number]} Stat a file's size and time (ms) */
 /** @typedef {{ id: string, path: string, partial?: boolean, session?: boolean }} Root a folder on the machine. partial: the server lists only some of its own; session: the server's copy is the record before a turn, and transcripts only grow */
 
-const STAGING = '.citadel-sync';
+export const STAGING = '.citadel-sync';
+/** The roots every minion of the scheme shares. */
+const OTHERS_TOO = /^(shared|memory)$/;
 
 /** @param {{ size: number, mtimeMs: number }} st @returns {Stat} */
 const asStat = (st) => [st.size, Math.round(st.mtimeMs)];
@@ -639,35 +641,73 @@ export const runs = (file) =>
 /** @param {Stat | null | undefined} a @param {Stat | null | undefined} b */
 export const same = (a, b) => (!a && !b) || (!!a && !!b && a[0] === b[0] && a[1] === b[1]);
 
-/** Every plain file under a folder, by path in it; links are not followed or listed, nor key and env files. @param {string} root @returns {Promise<Map<string, Stat>>} */
-export async function listTree(root) {
-  /** @type {Map<string, Stat>} */
-  const files = new Map();
+/** @typedef {Map<string, 'link' | 'unread'>} Skipped paths a listing left out, and why: what is at or under one is unknown, not gone */
+
+/**
+ * Every plain file's path under a folder, key and env files too. Folder by folder: readdir's own `recursive` goes through
+ * links, which listed a file a second time under a path that isn't its own (#3215). @param {string} root @param {Skipped} skipped
+ */
+async function walk(root, skipped) {
   /** @type {string[]} */
   const names = [];
-  const entries = await readdir(root, { recursive: true, withFileTypes: true }).catch(() => []);
-  for (const e of entries) if (e.isFile() && !SECRET_NAME.test(e.name)) names.push(relative(root, join(e.parentPath, e.name)));
+  for (let dirs = ['']; dirs.length; ) {
+    /** @type {string[]} */
+    const next = [];
+    for (let i = 0; i < dirs.length; i += 64) {
+      await Promise.all(
+        dirs.slice(i, i + 64).map(async (dir) => {
+          const entries = await readdir(join(root, dir), { withFileTypes: true }).catch((err) => {
+            if (err.code !== 'ENOENT') skipped.set(dir, 'unread');
+            return [];
+          });
+          for (const e of entries) {
+            const n = join(dir, e.name);
+            if (e.name === STAGING) continue;
+            if (e.isSymbolicLink()) skipped.set(n, 'link');
+            else if (e.isDirectory()) next.push(n);
+            else if (e.isFile()) names.push(n);
+          }
+        }),
+      );
+    }
+    dirs = next;
+  }
+  return names;
+}
+
+/** Every plain file under a folder, by path in it; links are not followed or listed, nor key and env files. @param {string} root @param {Skipped} [skipped] filled with what was left out @returns {Promise<Map<string, Stat>>} */
+export async function listTree(root, skipped = new Map()) {
+  /** @type {Map<string, Stat>} */
+  const files = new Map();
+  const names = (await walk(root, skipped)).filter((n) => !SECRET_NAME.test(basename(n)));
   for (let i = 0; i < names.length; i += 64) {
     await Promise.all(
       names.slice(i, i + 64).map(async (n) => {
-        if (n.split(sep).includes(STAGING)) return;
-        const st = await statOf(join(root, n));
-        if (st) files.set(n, st);
+        const st = await lstat(join(root, n)).catch((err) => void (err.code === 'ENOENT' || skipped.set(n, 'unread')));
+        if (st?.isFile()) files.set(n, asStat(st));
       }),
     );
   }
   return files;
 }
 
-/** A path from the other side, as a file under `root`: plain, inside it, and reached through no link. Null when it isn't. @param {string} root @param {unknown} rel */
+/** Whether a path is at or under one of these. @param {Set<string>} skipped @param {string} rel */
+function under(skipped, rel) {
+  if (skipped.has('')) return true;
+  for (let p = rel; p !== '.'; p = dirname(p)) if (skipped.has(p)) return true;
+  return false;
+}
+
+/** A path from the other side, as a file under `root`: plain, inside it, and reached through no link, one that stays inside it included. Null when it isn't. @param {string} root @param {unknown} rel */
 export async function inside(root, rel) {
   if (typeof rel !== 'string' || !rel || rel.includes('\0') || isAbsolute(rel) || normalize(rel) !== rel || rel === '.' || rel.split(sep)[0] === '..') return null;
+  const file = join(root, rel);
   // The nearest folder there already: every folder past it is made by us.
-  let up = dirname(join(root, rel));
+  let up = dirname(file);
   while (!existsSync(up) && up.length > root.length) up = dirname(up);
-  if (!existsSync(up)) return join(root, rel);
-  const [real, base] = [await realpath(up), await realpath(root)];
-  return real === base || real.startsWith(base + sep) ? join(root, rel) : null;
+  if (!existsSync(up)) return file;
+  const [real, base, st] = await Promise.all([realpath(up), realpath(root), lstat(file).catch(() => null)]);
+  return real === join(base, relative(root, up)) && !st?.isSymbolicLink() ? file : null;
 }
 
 /** @param {string} file @param {number} upTo @returns {Promise<string>} */
@@ -756,9 +796,10 @@ export class Frames {
  * Take in a frame's files, each written aside and renamed into place, whole, only while the copy here is still `expect`
  * (what the sender thought it was). Returns what became of each: its size and time here now, or why it was left.
  * @param {Frames} frames @param {FileHead[]} files @param {(f: FileHead) => Promise<{ root: string, file: string } | null>} place
- * @param {(f: FileHead, here: Stat | null) => number} mtime its time here @returns {Promise<({ ok: Stat } | { left: 'changed' | 'whole' | 'refused' })[]>}
+ * @param {(f: FileHead, here: Stat | null) => number} mtime its time here
+ * @param {(f: FileHead, to: { root: string, file: string }) => Promise<unknown>} [keep] put the copy here aside before other content goes over it @returns {Promise<({ ok: Stat } | { left: 'changed' | 'whole' | 'refused' })[]>}
  */
-export async function take(frames, files, place, mtime) {
+export async function take(frames, files, place, mtime, keep) {
   /** @type {{ f: FileHead, to: { root: string, file: string } | null, part: string | null }[]} */
   const parts = [];
   /** @type {Set<string>} */
@@ -799,6 +840,8 @@ export async function take(frames, files, place, mtime) {
           const at = new Date(mtime(f, here));
           if (f.x) await chmod(part, f.root === 'shared' || f.root === 'files' ? 0o775 : 0o700);
           await utimes(part, at, at);
+          // One that only grew holds the old one (its hash above says so).
+          if (keep && here && !f.from && !(here[0] === f.size && (await sha256(part, f.size)) === (await sha256(to.file, f.size)))) await keep(f, to);
           await rename(part, to.file);
           said.push({ ok: /** @type {Stat} */ (await statOf(to.file)) });
         } catch {
@@ -813,14 +856,15 @@ export async function take(frames, files, place, mtime) {
   }
 }
 
-/** @typedef {Record<string, { l: Stat | null, r: Stat | null }>} Base the last time both sides were the same: each file as it was here and there */
+/** @typedef {Record<string, { l: Stat | null, r: Stat | null, sent?: Stat }>} Base the last time both sides were the same: each file as it was here and there. sent: as it was when it went home aside */
 
 /**
  * What to do for each file of a root, from the copy here (`local`), the server's (`remote`), and what both were when last
  * the same. A change on one side goes to the other. Changed on both: the newest write wins, and a write beats a delete.
  * `mirror` (a session before its turn): the server's copy is the record and wins.
  * @param {Map<string, Stat>} local @param {Map<string, Stat>} remote @param {Base} base
- * @param {{ partial?: boolean, mirror?: boolean, skew?: number }} [o] skew: the server's clock less this one's
+ * What a listing skipped (a link, a folder it couldn't read) may hold the file still: its absence deletes nothing.
+ * @param {{ partial?: boolean, mirror?: boolean, skew?: number, skipHere?: Set<string>, skipThere?: Set<string> }} [o] skew: the server's clock less this one's
  */
 export function reconcile(local, remote, base, o = {}) {
   /** @type {{ push: string[], pull: string[], dropHere: string[], dropThere: string[], same: string[] }} */
@@ -851,6 +895,9 @@ export function reconcile(local, remote, base, o = {}) {
     else if (l[1] + (o.skew ?? 0) > r[1]) plan.push.push(p);
     else plan.pull.push(p);
   }
+  const { skipHere, skipThere } = o;
+  if (skipHere?.size) for (const k of /** @type {const} */ (['dropThere', 'pull'])) plan[k] = plan[k].filter((p) => !under(skipHere, p));
+  if (skipThere?.size) plan.dropHere = plan.dropHere.filter((p) => !under(skipThere, p));
   return plan;
 }
 
@@ -858,7 +905,7 @@ export function reconcile(local, remote, base, o = {}) {
 
 /**
  * @typedef {{ repo: string, cwd: string, name: string, config: [string, string][], exclude: string, main: { head: string, branch: string | null } | null, refs: Record<string, string> | null, snap: string, last: string | null, moved?: boolean, branch?: string | null, shipsTo?: Record<string, string> }} GitLook
- * @typedef {{ now: number, ticket: number, git: GitLook | null, roots: (Root & { files: [string, number, number][] })[] }} Look
+ * @typedef {{ now: number, ticket: number, git: GitLook | null, roots: (Root & { files: [string, number, number][], skipped?: string[] })[] }} Look
  */
 
 /** A connection with nothing on it for so long is a dead one. */
@@ -1029,11 +1076,12 @@ export class Machine {
     /** @type {Base} */
     const base = JSON.parse(await readFile(this.baseFile(root), 'utf8').catch(() => '{}'));
     const home = new Map(root.files.map(([p, size, mtime]) => [p, [size, mtime]]));
-    const unsent = [...(await listTree(at))].filter(([p, st]) => !same(st, base[p]?.l) && !same(st, /** @type {Stat} */ (home.get(p) ?? null))).map(([p]) => p);
+    const unsent = [...(await listTree(at))].filter(([p, st]) => !same(st, base[p]?.l) && !(base[p]?.sent && same(st, base[p].sent)) && !same(st, /** @type {Stat} */ (home.get(p) ?? null))).map(([p]) => p);
     const went = await this.put(at, root.id, unsent, now);
     if (!went.length) return 0;
-    // As if it were the copy both had: the next start takes the server's, and a file only here goes.
-    for (const { rel, st } of went) base[rel] = { l: st, r: [-1, 0] };
+    // As if it were the copy both had: the next start takes the server's, and a file only here goes. Not in a folder other
+    // minions' turns here work in, where it may be one's new file: that goes home with its own turn (#3215).
+    for (const { rel, st } of went) base[rel] = OTHERS_TOO.test(root.id) ? { l: base[rel]?.l ?? null, r: base[rel]?.r ?? null, sent: st } : { l: st, r: [-1, 0] };
     await this.saveBase(this.baseFile(root), base);
     return went.length;
   }
@@ -1079,9 +1127,16 @@ export class Machine {
   async clear(all) {
     const look = await this.rescue();
     const work = look.git && this.at(look.git.cwd);
-    const own = look.roots.filter((r) => all || !/^(shared|memory)$/.test(r.id));
+    const own = look.roots.filter((r) => all || !OTHERS_TOO.test(r.id));
     const keys = [];
-    for (const r of own) for (const e of await readdir(this.at(r.path), { recursive: true, withFileTypes: true }).catch(() => [])) if (e.isFile() && SECRET_NAME.test(e.name)) keys.push(join(e.parentPath, e.name));
+    for (const r of own) {
+      /** @type {Skipped} */
+      const skipped = new Map();
+      const names = (await walk(this.at(r.path), skipped)).filter((n) => SECRET_NAME.test(basename(n)));
+      // A folder it can't read may hold work that never went home.
+      for (const [n, why] of skipped) if (why === 'unread') names.push(n);
+      keys.push(...names.map((n) => join(this.at(r.path), n)));
+    }
     if (work && existsSync(join(work, '.git'))) {
       const { nested } = await snapshot(work);
       const loose = (await git(['-C', work, 'ls-files', '--others', '--exclude-standard', '-z'])).split('\0').filter((f) => SECRET_NAME.test(basename(f)));
@@ -1381,12 +1436,16 @@ export class Machine {
     const baseFile = this.baseFile(root);
     /** @type {Base} */
     const base = JSON.parse(await readFile(baseFile, 'utf8').catch(() => '{}'));
-    const local = await listTree(at);
+    // Marked as gone by the rescue of a closed minion's copy, before #3215: it may be another's new file.
+    if (OTHERS_TOO.test(root.id)) for (const p of Object.keys(base)) if (base[p].r?.[0] === -1) delete base[p];
+    /** @type {Skipped} */
+    const skipped = new Map();
+    const local = await listTree(at, skipped);
     /** @type {Map<string, Stat>} */
     const remote = new Map(root.files.map(([p, size, mtime]) => [p, [size, mtime]]));
     // An earlier session of the minion's, which this turn was not sent.
     if (root.session && !start) for (const p of remote.keys()) if (!local.has(p) && !base[p]) remote.delete(p);
-    const plan = reconcile(local, remote, base, { partial: root.partial, mirror: start && !!root.session, skew });
+    const plan = reconcile(local, remote, base, { partial: root.partial, mirror: start && !!root.session, skew, skipHere: new Set(skipped.keys()), skipThere: new Set(root.skipped) });
     const before = JSON.stringify(base);
     if (!local.size || (!remote.size && !root.partial)) for (const p of Object.keys(base)) delete base[p];
     for (const p of plan.same) {
@@ -1398,7 +1457,6 @@ export class Machine {
       if (file && same(await statOf(file), local.get(p))) await unlink(file).catch(() => {});
       delete base[p];
     }
-    for (const batch of batches(plan.dropThere.map((rel) => ({ rel, size: 0 })))) for (const p of (await this.json('drop', { root: root.id, files: batch.map(({ rel }) => ({ rel, expect: remote.get(rel) })) })).dropped) delete base[p];
     if (start && root.session) {
       // A transcript's end a lost turn left here that never got home: kept aside, not written over.
       const aside = join(this.state, 'left', `${ticket}-${Date.now()}-${root.id}`);
@@ -1409,7 +1467,7 @@ export class Machine {
       }
     }
     /** @type {string[]} */
-    const left = [];
+    let left = [];
     const pull = plan.pull.map((rel) => ({ rel, size: remote.get(rel)?.[0] ?? 0 }));
     let bytes = pull.reduce((n, f) => n + f.size, 0);
     for (const batch of batches(pull)) {
@@ -1435,6 +1493,12 @@ export class Machine {
         base,
         true,
       ).then((names) => left.push(...names));
+    // Deletes last, and not one of a file that is still to arrive: a moved one goes from its old place once it is in its new one.
+    const stuck = left.map((rel) => local.get(rel));
+    const drops = plan.dropThere.filter((p) => !stuck.some((st) => same(st, base[p].l))).map((rel) => ({ rel, size: 0 }));
+    for (const batch of batches(drops)) for (const p of (await this.json('drop', { root: root.id, all: drops.length, files: batch.map(({ rel }) => ({ rel, expect: remote.get(rel) })) })).dropped) delete base[p];
+    // A file deleted there may have been in the way of a folder.
+    if (left.length && drops.length) left = await this.push(root, at, left, remote, base, true);
     if (JSON.stringify(base) !== before) await this.saveBase(baseFile, base);
     return left;
   }

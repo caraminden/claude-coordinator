@@ -173,6 +173,11 @@ no `podman exec`, no `/proc`. Five places asking "which kind" would become five 
   refused. Files that changed here are kept there before the machine's go over them.
 - A file the machine only stopped sending (ignored now, a key) stays here. Stashes come home as kept refs, tags as tags.
 - Deletes travel too, only over a copy the other side left alone, and a side that lost a whole folder deletes nothing.
+- What is at a link, or under a link or a folder that can't be read, is unknown, not gone: it deletes nothing, and nothing is
+  read, written or deleted through a link (#3215: a folder link listed a library twice, and deleting the second listing
+  deleted the library). A moved file goes from its old place only once it has arrived in its new one.
+- What a machine's copy deletes or replaces here is kept in `.citadel-sync/kept/` beside the folder, with a `log.txt`; of a
+  file one turn replaces again and again, the version before that turn. Nothing clears it.
 - A turn's `exit.json` goes home after its last checkpoint, so the runner's end-of-turn work (session save, branch state,
   links) reads the turn's files and needed no change.
 - A tool that reads the worktree here waits for a checkpoint in one place: `turnCall` in `src/routes/machines.ts`, by the

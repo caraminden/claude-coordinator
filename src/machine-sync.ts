@@ -8,15 +8,15 @@
 // started from: a worktree with a landing running in it, or one that moved meanwhile, is left as it is and the
 // machine's copy is kept in refs/citadel/kept/<ticket>/, which the minion's chat says.
 import { createHash } from 'node:crypto';
-import { access, readFile, unlink, writeFile } from 'node:fs/promises';
+import { access, appendFile, copyFile, link, mkdir, mkdtemp, readFile, rename, writeFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { basename, dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { Changed, Frames, ZERO, beenOn, branchOf, configEntries, cutOff, place, branchesElsewhere, commonDir, complete, frame, git, gitDirOf, inside, listTree, packTo, refsOf, runs, same, snapHead, snapshot, statOf, take, unpack } from '../public/machine-sync.mjs';
+import { Changed, Frames, STAGING, ZERO, beenOn, branchOf, configEntries, cutOff, place, branchesElsewhere, commonDir, complete, frame, git, gitDirOf, inside, listTree, packTo, refsOf, runs, same, snapHead, snapshot, statOf, take, unpack } from '../public/machine-sync.mjs';
 import type { Project, Store, Ticket } from './db.ts';
 import { HttpError, json, readJson } from './http.ts';
-import { ZONE } from './pacific.ts';
+import { ZONE, pacificStampYear } from './pacific.ts';
 import { filesSent } from './machine-start.ts';
 import type { Placed } from './machine-turn.ts';
 import type { FileHead } from '../public/machine-sync.mjs';
@@ -171,13 +171,14 @@ async function look(d: StateDeps, dir: string, at: string, s: TurnState, t: Tick
   const roots = [];
   for (const { home, ...r } of rootsOf(d, s, t, p)) {
     if (only && !only.includes(r.id)) continue;
-    let files = [...(await listTree(home))];
+    const skipped = new Map<string, 'link' | 'unread'>();
+    let files = [...(await listTree(home, skipped))];
     if (start && r.id === 'session') {
       // Its own conversation, not those of sessions before it.
       const own = new Set((await sessionFiles(t, p, s.config.here)).map((f) => join(s.config.here, f)));
       files = files.filter(([f]) => own.has(join(home, f)));
     }
-    roots.push({ ...r, files: files.map(([f, [size, mtime]]) => [f, size, mtime]) });
+    roots.push({ ...r, files: files.map(([f, [size, mtime]]) => [f, size, mtime]), skipped: [...skipped.keys()] });
   }
   const w = body.git === false ? null : await worktree(t, p);
   return { now: Date.now(), ticket: t.id, git: w && (await alone(t.id, () => lookGit(d, dir, at, t, w, start))), roots };
@@ -276,6 +277,12 @@ async function commit(d: StateDeps, dir: string, at: string, t: Ticket, w: Work,
       const ref = await keep(w, t.id, dir, `before-${cur.sha.slice(0, 12)}`, cur.sha);
       once(d, dir, t.id, 'nested-files', `The files of ${nested.join(', ')} that were here are kept in ${ref} (its work/ folder).`);
     }
+    // A file no commit holds, which the turn deleted: this is the last that has it.
+    const gone = (await git(['--git-dir', w.common, 'diff-tree', '-r', '-z', '--name-only', '--no-renames', '--diff-filter=D', cur.sha, snap, '--', 'work'])).split('\0').filter(Boolean);
+    if (gone.length) {
+      const held = new Set(cur.head ? (await git(['--git-dir', w.common, 'ls-tree', '-r', '-z', '--name-only', cur.head])).split('\0') : []);
+      if (gone.some((f) => !held.has(f.slice('work/'.length)))) await keep(w, t.id, dir, `before-${cur.sha.slice(0, 12)}`, cur.sha);
+    }
     const own: string[] = [];
     const moves: string[] = [];
     for (const r of refs) {
@@ -327,6 +334,45 @@ const timeHere = (skew: number) => (f: { mtime: number }, here: [number, number]
 export function stamp(ms: number): string {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: ZONE, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(ms).map((x) => [x.type, x.value]));
   return `${p.year}${p.month}${p.day}-${p.hour}${p.minute}${p.second}`;
+}
+
+/** Files each turn put here itself, as it left them: a newer version from the same turn goes over one with nothing kept. */
+const mine = new Map<string, [number, number]>();
+function putBy(dir: string, file: string, st: [number, number]) {
+  mine.set(`${dir}\n${file}`, st);
+  if (mine.size > 20_000) mine.delete(mine.keys().next().value!);
+}
+
+/**
+ * What a machine's copy deletes or replaces in a folder here, kept beside that folder, on its disk and in no listing:
+ * .citadel-sync/kept/<time>-<minion>-<x>/<folder>/, and log.txt there says what came when. Nothing clears it.
+ */
+function keeper(root: StateRoot, t: Ticket, at: string) {
+  const under = join(dirname(root.home), STAGING, 'kept');
+  let to: string | null = null;
+  let count = 0;
+  return {
+    under,
+    /** One about to be deleted moves there; one about to be replaced stays until it is. */
+    async keep(rel: string, deleted: boolean) {
+      if (!to) {
+        await mkdir(under, { recursive: true });
+        to = await mkdtemp(join(under, `${stamp(Date.now())}-${t.number ?? t.id}-`));
+      }
+      const kept = join(to, root.id, rel);
+      await mkdir(dirname(kept), { recursive: true });
+      const file = join(root.home, rel);
+      // A link is refused for a file another account owns.
+      await (deleted ? rename(file, kept) : link(file, kept).catch(() => copyFile(file, kept)));
+      count++;
+    },
+    async log(what: 'deleted' | 'replaced') {
+      if (!count) return;
+      const line = `${pacificStampYear(Date.now())} #${t.number ?? t.id} from ${at}, ${root.id}: ${count} ${what}, kept in ${to}`;
+      console.log(`machine sync: ${line}`);
+      await appendFile(join(under, 'log.txt'), `${line}\n`).catch(() => {});
+    },
+  };
 }
 
 /** The scheme repo's own git folder, whether or not the minion's worktree is still here. */
@@ -460,19 +506,37 @@ export async function stateCall(d: StateDeps, op: string, dir: string, at: Place
       const root = rootAt(f.root);
       return root && (await inside(root.home, f.rel)) ? { root: root.home, file: join(root.home, f.rel) } : null;
     };
-    return json(res, 200, { files: await take(frames, files, place, timeHere(skew)) });
+    const keepers = new Map<string, ReturnType<typeof keeper>>();
+    const said = await take(frames, files, place, timeHere(skew), async (f, to) => {
+      if (same(await statOf(to.file), mine.get(`${dir}\n${to.file}`))) return;
+      let k = keepers.get(f.root);
+      if (!k) keepers.set(f.root, (k = keeper(rootAt(f.root)!, t, at.name)));
+      await k.keep(f.rel, false);
+    }).finally(() => Promise.all([...keepers.values()].map((k) => k.log('replaced'))));
+    for (const [i, r] of said.entries()) if ('ok' in r) putBy(dir, join(rootAt(files[i].root)!.home, files[i].rel), r.ok);
+    return json(res, 200, { files: said });
   }
   if (op === 'drop') {
     const body = await readJson(req);
     const root = rootAt(body.root);
+    const files = Array.isArray(body.files) ? body.files : [];
     const dropped: string[] = [];
-    for (const f of root && Array.isArray(body.files) ? body.files : []) {
-      const file = await inside(root!.home, f?.rel);
-      const st = file && (await statOf(file));
-      if (!st || !same(st, f.expect)) continue;
-      await unlink(file);
-      dropped.push(f.rel);
+    if (!root) return json(res, 200, { dropped });
+    const kept = keeper(root, t, at.name);
+    try {
+      for (const f of files) {
+        const file = await inside(root.home, f?.rel);
+        const st = file && (await statOf(file));
+        if (!st || !same(st, f.expect)) continue;
+        await kept.keep(f.rel, true);
+        dropped.push(f.rel);
+      }
+    } finally {
+      await kept.log('deleted');
     }
+    // What a turn does by itself is no news; a whole folder may be a mistake.
+    const all = typeof body.all === 'number' ? body.all : files.length;
+    if (dropped.length && all >= 50) once(d, dir, t.id, `dropped ${root.id} ${all}`, `${all} files in ${root.home} were deleted on ${at.name}, so they are deleted here too. If that was a mistake: they are kept in ${kept.under}/ (its log.txt says which folder).`);
     return json(res, 200, { dropped });
   }
   if (op === 'done') {

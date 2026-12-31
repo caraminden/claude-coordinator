@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
-import { Changed, Frames, Machine, frame, inside, reconcile, restore, snapshot, take } from '../public/machine-sync.mjs';
+import { Changed, Frames, Machine, frame, inside, listTree, reconcile, restore, snapshot, take } from '../public/machine-sync.mjs';
 import { HttpError, json } from '../src/http.ts';
 import { dropMachineRefs, readsDisk, stateCall, type StateDeps } from '../src/machine-sync.ts';
 import { keepTitles } from '../src/workspace.ts';
@@ -879,6 +879,215 @@ test('folders: a script stays runnable, many deletes go in parts, and what canno
   assert.match(s.notes.join(), /notes could not be written here. They are still on Desk/);
 });
 
+/** What the copy put aside on the server instead of deleting or replacing it, by path in its folder. */
+function keptAt(folder: string) {
+  const at = join(dirname(folder), '.citadel-sync', 'kept');
+  const files: Record<string, string> = {};
+  for (const d of existsSync(at) ? readdirSync(at) : []) if (d !== 'log.txt') for (const [f, text] of Object.entries(all(join(at, d)))) files[f] = Buffer.from(text.slice(2), 'base64').toString();
+  return { files, log: existsSync(join(at, 'log.txt')) ? readFileSync(join(at, 'log.txt'), 'utf8') : '' };
+}
+
+test('a folder link on the machine never costs the files it leads to, here or there (#3215)', async () => {
+  const s = await scheme();
+  const shared = join(s.server, 'shared', 'project');
+  const there = s.prefix + shared;
+  const lib = (at: string) => ['0', '1', '2'].filter((n) => existsSync(join(at, 'rig', 'node_modules', 'three', `${n}.js`))).length;
+  for (const n of ['0', '1', '2']) put(join(shared, 'rig', 'node_modules', 'three', `${n}.js`), n);
+  put(join(shared, 'README.md'), 'x');
+  const eight = s.minion(8);
+  await s.machine.sync({ start: true });
+  await eight.machine.sync({ start: true });
+  mkdirSync(join(there, 'film'));
+  symlinkSync('../rig/node_modules', join(there, 'film', 'node_modules'));
+  // Minion 7 closes and its copy there is cleared, while 8 works on.
+  s.mode.copy = true;
+  assert.deepEqual(await s.machine.clear(false), {});
+  s.mode.copy = false;
+  for (let i = 0; i < 3; i++) await eight.machine.sync({});
+  assert.equal(lib(there), 3, 'on the machine');
+  assert.equal(lib(shared), 3, 'here');
+  assert.ok(!existsSync(join(s.server, 'shared', '7', 'away')), 'what is seen through a link is no work of its own');
+});
+
+test("a running minion's new shared file still goes home when another's copy there is cleared", async () => {
+  const s = await scheme();
+  const shared = join(s.server, 'shared', 'project');
+  const eight = s.minion(8);
+  put(join(shared, 'old.md'), 'x');
+  await s.machine.sync({ start: true });
+  await eight.machine.sync({ start: true });
+  put(join(s.prefix + shared, 'new.md'), 'made there');
+  s.mode.copy = true;
+  await s.machine.rescue();
+  await s.machine.clear(false);
+  s.mode.copy = false;
+  assert.equal(readdirSync(join(s.server, 'shared', '7', 'away')).length, 1, 'sent aside once');
+  await eight.machine.sync({});
+  assert.equal(readFileSync(join(s.prefix + shared, 'new.md'), 'utf8'), 'made there');
+  assert.equal(readFileSync(join(shared, 'new.md'), 'utf8'), 'made there');
+});
+
+test('a list of what was last the same from before #3215 deletes nothing it would not today', async () => {
+  const s = await scheme();
+  const shared = join(s.server, 'shared', 'project');
+  const there = s.prefix + shared;
+  put(join(shared, 'real', 'a.txt'), 'a');
+  put(join(shared, 'seen', 'a.txt'), 'a');
+  await s.machine.sync({ start: true });
+  // The folder became a link on the machine; a file a closed minion's rescue marked as gone; one that was behind a link here.
+  rmSync(join(there, 'seen'), { recursive: true }); // timing-ok: a folder the test made
+  symlinkSync('real', join(there, 'seen'));
+  put(join(there, 'marked.txt'), 'only there');
+  put(join(there, 'way', 'a.txt'), 'a');
+  symlinkSync('real', join(shared, 'way'));
+  const state = join(s.prefix + s.server, 'turns', '.sync');
+  const file = readdirSync(state).find((f) => f.startsWith('base-') && 'real/a.txt' in JSON.parse(readFileSync(join(state, f), 'utf8')))!;
+  const base = JSON.parse(readFileSync(join(state, file), 'utf8'));
+  const st = (f: string) => [lstatSync(f).size, Math.round(lstatSync(f).mtimeMs)];
+  base['marked.txt'] = { l: st(join(there, 'marked.txt')), r: [-1, 0] };
+  base['way/a.txt'] = { l: st(join(there, 'way', 'a.txt')), r: st(join(shared, 'real', 'a.txt')) };
+  writeFileSync(join(state, file), JSON.stringify(base));
+  for (let i = 0; i < 2; i++) await s.machine.sync({});
+  assert.equal(readFileSync(join(shared, 'seen', 'a.txt'), 'utf8'), 'a', 'here, where it is still a folder');
+  assert.equal(readFileSync(join(there, 'way', 'a.txt'), 'utf8'), 'a', 'there, where it is still a folder');
+  assert.equal(readFileSync(join(there, 'marked.txt'), 'utf8'), 'only there');
+  assert.equal(readFileSync(join(shared, 'marked.txt'), 'utf8'), 'only there');
+  assert.equal(readFileSync(join(shared, 'real', 'a.txt'), 'utf8'), 'a');
+});
+
+test('what a turn deletes or renames there goes home, and what was here is kept aside and logged', async () => {
+  const s = await scheme();
+  const shared = join(s.server, 'shared', 'project');
+  const there = s.prefix + shared;
+  put(join(shared, 'one.txt'), 'one');
+  put(join(shared, 'old.txt'), 'renamed');
+  for (let i = 0; i < 60; i++) put(join(shared, 'sub', 'deep', `${i}.txt`), `text ${i}`);
+  await s.machine.sync({ start: true });
+  unlinkSync(join(there, 'one.txt'));
+  renameSync(join(there, 'old.txt'), join(there, 'new.txt'));
+  await s.machine.sync({});
+  assert.ok(!existsSync(join(shared, 'one.txt')) && !existsSync(join(shared, 'old.txt')));
+  assert.equal(readFileSync(join(shared, 'new.txt'), 'utf8'), 'renamed');
+  assert.deepEqual(keptAt(shared).files, { 'shared/one.txt': 'one', 'shared/old.txt': 'renamed' });
+  assert.deepEqual(s.notes, [], 'two files are no news');
+  // A whole folder vanishes there.
+  rmSync(join(there, 'sub'), { recursive: true }); // timing-ok: a folder the test made
+  await s.machine.sync({});
+  assert.ok(!existsSync(join(shared, 'sub', 'deep', '0.txt')));
+  const { files, log } = keptAt(shared);
+  for (let i = 0; i < 60; i++) assert.equal(files[`shared/sub/deep/${i}.txt`], `text ${i}`);
+  assert.match(log, /^\w+ \d+, \d{4}, .* P[SD]T #7 from Desk, shared: 60 deleted, kept in .*\/kept\/\d{8}-\d{6}-7-\w+$/m);
+  assert.match(s.notes.join('\n'), /60 files .*deleted on Desk.*kept in /);
+  assert.ok(![...readdirSync(there, { recursive: true })].some((f) => String(f).includes('kept')), 'none of it goes to a machine');
+});
+
+test('a moved folder whose new place is refused stays where it was here, until it can move', async () => {
+  const s = await scheme();
+  const shared = join(s.server, 'shared', 'project');
+  const there = s.prefix + shared;
+  for (const n of ['0', '1']) put(join(shared, 'rig', `${n}.js`), n);
+  await s.machine.sync({ start: true });
+  // The new place is a link here, which nothing is written through.
+  mkdirSync(join(s.server, 'elsewhere'));
+  symlinkSync(join(s.server, 'elsewhere'), join(shared, 'to'));
+  mkdirSync(join(there, 'to'));
+  renameSync(join(there, 'rig'), join(there, 'to', 'rig'));
+  await s.machine.sync({ final: true });
+  assert.equal(readFileSync(join(shared, 'rig', '0.js'), 'utf8'), '0');
+  assert.equal(readFileSync(join(shared, 'rig', '1.js'), 'utf8'), '1');
+  assert.deepEqual(readdirSync(join(s.server, 'elsewhere')), []);
+  assert.match(s.notes.join(), /could not be written here. They are still on Desk/);
+  unlinkSync(join(shared, 'to'));
+  await s.machine.sync({});
+  assert.equal(readFileSync(join(shared, 'to', 'rig', '1.js'), 'utf8'), '1');
+  assert.ok(!existsSync(join(shared, 'rig', '1.js')));
+});
+
+test('a file in the way of a folder goes before what is in that folder comes, in one sync', async () => {
+  const s = await scheme();
+  const shared = join(s.server, 'shared', 'project');
+  put(join(shared, 'notes'), 'a file');
+  put(join(shared, 'other'), 'x');
+  await s.machine.sync({ start: true });
+  unlinkSync(join(s.prefix + shared, 'notes'));
+  put(join(s.prefix + shared, 'notes', 'deep.txt'), 'in a folder now');
+  await s.machine.sync({ final: true });
+  assert.equal(readFileSync(join(shared, 'notes', 'deep.txt'), 'utf8'), 'in a folder now');
+  assert.equal(keptAt(shared).files['shared/notes'], 'a file');
+  assert.deepEqual(s.notes, []);
+});
+
+test('a folder that cannot be listed, here or there, says nothing about what it holds', async () => {
+  const s = await scheme();
+  const shared = join(s.server, 'shared', 'project');
+  const there = s.prefix + shared;
+  for (const d of ['one', 'two']) put(join(shared, d, 'sub', 'a.txt'), d);
+  put(join(shared, 'plain.txt'), 'x');
+  await s.machine.sync({ start: true });
+  unlinkSync(join(there, 'plain.txt'));
+  chmodSync(join(there, 'one', 'sub'), 0);
+  chmodSync(join(shared, 'two', 'sub'), 0);
+  try {
+    await s.machine.sync({});
+    await s.machine.sync({});
+    s.mode.copy = true;
+    put(join(s.prefix + s.server, 'shared', '7', 'shut', 'a.txt'), 'unsent');
+    chmodSync(join(s.prefix + s.server, 'shared', '7', 'shut'), 0);
+    // Root reads any folder, so there it lists them and nothing is left unread.
+    if (process.getuid!() !== 0) assert.match((await s.machine.clear(false)).stays ?? '', /server/, 'a copy that could not be read whole is not deleted');
+  } finally {
+    chmodSync(join(there, 'one', 'sub'), 0o755);
+    chmodSync(join(shared, 'two', 'sub'), 0o755);
+    chmodSync(join(s.prefix + s.server, 'shared', '7', 'shut'), 0o755);
+  }
+  assert.ok(!existsSync(join(shared, 'plain.txt')), 'the rest still goes');
+  for (const at of [shared, there]) for (const d of ['one', 'two']) assert.equal(readFileSync(join(at, d, 'sub', 'a.txt'), 'utf8'), d, `${at} ${d}`);
+});
+
+test("a file replaced from a machine is kept as it was before the turn; the turn's own versions are not", async () => {
+  const s = await scheme();
+  const shared = join(s.server, 'shared', 'project');
+  const there = s.prefix + shared;
+  put(join(shared, 'STATE.md'), 'before the turn');
+  put(join(shared, 'touched.md'), 'the same');
+  await s.machine.sync({ start: true });
+  put(join(there, 'STATE.md'), 'first');
+  const later = new Date(Date.now() + 5000);
+  utimesSync(join(there, 'touched.md'), later, later);
+  await s.machine.sync({});
+  put(join(there, 'STATE.md'), 'second one');
+  await s.machine.sync({});
+  assert.equal(readFileSync(join(shared, 'STATE.md'), 'utf8'), 'second one');
+  assert.deepEqual(keptAt(shared).files, { 'shared/STATE.md': 'before the turn' });
+  // Another's change here in between, which the turn's newer one goes over.
+  put(join(shared, 'STATE.md'), 'someone else');
+  put(join(there, 'STATE.md'), 'third version');
+  utimesSync(join(there, 'STATE.md'), new Date(Date.now() + 9000), new Date(Date.now() + 9000));
+  await s.machine.sync({});
+  assert.equal(readFileSync(join(shared, 'STATE.md'), 'utf8'), 'third version');
+  const at = join(s.server, 'shared', '.citadel-sync', 'kept');
+  const texts = readdirSync(at).flatMap((d) => (d === 'log.txt' ? [] : [readFileSync(join(at, d, 'shared', 'STATE.md'), 'utf8')]));
+  assert.deepEqual(texts.sort(), ['before the turn', 'someone else']);
+  assert.match(keptAt(shared).log, /#7 from Desk, shared: 1 replaced, kept in /);
+});
+
+test('a file no commit holds that a turn deletes from its worktree there can be had back here', async () => {
+  const s = await scheme();
+  put(join(s.cwd, 'loose', 'notes.txt'), 'never committed');
+  await s.machine.sync({ start: true });
+  rmSync(join(s.there, 'loose'), { recursive: true }); // timing-ok: a folder the test made
+  unlinkSync(join(s.there, 'b.txt'));
+  await s.machine.sync({});
+  assert.ok(!existsSync(join(s.cwd, 'loose', 'notes.txt')) && !existsSync(join(s.cwd, 'b.txt')), 'the delete goes home');
+  const refs = sh(s.repo, 'for-each-ref', '--format=%(refname)', 'refs/citadel/kept/7').split('\n').filter(Boolean);
+  assert.equal(refs.length, 1);
+  assert.equal(sh(s.repo, 'show', `${refs[0]}:work/loose/notes.txt`), 'never committed');
+  // A committed file is in git already.
+  unlinkSync(join(s.there, 'dir', 'gone.txt'));
+  await s.machine.sync({});
+  assert.equal(sh(s.repo, 'for-each-ref', '--format=%(refname)', 'refs/citadel/kept/7').split('\n').length, 1);
+});
+
 test('a transcript’s end that never got home is kept when the server’s goes over it, and sent home aside', async () => {
   const s = await scheme();
   const log = join('projects', s.slug, `${s.session}.jsonl`);
@@ -1280,9 +1489,26 @@ test('paths from the other side stay inside their folder, and through no link', 
   const dir = join(root, 'inside');
   mkdirSync(join(dir, 'real'), { recursive: true });
   symlinkSync('/tmp', join(dir, 'out'));
+  symlinkSync('real', join(dir, 'in'));
+  put(join(dir, 'real', 'f'), 'x');
+  symlinkSync('f', join(dir, 'real', 'l'));
   assert.equal(await inside(dir, 'real/x'), join(dir, 'real/x'));
   assert.equal(await inside(dir, 'made/deep/x'), join(dir, 'made/deep/x'));
-  for (const bad of ['../x', '/etc/x', 'a/../../x', 'out/x', '', '.', 'a\0b', 3, null]) assert.equal(await inside(dir, bad), null, String(bad));
+  for (const bad of ['../x', '/etc/x', 'a/../../x', 'out/x', 'in/f', 'in/made/x', 'real/l', '', '.', 'a\0b', 3, null]) assert.equal(await inside(dir, bad), null, String(bad));
+});
+
+test('a listing follows no link, a loop included, and says what it left out', async () => {
+  const dir = join(root, 'listed');
+  put(join(dir, 'real', 'f'), 'x');
+  put(join(dir, 'real', '.env'), 'KEY=1');
+  symlinkSync('real', join(dir, 'to'));
+  symlinkSync('.', join(dir, 'loop'));
+  symlinkSync('real/f', join(dir, 'file'));
+  const skipped: NonNullable<Parameters<typeof listTree>[1]> = new Map();
+  assert.deepEqual([...(await listTree(dir, skipped)).keys()], ['real/f']);
+  assert.deepEqual([...skipped.keys()].sort(), ['file', 'loop', 'to']);
+  assert.equal((await listTree(join(dir, 'none'), skipped)).size, 0, 'a folder that is not there is empty');
+  assert.equal(skipped.size, 3);
 });
 
 test('a transfer cut short, or a file that changed while it was read, replaces nothing', async () => {

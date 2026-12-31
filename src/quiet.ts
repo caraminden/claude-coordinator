@@ -9,7 +9,6 @@ import { readFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { ClaudeEvent, ContentBlock } from './claude-events.ts';
 import { onFileThread } from './file-thread.ts';
-import { gruntName } from '../public/grunts.js';
 import { activityLabel, isWorkTool } from '../public/progress.js';
 
 export const QUIET_MS = 5 * 60_000;
@@ -64,6 +63,12 @@ export function toolWords(name: string, input: ContentBlock['input'] | null): st
   const arg = input?.description ?? input?.command ?? input?.file_path ?? input?.pattern ?? input?.url ?? input?.query ?? '';
   const short = String(arg).split('\n')[0].slice(0, 80);
   return short ? `${name}: ${short}` : name;
+}
+
+/** public/ui/chat.js gruntName's rule, held here too: the server importing that page file would make every change to it a restart (tools/deploy.sh SERVER_HELD). test/quiet.test.ts holds the two together. */
+export function gruntName(from: { description?: unknown; subagent_type?: unknown } | null | undefined): string {
+  const name = [from?.description, from?.subagent_type].find((s): s is string => typeof s === 'string' && s.trim() !== '');
+  return name ? name.trim() : 'Grunt';
 }
 
 /** Note a stream event (the main thread's or a Grunt's): any line is a sign of life; tool calls open, their results close. */

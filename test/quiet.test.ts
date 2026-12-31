@@ -4,8 +4,9 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
 import { Runner } from '../src/runner.ts';
+import { gruntName as pageGruntName } from '../public/ui/chat.js';
 import { tempRoot, testPins } from './helpers.ts';
-import { checkProcess, descendants, GRACE_MS, lifeOf, longestTool, noteEvent, QUIET_MS, quietAt, replayed, toolLimit } from '../src/quiet.ts';
+import { checkProcess, descendants, GRACE_MS, gruntName, lifeOf, longestTool, noteEvent, QUIET_MS, quietAt, replayed, toolLimit } from '../src/quiet.ts';
 import { until } from './wait.ts';
 
 const use = (id: string, name: string, input: object) => ({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } });
@@ -23,6 +24,12 @@ test("quiet 5 min after the last output, or 2 min past an open tool's own timeou
   a = noteEvent(a, result('t2'), 5000);
   assert.deepEqual(a.tools, []);
   assert.equal(quietAt(a), 5000 + QUIET_MS, 'results close their calls; the clock restarts at the last line');
+});
+
+test('a Grunt has the same name in a Plot row as in a chat (#3196)', () => {
+  const inputs = [{ description: ' Draw the maps ', subagent_type: 'Explore' }, { description: '  ', subagent_type: 'Explore' }, { subagent_type: ' citadel:scout ' }, { description: 7 }, {}, null, undefined];
+  assert.deepEqual(inputs.map(gruntName), ['Draw the maps', 'Explore', 'citadel:scout', 'Grunt', 'Grunt', 'Grunt', 'Grunt']);
+  assert.deepEqual(inputs.map(gruntName), inputs.map(pageGruntName));
 });
 
 // A Plot's row (#3196). The events' shapes are a real turn's, of 2026-12-30.

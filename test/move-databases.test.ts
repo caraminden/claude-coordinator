@@ -43,6 +43,7 @@ function box() {
   const store = new Store(join(data, 'coordinator.db'));
   store.setSetting('before', 1);
   store.db.exec("WITH RECURSIVE i(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM i WHERE x < 30) INSERT INTO state.claude_state (path, project_id, ticket_id, size, mtime, data) SELECT x, 1, 1, 1, 1, 'x' FROM i");
+  store.db.exec("WITH RECURSIVE i(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM i WHERE x < 30) INSERT INTO deliveries (project_id, kind, to_kind, to_id, when_kind, set_by, created_at, updated_at) SELECT 1, 'x', 'x', x, 'x', 'x', 1, 1 FROM i");
   store.db.close();
   let limit = '60';
   let url = `http://127.0.0.1:${(health.address() as AddressInfo).port}`;
@@ -60,6 +61,7 @@ function box() {
             MOVE_LIVE: live,
             MOVE_URL: url,
             MOVE_HEALTHY_WAIT: '1',
+            MOVE_ANSWER_WAIT: '1',
             MOVE_OPEN_WAIT: limit === '1' ? '30' : '1',
             MOVE_LIMIT: limit,
           },
@@ -73,7 +75,7 @@ function box() {
     chmodSync(join(bin, 'cmp'), 0o755);
   };
   const shorten = () => void (limit = '1');
-  /** Citadel answers nobody, and its unit isn't active. */
+  /** Citadel answers nobody. */
   const down = () => void (url = 'http://127.0.0.1:1');
   const dropins = () => readdirSync(join(root, 'run/systemd/user/claude-coordinator.service.d'));
   return { root, data, there, run, shorten, down, breakCompare, dropins };
@@ -154,6 +156,14 @@ test('the old files may go only once the live ones and a nightly backup made sin
   assert.equal(ok.code, 0, ok.out);
   assert.match(ok.out, /can go, once a person says so/);
 
+  // Rows Citadel clears by itself are named, and hold nothing back.
+  const c = new DatabaseSync(join(b.data, 'coordinator.db'), { timeout: 30_000 });
+  c.exec('DELETE FROM deliveries');
+  c.close();
+  const shrank = await b.run('--check');
+  assert.equal(shrank.code, 0, shrank.out);
+  assert.match(shrank.out, /deliveries had 30 rows and the live file has 0[^]*some tables have fewer rows/);
+
   // Rows gone from the live file: the sessions are what only the old one still has.
   const s = new DatabaseSync(join(b.data, 'state.db'), { timeout: 30_000 });
   s.exec('DELETE FROM claude_state');
@@ -178,6 +188,7 @@ test('the databases come back even when Citadel can no longer start', async () =
   const b = box();
   assert.equal((await b.run(b.there)).code, 0);
   b.down();
+  assert.match((await b.run(b.there)).out, /unknown number of running turns/, 'moving there waits for a Citadel that answers');
   const back = await b.run('--back');
   assert.match(back.out, /moved coordinator\.db events\.db state\.db[^]*Citadel hasn't answered yet/);
   assert.deepEqual(real(b.data), [true, true, true]);

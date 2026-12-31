@@ -12,6 +12,7 @@ import { MSG_DEFAULTS, msgSettings } from './msg-settings.ts';
 import { Relay, LOOP_LIMIT, LOOP_WINDOW_MS } from './minion-relay.ts';
 export { LOOP_LIMIT, LOOP_WINDOW_MS };
 import { askerKey, type EventRow, type Project, type Store, type Ticket, type TicketFields, type TicketState, type TurnResult } from './db.ts';
+import { databaseFolder } from './db-home.ts';
 import { APP_NAME } from './appname.ts';
 import { CompactWatch } from './compactions.ts';
 import type { Claim } from './claims.ts';
@@ -919,6 +920,7 @@ export class Runner {
     };
     this.turnsDir = join(dirname(store.path), 'run', 'turns');
     this.dataDir = resolve(dirname(store.path));
+    databaseFolder(this.dataDir); // looked up now, so a turn's start finds it answered
     this.cleanup = new DismissedCleanup({ store, dataDir: this.dataDir, turns: this.turns, lanes: this.lanes, tmpRoot: (id) => this.tmpRoot(id), emit: (id, kind, data) => this.emit(id, kind, data) });
     this.closer = new Closing({
       store,

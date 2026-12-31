@@ -155,7 +155,7 @@ check() {
         elif ((f < rows)) && [[ $label != nightly || $table != contraption_turn_audit ]]; then # backup.sh leaves that one out
           say "$n: $table had $rows rows and the $label file has $f"
           shrank=1
-          ((rows < 20 || f * 2 >= rows)) || bad=1
+          [[ $table == card_fates || $table == deliveries ]] || ((rows < 20 || f * 2 >= rows)) || bad=1 # Citadel empties those two itself
         fi
       done <<<"$was"
       say "$n: the $label file is whole ($(wc -l <<<"$now") tables, $(awk -F'|' '{ s += $2 } END { print s + 0 }' <<<"$now") rows)"
@@ -207,9 +207,13 @@ deploys=$(git -C "$LIVE" rev-parse --absolute-git-dir)/cc-deploy
 mkdir -p "$deploys"
 exec 7>"$deploys/restart.lock"
 flock -n 7 || die "a deploy is restarting Citadel: try again in a few minutes"
-cut=$(curl -fsS --max-time 10 "$URL/api/health" | sed -n 's/.*"interruptible":\([0-9]*\).*/\1/p') || true
-# A Citadel that can't start has no turns to cut, and going back may be the way out.
-[[ $cut || $("$SYSTEMCTL" --user show -p ActiveState --value "$SERVICE") == active ]] || cut=0
+turns() { curl -fsS --max-time 10 "$URL/api/health" | sed -n 's/.*"interruptible":\([0-9]*\).*/\1/p'; }
+cut=$(turns 2>/dev/null) || true
+# A Citadel that answers nobody for 30 s can't start or hangs, and going back may be the way out.
+if [[ $1 == --back ]]; then
+  for _ in $(seq "${MOVE_ANSWER_WAIT:-30}"); do [[ -z $cut ]] || break; sleep 1; cut=$(turns 2>/dev/null) || true; done
+  cut=${cut:-0}
+fi
 [[ $cut == 0 ]] || die "a restart would cut off ${cut:-an unknown number of} running turns: try again in a few minutes"
 
 self=$(realpath "$0")

@@ -450,7 +450,7 @@ three live databases there inside one restart and leaves a link at each old name
 everything that names them still works (#3186, `src/db-home.ts`); backups stay where
 they are. The old files stay in `backups/before-move/<time>/`. Before a person deletes
 them, `tools/move-databases.sh --check` must pass, after the next nightly backup: old
-files, live files and that backup all whole, with the same tables. After the first write they are out of date, so going back is
+files, live files and that backup all whole, with the same tables and most of their rows. After the first write they are out of date, so going back is
 `tools/move-databases.sh --back`, which copies the current files. With that drive
 missing the server refuses to start and says so in its journal.
 

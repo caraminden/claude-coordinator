@@ -129,7 +129,7 @@
  "src/link-check.ts": {
   "pageText": ["boot",4,"Stop hook child process (pinned copy), not the server"],
   "cardlessChoices": ["boot",1,"Stop hook child process (pinned copy), not the server"],
-  "postedCard": ["boot",1,"Stop hook child process (pinned copy), not the server"],
+  "turnEntries": ["boot",1,"Stop hook child process (pinned copy), not the server"],
   "closeSelfOk": ["boot",1,"Stop hook child process (pinned copy), not the server"],
   "readMarker": ["boot",1,"Stop hook child process (pinned copy), not the server"],
   "check": ["boot",2,"Stop hook child process (pinned copy), not the server"],

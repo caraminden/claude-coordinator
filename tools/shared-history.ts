@@ -22,15 +22,18 @@ const MAX_FILE = 1024 * 1024;
 const MAX_NIGHT = 500 * 1024 * 1024;
 const REF = 'refs/heads/main';
 const CACHES = new Set(['.git', 'node_modules', '__pycache__', '.cache', '.venv', 'venv']);
-/** Top-level folders Citadel empties on a promise: people's kept app chats (src/replay-keep.ts, opt-outs too) and job results (src/machine-jobs.ts). */
-const EXPIRES = new Set(['.replay', 'jobs']);
+/** People's kept app chats (src/replay-keep.ts), at the folder's top: Citadel promises they go after 30 days, or when the person opts out. */
+const CHATS = '.replay';
 
 export interface Night {
   files: number;
   bytes: number;
   /** Files written or deleted since the last save. */
   changed: number;
+  /** What went wrong, for the Status page and the alert: no file names, as people outside a scheme read it too. */
   problems: string[];
+  /** Files left out or missed, by name, for the backup's own log. */
+  notes: string[];
 }
 
 const schemeDir = (dataDir: string, id: string) => {
@@ -40,25 +43,27 @@ const schemeDir = (dataDir: string, id: string) => {
 const repoOf = (dataDir: string, id: string) => join(schemeDir(dataDir, id), 'shared-history.git');
 const git = (repo: string, args: string[], input?: Buffer): Buffer => execFileSync('git', ['--git-dir', repo, ...args], { input, maxBuffer: 2 ** 30, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, TZ: 'America/Los_Angeles', GIT_LITERAL_PATHSPECS: '1' } });
 
-/** A file's bytes when it is text of a size to keep, else null. Media is told by its first 8 KB, so it isn't read whole. */
-function text(path: string): Buffer | null {
-  if (statSync(path).size > MAX_FILE) return null;
+/** A file's bytes when it is text, 'big' when it is text over the limit, else null. Media is told by its first 8 KB, so it isn't read whole. */
+function text(path: string): Buffer | 'big' | null {
   const fd = openSync(path, 'r');
   try {
-    const head = Buffer.alloc(8192);
-    if (head.subarray(0, readSync(fd, head, 0, head.length, 0)).includes(0)) return null;
+    const buf = Buffer.alloc(8192);
+    const head = buf.subarray(0, readSync(fd, buf, 0, buf.length, 0));
+    if (head.includes(0)) return null;
+    // Up to 3 bytes off the end: the cut can fall inside a character.
+    if (statSync(path).size > MAX_FILE) return [0, 1, 2, 3].some((n) => isUtf8(head.subarray(0, head.length - n))) ? 'big' : null;
   } finally {
     closeSync(fd);
   }
   const all = readFileSync(path);
-  return all.length <= MAX_FILE && !all.includes(0) && isUtf8(all) ? all : null;
+  return !all.includes(0) && isUtf8(all) ? all : null;
 }
 
 /** Save one scheme's folder. Null when it has no shared folder and never had one saved. */
 function saveScheme(dataDir: string, id: string, now: number): Night | null {
   const root = join(schemeDir(dataDir, id), 'shared', 'project');
   const repo = repoOf(dataDir, id);
-  const night: Night = { files: 0, bytes: 0, changed: 0, problems: [] };
+  const night: Night = { files: 0, bytes: 0, changed: 0, problems: [], notes: [] };
   if (!existsSync(root)) {
     if (!existsSync(repo)) return null;
     night.problems.push(`scheme ${id}'s shared folder is gone`);
@@ -79,7 +84,8 @@ function saveScheme(dataDir: string, id: string, now: number): Night | null {
     }
 
   const seen = new Set<string>();
-  const unread: string[] = []; // what couldn't be read keeps its last saved version: it isn't deleted
+  const unread: string[] = [];
+  const still = new Set<string>(); // there but not saved tonight (too big now, or no longer text): its last version stays, as it isn't deleted
   const stream: Buffer[] = [];
   let size = 0;
   const quoted = (p: string) => `"${p.replace(/["\\]/g, '\\$&').replaceAll('\n', '\\n')}"`;
@@ -87,7 +93,7 @@ function saveScheme(dataDir: string, id: string, now: number): Night | null {
     const { code, message } = thrown(err);
     if (code === 'ENOENT') return; // deleted since the listing
     unread.push(rel);
-    night.problems.push(`scheme ${id}: can't read ${rel || 'its shared folder'} (${code ?? message})`);
+    night.notes.push(`scheme ${id}: can't read ${rel || 'its shared folder'} (${code ?? message})`);
   };
   const walk = (rel: string) => {
     let entries;
@@ -99,18 +105,22 @@ function saveScheme(dataDir: string, id: string, now: number): Night | null {
     for (const e of entries) {
       const path = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) {
-        if (!CACHES.has(e.name) && !(rel === '' && EXPIRES.has(e.name))) walk(path);
+        if (!CACHES.has(e.name) && path !== CHATS) walk(path);
         continue;
       }
       if (!e.isFile()) continue; // a link's target is kept where it lives
-      let body: Buffer | null;
+      let body: Buffer | 'big' | null;
       try {
         body = text(join(root, path));
       } catch (err) {
         failed(path, err);
         continue;
       }
-      if (!body) continue;
+      if (body === 'big') night.notes.push(`scheme ${id}: ${path} is over 1 MB, so it isn't saved`);
+      if (!body || body === 'big') {
+        still.add(path);
+        continue;
+      }
       seen.add(path);
       night.files++;
       night.bytes += body.length;
@@ -122,8 +132,9 @@ function saveScheme(dataDir: string, id: string, now: number): Night | null {
     }
   };
   walk('');
+  if (unread.length) night.problems.push(`scheme ${id}: ${unread.length} of its files or folders can't be read`);
 
-  const gone = [...before.keys()].filter((p) => !seen.has(p) && !unread.some((u) => u === '' || p === u || p.startsWith(`${u}/`)));
+  const gone = [...before.keys()].filter((p) => !seen.has(p) && !still.has(p) && !unread.some((u) => u === '' || p === u || p.startsWith(`${u}/`)));
   night.changed += gone.length;
   if (!night.changed) return night;
   const message = `${night.files} files`;
@@ -136,7 +147,7 @@ function saveScheme(dataDir: string, id: string, now: number): Night | null {
 
 /** Save every scheme's folder; one that fails is named in `problems` and the rest are still saved. */
 export function saveAll(dataDir: string, now = Date.now()): Night & { schemes: number } {
-  const all = { schemes: 0, files: 0, bytes: 0, changed: 0, problems: [] as string[] };
+  const all = { schemes: 0, files: 0, bytes: 0, changed: 0, problems: [] as string[], notes: [] as string[] };
   const projects = join(dataDir, 'projects');
   for (const id of existsSync(projects) ? readdirSync(projects).filter((n) => /^\d+$/.test(n)) : []) {
     try {
@@ -147,6 +158,7 @@ export function saveAll(dataDir: string, now = Date.now()): Night & { schemes: n
       all.bytes += n.bytes;
       all.changed += n.changed;
       all.problems.push(...n.problems);
+      all.notes.push(...n.notes);
     } catch (err) {
       all.problems.push(`scheme ${id}: ${thrown(err).message?.trim()}`);
     }
@@ -163,7 +175,7 @@ const day = (s: string) => {
 export function getFile(dataDir: string, id: string, path: string, on?: string): { savedOn: string; body: Buffer } {
   const repo = repoOf(dataDir, id);
   const until = on ? [`--before=${day(on)} 23:59:59`] : [];
-  const [commit, savedOn] = git(repo, ['log', '-1', '--diff-filter=AMT', '--format=%H %cd', '--date=format-local:%Y-%m-%d', ...until, REF, '--', path])
+  const [commit, savedOn] = git(repo, ['log', '-1', '--no-renames', '--diff-filter=AMT', '--format=%H %cd', '--date=format-local:%Y-%m-%d', ...until, REF, '--', path])
     .toString()
     .trim()
     .split(' ');
@@ -172,7 +184,7 @@ export function getFile(dataDir: string, id: string, path: string, on?: string):
 }
 
 /** The days a file changed, newest first, each with what happened (A added, M changed, D deleted). */
-export const versions = (dataDir: string, id: string, path: string): string => git(repoOf(dataDir, id), ['log', '--format=%cd', '--date=format-local:%Y-%m-%d %H:%M', '--name-status', REF, '--', path]).toString().replaceAll('\n\n', '\n');
+export const versions = (dataDir: string, id: string, path: string): string => git(repoOf(dataDir, id), ['log', '--no-renames', '--format=%cd', '--date=format-local:%Y-%m-%d %H:%M', '--name-status', REF, '--', path]).toString().replaceAll('\n\n', '\n');
 
 /** Files the history has and the last save didn't, with the night each was first found gone. */
 export function deleted(dataDir: string, id: string): string[] {
@@ -181,7 +193,7 @@ export function deleted(dataDir: string, id: string): string[] {
   const out = new Map<string, string>();
   let on = '';
   // Each commit is `\x01<day>\0`, then (after a newline) its deleted paths, each ended by \0.
-  for (const part of git(repo, ['log', '-z', '--diff-filter=D', '--name-only', '--format=%x01%cd', '--date=format-local:%Y-%m-%d', REF]).toString().split('\0')) {
+  for (const part of git(repo, ['log', '-z', '--no-renames', '--diff-filter=D', '--name-only', '--format=%x01%cd', '--date=format-local:%Y-%m-%d', REF]).toString().split('\0')) {
     const p = part.replace(/^\n/, '');
     if (p.startsWith('\x01')) on = p.slice(1).trim();
     else if (p && !still.has(p) && !out.has(p)) out.set(p, on);
@@ -217,10 +229,10 @@ if (import.meta.main) {
       // Read by src/backup-freshness.ts. Renamed into place, so it is never read half-written.
       const record = join(dataDir, 'backups', 'shared-history.json');
       mkdirSync(join(dataDir, 'backups'), { recursive: true, mode: 0o700 });
-      writeFileSync(`${record}.tmp`, JSON.stringify(all));
+      writeFileSync(`${record}.tmp`, JSON.stringify({ problems: all.problems }));
       renameSync(`${record}.tmp`, record);
       console.log(`Shared folder history: ${all.files} files, ${(all.bytes / 1e6).toFixed(1)} MB across ${all.schemes} schemes, ${all.changed} changed since the last save`);
-      for (const p of all.problems) console.error(`Shared folder history: ${p}`);
+      for (const p of [...all.problems, ...all.notes]) console.error(`Shared folder history: ${p}`);
       if (all.problems.length) process.exitCode = 1;
     } else if (cmd === 'versions' && path) process.stdout.write(versions(dataDir, id, path));
     else if (cmd === 'get' && path) {

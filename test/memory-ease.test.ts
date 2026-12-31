@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MemoryEase, LEVEL_FILE, parseEpisode, type Episode, type RawMemory } from '../src/memory-ease.ts';
+import { MemoryEase, LEVEL_FILE, parseEpisode, type Episode, type RawMemory, type SliceRoom } from '../src/memory-ease.ts';
 import { createPressure } from '../src/pressure.ts';
 import { HeldStarts } from '../src/held-starts.ts';
 import { Store } from '../src/db.ts';
@@ -30,11 +30,12 @@ function box(opts: { heavyDir?: string | null } = {}) {
     reclaim = 200,
     swapPages = 0,
     kswapd = 1e6,
-    pswpout = 1e5;
+    pswpout = 1e5,
+    slice: SliceRoom | null = null;
   const recorded: Episode[] = [];
   const logs: string[] = [];
   let waiting = { starts: 0, heavy: 0, nested: 0 };
-  const read = async (now: number): Promise<RawMemory> => ({ at: now, avail: free, kswapd, pswpout });
+  const read = async (now: number): Promise<RawMemory> => ({ at: now, avail: free, kswapd, pswpout, slice });
   const ease = new MemoryEase({ heavyDir: opts.heavyDir ?? null, read, now: () => t, record: (_at, e) => recorded.push(e), waiting: () => waiting, log: (l) => logs.push(l) });
   /** Moves time on `s` seconds in 5 s readings, at the current free memory and rates. */
   const run = async (s: number) => {
@@ -54,6 +55,9 @@ function box(opts: { heavyDir?: string | null } = {}) {
     now: () => t,
     free: (gb: number) => {
       free = gb * GB;
+    },
+    room: (ram: number, swap: number) => {
+      slice = { ram: ram * GB, swap: swap * GB };
     },
     reclaim: (n: number) => {
       reclaim = n;
@@ -97,6 +101,25 @@ test('between the lines it holds where it is: no flapping around 6 to 8 GB', asy
   assert.equal(await b.run(120), 'easing', 'free memory back, but the kernel still reclaiming hard');
   b.reclaim(200);
   assert.equal(await b.run(65), 'ok');
+});
+
+test("citadel.slice running out of its own RAM and swap eases, then is tight, with the box's memory free", async () => {
+  const b = box();
+  b.room(0, 12);
+  assert.equal(await b.run(60), 'ok', 'at its MemoryHigh with swap to spare is an ordinary busy day');
+  b.room(0, 8.5);
+  assert.equal(await b.run(5), 'easing');
+  b.room(-1, 6.5);
+  assert.equal(await b.run(5), 'tight');
+  assert.equal(b.ease.get().why, 'Citadel has 5.5 GB left of its own share (tight under 6.0 GB)');
+  b.room(1, 6.5);
+  assert.equal(await b.run(120), 'tight', 'between the lines it stays');
+  b.room(2, 6.5);
+  assert.equal(await b.run(65), 'easing');
+  assert.equal(await b.run(120), 'easing');
+  b.room(5, 6.5);
+  assert.equal(await b.run(65), 'ok');
+  assert.equal(b.recorded[0].lowestRoom, 5.5 * GB);
 });
 
 test('reclaim or swap-out sustained for 30 s eases with plenty free; a short burst does not', async () => {

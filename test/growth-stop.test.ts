@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GrowthStop, STOP, readTurnScopes, scopeTicket, type ScopeReading } from '../src/growth-stop.ts';
+import { MemoryEase, readSliceRoom, type RawMemory } from '../src/memory-ease.ts';
 import { fakeSystemd } from './helpers.ts';
 
 // The growth stop (#1748): while memory is tight, the fastest-growing host turn over 2 GB is held at its size, through
@@ -19,7 +20,7 @@ function rig() {
     turnsDir: '/fake/citadel-turns.slice',
     now: () => t,
     log: () => {},
-    read: async () => [...scopes].map(([u, s]): ScopeReading => ({ unit: u, ...s })),
+    read: async () => [...scopes].map(([u, s]): ScopeReading => ({ unit: u, swap: 0, ...s })),
     set: async (u, bytes) => {
       calls.push(`${u} MemoryHigh=${bytes ?? 'infinity'}`);
       const s = scopes.get(u);
@@ -154,8 +155,8 @@ test('only turn scopes are read, so a Taskmaster or the server is never held', a
     }
     const got = (await readTurnScopes(dir)).sort((a, b) => a.unit.localeCompare(b.unit));
     assert.deepEqual(got, [
-      { unit: unit(5), current: 3221225472, high: null },
-      { unit: unit(6), current: 100, high: 4000 },
+      { unit: unit(5), current: 3221225472, swap: 0, high: null },
+      { unit: unit(6), current: 100, swap: 0, high: 4000 },
     ]);
     assert.equal(scopeTicket(unit(5)), 5);
     assert.equal(scopeTicket('citadel-taskmaster-7.scope'), null);
@@ -179,7 +180,7 @@ test('a hold and its lift run only set-property MemoryHigh: no stop, kill or Mem
       turnsDir: '/fake/citadel-turns.slice',
       now: () => now,
       log: () => {},
-      read: async () => [{ unit: unit(7), current, high }],
+      read: async () => [{ unit: unit(7), current, swap: 0, high }],
     });
     await g.tick('tight');
     now += 60_000;
@@ -226,4 +227,100 @@ test('a hold whose set was still running when the server stopped is lifted, and 
   r.size(1, 6);
   await r.g.tick('tight');
   assert.equal(r.calls.length, 2, 'stopped: no new holds');
+});
+
+/** Dec 30, 2026 (#3199): citadel.slice's numbers with one turn growing `gbs` GB a second in it, and that turn's hold applied as the kernel would. */
+async function squeeze(gbs: number, seconds: number, o: { gb?: number } = {}) {
+  const HIGH = 19 * GB,
+    SWAP = 12 * GB,
+    others = 6 * GB;
+  let t = 1_800_000_000_000;
+  let hog = (o.gb ?? 2) * GB; // RAM and swap together
+  let high: number | null = null;
+  const holds: { hog: number; bytes: number }[] = [];
+  const ram = () => Math.min(hog, high ?? Infinity, Math.max(HIGH - others, hog - SWAP));
+  const g = new GrowthStop({
+    turnsDir: '/fake/citadel-turns.slice',
+    now: () => t,
+    log: () => {},
+    read: async () => [
+      { unit: unit(1), current: ram(), swap: hog - ram(), high },
+      { unit: unit(2), current: 2.2 * GB, swap: 0, high: null },
+    ],
+    set: async (u, bytes) => {
+      assert.equal(u, unit(1), 'only the turn that causes it is held');
+      high = bytes;
+      if (bytes !== null) holds.push({ hog, bytes });
+    },
+  });
+  const ease = new MemoryEase({
+    heavyDir: null,
+    log: () => {},
+    now: () => t,
+    // The box the night of Dec 30: over 7 GB free, kswapd idle, and swap-out not counted once the slice's swap is full.
+    read: async (at): Promise<RawMemory> => ({ at, avail: 7.4 * GB, kswapd: 1e6, pswpout: 1e5, slice: { ram: HIGH - others - ram(), swap: SWAP - (hog - ram()) } }),
+    after: (level, slice) => g.tick(level, slice),
+  });
+  for (let s = 0; s < seconds; s += 5) {
+    if (high === null) hog = Math.min(hog + gbs * GB * 5, HIGH + SWAP - others);
+    t += 5000;
+    await ease.tick();
+  }
+  return { level: ease.get().level, why: ease.get().why, holds, sliceRam: others + ram(), limit: HIGH, sliceSwap: hog - ram(), swapMax: SWAP };
+}
+
+test('one turn filling citadel.slice is held before its swap is full, with 7 GB free on the box and no kswapd reclaim', async () => {
+  const r = await squeeze(0.17, 300);
+  assert.equal(r.level, 'tight');
+  assert.equal(r.holds.length, 1);
+  assert.ok(r.sliceSwap <= r.swapMax, `the slice's swap has room for what the hold pushes out: ${r.sliceSwap / GB} GB`);
+  assert.ok(r.limit - r.sliceRam >= 2.9 * GB, `the slice is back under its MemoryHigh with room for the server: ${(r.limit - r.sliceRam) / GB} GB`);
+});
+
+test('a turn that already filled the slice and stopped growing is held too (a server that starts into it)', async () => {
+  const r = await squeeze(0, 20, { gb: 25 });
+  assert.equal(r.holds.length, 1);
+});
+
+test('a held turn the slice is still full with is held lower, never under 2 GB, and a turn is never raised', async () => {
+  let t = 1_800_000_000_000;
+  const sets: number[] = [];
+  let high: number | null = null;
+  const g = new GrowthStop({
+    turnsDir: '/fake/citadel-turns.slice',
+    now: () => t,
+    log: () => {},
+    read: async () => [{ unit: unit(1), current: 6 * GB, swap: 5 * GB, high }],
+    set: async (_u, bytes) => {
+      high = bytes;
+      if (bytes !== null) sets.push(bytes);
+    },
+  });
+  const full = { ram: 0, swap: 4 * GB };
+  await g.tick('tight', full);
+  assert.deepEqual(sets, [3 * GB]);
+  t += STOP.spacingMs;
+  await g.tick('tight', full);
+  assert.deepEqual(sets, [3 * GB], 'the same line again is no new hold');
+  t += STOP.spacingMs;
+  await g.tick('tight', { ram: -5 * GB, swap: 0 });
+  assert.deepEqual(sets, [3 * GB, 2 * GB]);
+});
+
+test("citadel.slice's room: under MemoryHigh with its cache given back but the server's floor kept, and the swap it may still use", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'slice-room-'));
+  const put = (f: Record<string, string>) => {
+    for (const [k, v] of Object.entries(f)) writeFileSync(join(dir, k), `${v}\n`);
+  };
+  try {
+    const stat = `anon ${10 * GB}\ninactive_file ${4 * GB}\nactive_file ${2 * GB}\nfile ${7 * GB}`;
+    put({ 'memory.current': `${17 * GB}`, 'memory.high': `${19 * GB}`, 'memory.min': `${3 * GB}`, 'memory.stat': stat, 'memory.swap.current': `${5 * GB}`, 'memory.swap.max': `${12 * GB}` });
+    assert.deepEqual(await readSliceRoom(dir, 20 * GB), { ram: 5 * GB, swap: 7 * GB });
+    assert.deepEqual(await readSliceRoom(dir, 1 * GB), { ram: 5 * GB, swap: 1 * GB }, "the box's own swap can run out first");
+    put({ 'memory.high': 'max' });
+    assert.equal(await readSliceRoom(dir, 20 * GB), null, 'no line, no room to run out of');
+    assert.equal(await readSliceRoom(join(dir, 'gone'), 20 * GB), null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
 });

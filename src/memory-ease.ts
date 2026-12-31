@@ -15,8 +15,12 @@
 //   tight   under 3 GB available, or reclaim over 80,000 pages/s for 30 s. On top: new nested sessions hold (one goes
 //           after 10 min), and src/growth-stop.ts holds the fastest-growing big host turn at its size.
 //
+// Both also read the room Citadel's own slice has left (#3199, under 9 GB eases, under 6 GB is tight): RAM under its MemoryHigh plus the
+// swap it may still use. On Dec 30, 2026 one turn filled that, 26 GB, with 7 GB free on the box: reclaim at a slice's own line isn't
+// kswapd's, and swap-out stops once its swap is full, so the level never passed easing while the kernel throttled everything in the slice, the server too.
+//
 // Going back down takes 60 s of calm: back over 8 GB with reclaim under 5,000 pages/s and swap-out under 5 MB/s for
-// easing to end, over 4 GB with reclaim under the tight line for tight to end, one step at a time, so it doesn't flap.
+// easing to end, over 4 GB with reclaim under the tight line for tight to end (the slice's room over 11 GB and 8 GB), one step at a time, so it doesn't flap.
 // The numbers are starting values (the 5-minute host samples missed Nov 23's low point).
 //
 // The level goes to <CITADEL_HEAVY_DIR>/memory-level (first line the level, second why), rewritten every reading, so
@@ -27,6 +31,7 @@ import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { every, type Job } from './every.ts';
 import { hostText, MEMINFO } from './host-signals.ts';
+import { citadelSliceDir } from './memory-storms.ts';
 import { thrown } from './thrown.ts';
 
 export type EaseLevel = 'ok' | 'easing' | 'tight';
@@ -40,6 +45,10 @@ export const LINES = {
   backFree: 8 * GB,
   tightFree: 3 * GB,
   untightFree: 4 * GB,
+  easeRoom: 9 * GB,
+  backRoom: 11 * GB,
+  tightRoom: 6 * GB,
+  untightRoom: 8 * GB,
   reclaimEase: 20_000,
   reclaimTight: 80_000,
   reclaimQuiet: 5_000,
@@ -56,12 +65,19 @@ export const LEVEL_FILE = 'memory-level';
 const MAX_GAP_MS = 60_000;
 const PAGE = 4096;
 
+/** What citadel.slice can still take before the kernel throttles everything in it, in bytes: RAM (below 0 when over its line), and swap. */
+export interface SliceRoom {
+  ram: number;
+  swap: number;
+}
 /** One look at the box: MemAvailable in bytes, and the running counters (null where the file lacks them). */
 export interface RawMemory {
   at: number;
   avail: number | null;
   kswapd: number | null;
   pswpout: number | null;
+  /** citadel.slice's room; null where there is no such slice or it has no MemoryHigh. */
+  slice?: SliceRoom | null;
 }
 /** A reading with rates: reclaim in pages/s, swap-out in bytes/s; null without two comparable readings. */
 export interface MemorySample {
@@ -92,6 +108,8 @@ export interface Episode {
   peak: EaseLevel;
   why: string;
   lowestFree: number | null;
+  /** The least room citadel.slice had; missing in older records. */
+  lowestRoom?: number | null;
   peakReclaim: number | null;
   peakSwapOut: number | null;
   waited: EaseWaiting;
@@ -124,10 +142,27 @@ function counter(vmstat: string, name: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
-/** The real box: /proc/meminfo and /proc/vmstat (through host-signals, so a test's server reads fixed text). */
+/** A slice's room, from its cgroup folder; null when it's gone or has no MemoryHigh. `swapFree` is the box's own. */
+export async function readSliceRoom(dir: string, swapFree: number): Promise<SliceRoom | null> {
+  try {
+    const read = async (name: string) => (await hostText(join(dir, name))).trim();
+    const bytes = async (name: string) => ((v) => (v === 'max' ? Infinity : Number(v)))(await read(name));
+    const [current, high, floor, stat, swap, swapMax] = await Promise.all([bytes('memory.current'), bytes('memory.high'), bytes('memory.min'), read('memory.stat'), bytes('memory.swap.current'), bytes('memory.swap.max')]);
+    if (high === Infinity) return null;
+    // Cached files are given back first, except the server's floor (MemoryMin), which the kernel never takes.
+    const cache = (counter(stat, 'active_file') ?? 0) + (counter(stat, 'inactive_file') ?? 0);
+    return { ram: high - current + Math.max(0, cache - floor), swap: Math.max(0, Math.min(swapMax - swap, swapFree)) };
+  } catch {
+    return null;
+  }
+}
+
+let sliceDir: Promise<string | null> | null = null;
+/** The real box: /proc/meminfo, /proc/vmstat and citadel.slice (through host-signals, so a test's server reads fixed text). */
 export async function readBoxMemory(now = Date.now()): Promise<RawMemory> {
-  const [meminfo, vmstat] = await Promise.all([hostText(MEMINFO).catch(() => ''), hostText('/proc/vmstat').catch(() => '')]);
-  return { at: now, avail: parseAvail(meminfo), kswapd: counter(vmstat, 'pgsteal_kswapd'), pswpout: counter(vmstat, 'pswpout') };
+  const [meminfo, vmstat, dir] = await Promise.all([hostText(MEMINFO).catch(() => ''), hostText('/proc/vmstat').catch(() => ''), (sliceDir ??= citadelSliceDir())]);
+  const swapFree = Number(meminfo.match(/^SwapFree:\s+(\d+) kB/m)?.[1] ?? 0) * 1024;
+  return { at: now, avail: parseAvail(meminfo), kswapd: counter(vmstat, 'pgsteal_kswapd'), pswpout: counter(vmstat, 'pswpout'), slice: dir ? await readSliceRoom(dir, swapFree) : null };
 }
 
 const gb = (b: number) => `${(b / GB).toFixed(1)} GB`;
@@ -155,8 +190,8 @@ export interface EaseDeps {
   waiting?: () => EaseWaiting;
   /** Turns the growth stop holds now. */
   slowed?: () => Slowed[];
-  /** Called after each reading with the level, for the growth stop. */
-  after?: (level: EaseLevel) => Promise<void> | void;
+  /** Called after each reading with the level and the slice's room, for the growth stop. */
+  after?: (level: EaseLevel, slice: SliceRoom | null) => Promise<void> | void;
   now?: () => number;
   log?: (line: string) => void;
   lines?: Partial<Lines>;
@@ -222,17 +257,24 @@ export class MemoryEase {
     const reclaimEase = run('reclaimEase', s.reclaim !== null && s.reclaim > L.reclaimEase);
     const swapEase = run('swapEase', s.swapOut !== null && s.swapOut > L.swapEase);
     const free = s.avail;
+    const room = raw.slice ? raw.slice.ram + raw.slice.swap : null;
     let target: EaseLevel = 'ok';
     let why = '';
     if (free !== null && free < L.tightFree) {
       target = 'tight';
       why = `${gb(free)} free (tight under ${gb(L.tightFree)})`;
+    } else if (room !== null && room < L.tightRoom) {
+      target = 'tight';
+      why = `Citadel has ${gb(Math.max(0, room))} left of its own share (tight under ${gb(L.tightRoom)})`;
     } else if (reclaimTight) {
       target = 'tight';
       why = `the kernel reclaiming ${pages(s.reclaim!)} for ${L.sustainMs / 1000} s`;
     } else if (free !== null && free < L.easeFree) {
       target = 'easing';
       why = `${gb(free)} free (eases under ${gb(L.easeFree)}, back over ${gb(L.backFree)})`;
+    } else if (room !== null && room < L.easeRoom) {
+      target = 'easing';
+      why = `Citadel has ${gb(room)} left of its own share (eases under ${gb(L.easeRoom)}, back over ${gb(L.backRoom)})`;
     } else if (reclaimEase) {
       target = 'easing';
       why = `the kernel reclaiming ${pages(s.reclaim!)} for ${L.sustainMs / 1000} s`;
@@ -246,7 +288,10 @@ export class MemoryEase {
       this.calmSince = null;
     } else if (RANK[this.level] > 0) {
       // Calm for the level we're at: over its "back" line, and the rates that raised it quiet.
-      const calm = this.level === 'tight' ? (free === null || free >= L.untightFree) && !(s.reclaim !== null && s.reclaim > L.reclaimTight) : (free === null || free >= L.backFree) && !(s.reclaim !== null && s.reclaim > L.reclaimQuiet) && !(s.swapOut !== null && s.swapOut > L.swapQuiet);
+      const calm =
+        this.level === 'tight'
+          ? (free === null || free >= L.untightFree) && (room === null || room >= L.untightRoom) && !(s.reclaim !== null && s.reclaim > L.reclaimTight)
+          : (free === null || free >= L.backFree) && (room === null || room >= L.backRoom) && !(s.reclaim !== null && s.reclaim > L.reclaimQuiet) && !(s.swapOut !== null && s.swapOut > L.swapQuiet);
       if (!calm) {
         this.calmSince = null;
         if (target === this.level && why) this.why = why; // the newest reason, same level
@@ -257,7 +302,7 @@ export class MemoryEase {
         this.calmSince = null;
       }
     }
-    this.track(s);
+    this.track(s, room);
     return this.level;
   }
 
@@ -267,17 +312,18 @@ export class MemoryEase {
     this.since = at;
     this.why = why;
     (this.d.log ?? ((l: string) => console.log(`[memory-ease] ${l}`)))(level === 'ok' ? `back to ok (was ${from})` : `${level}: ${why}`);
-    if (level !== 'ok' && !this.episode) this.episode = { since: at, until: null, peak: level, why, lowestFree: null, peakReclaim: null, peakSwapOut: null, waited: { ...NONE }, slowed: [] };
+    if (level !== 'ok' && !this.episode) this.episode = { since: at, until: null, peak: level, why, lowestFree: null, lowestRoom: null, peakReclaim: null, peakSwapOut: null, waited: { ...NONE }, slowed: [] };
     if (this.episode && RANK[level] > RANK[this.episode.peak]) this.episode.peak = level;
   }
 
   /** Keeps the episode's worst numbers and what waited; records it once back to ok. */
-  private track(s: MemorySample) {
+  private track(s: MemorySample, room: number | null) {
     const e = this.episode;
     if (!e) return;
     const lo = (a: number | null, b: number | null) => (b === null ? a : a === null ? b : Math.min(a, b));
     const hi = (a: number | null, b: number | null) => (b === null ? a : a === null ? b : Math.max(a, b));
     e.lowestFree = lo(e.lowestFree, s.avail);
+    e.lowestRoom = lo(e.lowestRoom ?? null, room);
     e.peakReclaim = hi(e.peakReclaim, s.reclaim === null ? null : Math.round(s.reclaim));
     e.peakSwapOut = hi(e.peakSwapOut, s.swapOut === null ? null : Math.round(s.swapOut));
     const w = this.waitingNow();
@@ -323,7 +369,7 @@ export class MemoryEase {
       const raw = await (this.d.read ?? readBoxMemory)(this.now());
       const level = this.step(raw);
       await this.writeFile().catch((err) => console.error(`Writing the memory level failed: ${err?.message ?? err}`));
-      await this.d.after?.(level);
+      await this.d.after?.(level, raw.slice ?? null);
     } catch (err) {
       console.error(`Memory easing reading failed: ${thrown(err).message ?? err}`);
     } finally {

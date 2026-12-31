@@ -1,8 +1,15 @@
 // The growth stop (#1748): while the box's memory level (src/memory-ease.ts) is tight, the host turn that grew most in
 // the last 2 minutes, and is over 2 GB, is held at its size: a runtime MemoryHigh on its scope at what it uses now plus
 // 256 MB (`systemctl --user set-property --runtime`). The kernel then throttles and reclaims inside that one turn as it
-// tries to grow, so the turn causing the squeeze slows instead of the whole box swapping. It is never squeezed below
-// where it is, never a MemoryMax, never on a Taskmaster or the server (only citadel-turns.slice's turn scopes are
+// tries to grow, so the turn causing the squeeze slows instead of the whole box swapping. Growth counts RAM and swap: a turn
+// being swapped out grows with its RAM flat.
+//
+// When citadel.slice itself is at its MemoryHigh (#3199) that isn't enough: over that line the kernel throttles every process in the
+// slice, the server too, and a turn held at its size goes on swapping until the slice's swap is full. So the turn is held low enough to
+// bring the slice 3 GB back under its line, and never under 2 GB; one that no longer grows is held as well, and a held one again, lower, if
+// the slice fills back up. In a small copy of Dec 30, 2026's squeeze a neighbour stalled 23.0 s of 45 unheld, 17.8 s held at its size, 0 s held so.
+//
+// Never a MemoryMax, never on a Taskmaster or the server (only citadel-turns.slice's turn scopes are
 // read), and nothing is stopped or killed. While tight lasts, one more turn can be held a minute after the last.
 // Leaving tight lifts every hold at once; a server start lifts any a restart left behind.
 //
@@ -14,7 +21,7 @@ import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { hostDir, hostText } from './host-signals.ts';
 import { citadelSliceDir } from './memory-storms.ts';
-import type { EaseLevel, Slowed } from './memory-ease.ts';
+import type { EaseLevel, SliceRoom, Slowed } from './memory-ease.ts';
 import { thrown } from './thrown.ts';
 
 const MB = 1024 ** 2;
@@ -23,6 +30,10 @@ export const STOP = {
   minBytes: 2048 * MB,
   /** Held at its size plus this. */
   headroom: 256 * MB,
+  /** citadel.slice with less RAM than this under its MemoryHigh is full. */
+  fullRam: 1024 * MB,
+  /** What a hold gives back to a full slice. A held turn still creeps up to about 15% over its line. */
+  slack: 3072 * MB,
   /** Growth is measured over this window. */
   windowMs: 2 * 60_000,
   /** While tight, another turn can be held this long after the last. */
@@ -33,6 +44,7 @@ const SCOPE = /^citadel-turn-.*\.scope$/;
 export interface ScopeReading {
   unit: string;
   current: number;
+  swap: number;
   high: number | null;
 }
 
@@ -42,15 +54,16 @@ export function scopeTicket(unit: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
-/** The turn scopes in citadel-turns.slice, with memory.current and memory.high (null for max). */
+/** The turn scopes in citadel-turns.slice, with memory.current, memory.swap.current and memory.high (null for max). */
 export async function readTurnScopes(turnsDir: string): Promise<ScopeReading[]> {
   const out: ScopeReading[] = [];
   for (const unit of await hostDir(turnsDir).catch(() => [] as string[])) {
     if (!SCOPE.test(unit)) continue;
     try {
       const current = Number((await hostText(join(turnsDir, unit, 'memory.current'))).trim());
+      const swap = Number(await hostText(join(turnsDir, unit, 'memory.swap.current')).catch(() => '0'));
       const h = (await hostText(join(turnsDir, unit, 'memory.high'))).trim();
-      if (Number.isFinite(current)) out.push({ unit, current, high: h === 'max' ? null : Number(h) });
+      if (Number.isFinite(current)) out.push({ unit, current, swap, high: h === 'max' ? null : Number(h) });
     } catch {
       /* the turn ended between the listing and the read */
     }
@@ -77,7 +90,7 @@ export interface GrowthStopDeps {
 export class GrowthStop {
   private d: GrowthStopDeps;
   private dir: string | null | undefined;
-  private seen = new Map<string, { at: number; current: number }[]>();
+  private seen = new Map<string, { at: number; size: number }[]>();
   private held = new Map<string, Slowed>();
   private lastHold = -Infinity;
   private cleaned = false;
@@ -103,8 +116,8 @@ export class GrowthStop {
     return [...this.held.values()];
   }
 
-  /** One reading at this level. Never throws. */
-  async tick(level: EaseLevel): Promise<void> {
+  /** One reading at this level, with citadel.slice's room where it has a line. Never throws. */
+  async tick(level: EaseLevel, slice: SliceRoom | null = null): Promise<void> {
     if (this.stopped) return;
     try {
       if (this.dir === undefined) {
@@ -121,7 +134,7 @@ export class GrowthStop {
       for (const s of scopes) if (s.high === null) this.held.delete(s.unit);
       for (const s of scopes) {
         const h = (this.seen.get(s.unit) ?? []).filter((r) => now - r.at <= STOP.windowMs);
-        h.push({ at: now, current: s.current });
+        h.push({ at: now, size: s.current + s.swap });
         this.seen.set(s.unit, h);
       }
       if (!this.cleaned) {
@@ -135,21 +148,28 @@ export class GrowthStop {
         return;
       }
       if (now - this.lastHold < STOP.spacingMs) return;
-      let pick: { unit: string; current: number; grew: number } | null = null;
+      const full = slice !== null && slice.ram < STOP.fullRam;
+      let pick: { unit: string; bytes: number; grew: number; size: number } | null = null;
       for (const s of scopes) {
-        if (this.held.has(s.unit) || s.current < STOP.minBytes) continue;
-        const h = this.seen.get(s.unit)!;
-        const grew = s.current - h[0].current;
-        if (grew > 0 && (!pick || grew > pick.grew)) pick = { unit: s.unit, current: s.current, grew };
+        const size = s.current + s.swap;
+        const was = this.held.get(s.unit);
+        if (size < STOP.minBytes || (was && !full)) continue;
+        const grown = size - this.seen.get(s.unit)![0].size;
+        // In a full slice the biggest turn is the one to hold when none is really growing.
+        const grew = full && grown < STOP.headroom ? 0 : grown;
+        if (!full && grew <= 0) continue;
+        const bytes = full ? Math.max(Math.min(STOP.minBytes, s.current), s.current + slice.ram - STOP.slack) : s.current + STOP.headroom;
+        if (was && bytes >= was.bytes) continue;
+        if (!pick || grew > pick.grew || (grew === pick.grew && size > pick.size)) pick = { unit: s.unit, bytes, grew, size };
       }
       if (!pick) return;
-      const bytes = pick.current + STOP.headroom;
+      const { bytes } = pick;
       await this.set(pick.unit, bytes);
       this.held.set(pick.unit, { unit: pick.unit, ticket: scopeTicket(pick.unit), bytes, at: now });
       this.lastHold = now;
       // A stop that came while this set ran has already lifted what it saw, so lift this one too.
       if (this.stopped) return await this.lift(pick.unit, 'the server is stopping');
-      this.log(`holding ${pick.unit} at ${Math.round(bytes / MB)} MB: it grew ${Math.round(pick.grew / MB)} MB in ${STOP.windowMs / 60_000} min while memory is tight`);
+      this.log(`holding ${pick.unit} at ${Math.round(bytes / MB)} MB: ${full ? `Citadel's slice is full and it has ${Math.round(pick.size / MB)} MB with swap` : `it grew ${Math.round(pick.grew / MB)} MB in ${STOP.windowMs / 60_000} min while memory is tight`}`);
     } catch (err) {
       console.error(`Growth stop failed: ${thrown(err).message ?? err}`);
     }

@@ -1669,7 +1669,7 @@ const memoryEase = new MemoryEase({
     return { starts: heldStarts.list().length, heavy: waiters.filter((w) => w.reason === 'memory').length, nested: waiters.filter((w) => w.reason === 'ease').length };
   },
   slowed: () => growthStop.slowed(),
-  after: (level) => growthStop.tick(level),
+  after: (level, slice) => growthStop.tick(level, slice),
 });
 pressure.useEase(() => memoryEase.get());
 pressure.start();

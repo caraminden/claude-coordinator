@@ -1652,7 +1652,7 @@ if (!BOOT_CHECK && !PREVIEW) every('effort retros', 10 * 60_000, () => effortRet
 const troubleRetros = new TroubleRetros({ store, newMinion, runner, by: APP_NAME, note: (line, p) => judgeNote(() => p.id)(line) });
 if (!BOOT_CHECK && !PREVIEW) every('trouble post-mortems', 10 * 60_000, () => troubleRetros.tick());
 // Memory easing (#1748): as the box's free memory runs low, held starts, background passes, heavy jobs and nested
-// Claude sessions wait, and while it's tight the fastest-growing big turn is held at its size. Nothing is killed. Only the
+// Claude sessions wait, and while it's tight the fastest-growing big turn is held at its size, or lower when Citadel's slice is full. Nothing is killed. Only the
 // real server reads it: a preview or dev copy would otherwise hold the live turns too.
 const growthStop = new GrowthStop();
 // The heavy folder is read off the thread every few seconds; memory easing and the release readers take its last answer.

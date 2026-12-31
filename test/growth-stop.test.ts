@@ -303,8 +303,24 @@ test('a held turn the slice is still full with is held lower, never under 2 GB, 
   await g.tick('tight', full);
   assert.deepEqual(sets, [3 * GB], 'the same line again is no new hold');
   t += STOP.spacingMs;
-  await g.tick('tight', { ram: -5 * GB, swap: 0 });
+  await g.tick('tight', { ram: -5 * GB, swap: 6 * GB });
   assert.deepEqual(sets, [3 * GB, 2 * GB]);
+});
+
+test('in a full slice the turn holding RAM is held, not a swapped-out one, and no lower than the swap left can take', async () => {
+  const sets: string[] = [];
+  const g = new GrowthStop({
+    turnsDir: '/fake/citadel-turns.slice',
+    now: () => 1_800_000_000_000,
+    log: () => {},
+    read: async () => [
+      { unit: unit(1), current: 0.1 * GB, swap: 8 * GB, high: null },
+      { unit: unit(2), current: 6 * GB, swap: 0, high: null },
+    ],
+    set: async (u, bytes) => void sets.push(`${u} ${bytes! / GB}`),
+  });
+  await g.tick('tight', { ram: 0, swap: 1 * GB });
+  assert.deepEqual(sets, [`${unit(2)} 5`]);
 });
 
 test("citadel.slice's room: under MemoryHigh with its cache given back but the server's floor kept, and the swap it may still use", async () => {

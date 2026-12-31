@@ -6,7 +6,7 @@
 //
 // When citadel.slice itself is at its MemoryHigh (#3199) that isn't enough: over that line the kernel throttles every process in the
 // slice, the server too, and a turn held at its size goes on swapping until the slice's swap is full. So the turn is held low enough to
-// bring the slice 3 GB back under its line, and never under 2 GB; one that no longer grows is held as well, and a held one again, lower, if
+// bring the slice 3 GB back under its line (as far as the swap left can take it), and never under 2 GB; one that no longer grows is held as well, and a held one again, lower, if
 // the slice fills back up. In a small copy of Dec 30, 2026's squeeze a neighbour stalled 23.0 s of 45 unheld, 17.8 s held at its size, 0 s held so.
 //
 // Never a MemoryMax, never on a Taskmaster or the server (only citadel-turns.slice's turn scopes are
@@ -151,18 +151,19 @@ export class GrowthStop {
       }
       if (now - this.lastHold < STOP.spacingMs) return;
       const full = slice !== null && slice.ram < STOP.fullRam;
-      let pick: { unit: string; bytes: number; grew: number; size: number } | null = null;
+      let pick: { unit: string; bytes: number; grew: number; current: number } | null = null;
       for (const s of scopes) {
         const size = s.current + s.swap;
         const was = this.held.get(s.unit);
-        if (size < STOP.minBytes || (was && !full)) continue;
+        if (s.current < STOP.minBytes || (was && !full)) continue;
         const grown = size - this.seen.get(s.unit)![0].size;
-        // In a full slice the biggest turn is the one to hold when none is really growing.
+        // In a full slice the turn with the most RAM is the one to hold when none is really growing.
         const grew = full && grown < STOP.headroom ? 0 : grown;
         if (!full && grew <= 0) continue;
-        const bytes = full ? Math.max(Math.min(STOP.minBytes, s.current), s.current + slice.ram - STOP.slack) : s.current + STOP.headroom;
+        // No lower than the swap left can take: past that a hold frees nothing, and only stalls the turn.
+        const bytes = full ? Math.max(STOP.minBytes, s.current + Math.max(slice.ram - STOP.slack, -slice.swap)) : s.current + STOP.headroom;
         if (was && bytes >= was.bytes) continue;
-        if (!pick || grew > pick.grew || (grew === pick.grew && size > pick.size)) pick = { unit: s.unit, bytes, grew, size };
+        if (!pick || grew > pick.grew || (grew === pick.grew && s.current > pick.current)) pick = { unit: s.unit, bytes, grew, current: s.current };
       }
       if (!pick) return;
       const { bytes } = pick;
@@ -171,7 +172,7 @@ export class GrowthStop {
       this.lastHold = now;
       // A stop that came while this set ran has already lifted what it saw, so lift this one too.
       if (this.stopped) return await this.lift(pick.unit, 'the server is stopping');
-      this.log(`holding ${pick.unit} at ${Math.round(bytes / MB)} MB: ${full ? `Citadel's slice is full and it has ${Math.round(pick.size / MB)} MB with swap` : `it grew ${Math.round(pick.grew / MB)} MB in ${STOP.windowMs / 60_000} min while memory is tight`}`);
+      this.log(`holding ${pick.unit} at ${Math.round(bytes / MB)} MB: ${full ? `Citadel's slice is full and it has ${Math.round(pick.current / MB)} MB of its RAM` : `it grew ${Math.round(pick.grew / MB)} MB in ${STOP.windowMs / 60_000} min while memory is tight`}`);
     } catch (err) {
       console.error(`Growth stop failed: ${thrown(err).message ?? err}`);
     }

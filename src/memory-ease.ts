@@ -13,7 +13,7 @@
 //           (tools/citadel-heavy reads the level file), and nested `claude` sessions a turn starts are spaced to one a
 //           minute per turn (tools/claude-pace).
 //   tight   under 3 GB available, or reclaim over 80,000 pages/s for 30 s. On top: new nested sessions hold (one goes
-//           after 10 min), and src/growth-stop.ts holds the fastest-growing big host turn at its size.
+//           after 10 min), and src/growth-stop.ts holds the fastest-growing big host turn at its size (lower when Citadel's slice is full).
 //
 // Both also read the room Citadel's own slice has left (#3199, under 9 GB eases, under 6 GB is tight): RAM under its MemoryHigh plus the
 // swap it may still use. On Dec 30, 2026 one turn filled that, 26 GB, with 7 GB free on the box: reclaim at a slice's own line isn't
@@ -149,7 +149,7 @@ export async function readSliceRoom(dir: string, swapFree: number): Promise<Slic
     const bytes = async (name: string) => ((v) => (v === 'max' ? Infinity : Number(v)))(await read(name));
     const [current, high, floor, stat, swap, swapMax] = await Promise.all([bytes('memory.current'), bytes('memory.high'), bytes('memory.min'), read('memory.stat'), bytes('memory.swap.current'), bytes('memory.swap.max')]);
     if (high === Infinity) return null;
-    // Cached files are given back first, except the server's floor (MemoryMin), which the kernel never takes.
+    // Cached files are given back first, except under the server's floor (MemoryMin). Its heap uses part of that floor, so this reads up to about 1.5 GB low: the safe side.
     const cache = (counter(stat, 'active_file') ?? 0) + (counter(stat, 'inactive_file') ?? 0);
     return { ram: high - current + Math.max(0, cache - floor), swap: Math.max(0, Math.min(swapMax - swap, swapFree)) };
   } catch {
@@ -328,7 +328,11 @@ export class MemoryEase {
     e.peakSwapOut = hi(e.peakSwapOut, s.swapOut === null ? null : Math.round(s.swapOut));
     const w = this.waitingNow();
     e.waited = { starts: Math.max(e.waited.starts, w.starts), heavy: Math.max(e.waited.heavy, w.heavy), nested: Math.max(e.waited.nested, w.nested) };
-    for (const t of this.d.slowed?.() ?? []) if (!e.slowed.some((x) => x.unit === t.unit)) e.slowed.push({ unit: t.unit, ticket: t.ticket, bytes: t.bytes });
+    for (const t of this.d.slowed?.() ?? []) {
+      const was = e.slowed.find((x) => x.unit === t.unit);
+      if (was) was.bytes = Math.min(was.bytes, t.bytes);
+      else e.slowed.push({ unit: t.unit, ticket: t.ticket, bytes: t.bytes });
+    }
     if (this.level === 'ok') this.close(s.at);
   }
 

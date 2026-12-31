@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
@@ -68,12 +68,13 @@ test("a background Grunt runs until Claude Code's list drops it, one carried on 
 
 test('after a restart the last call keeps its time, and a background Grunt stays only if some ran', () => {
   const kept = [
-    { at: 1000, ev: use('g1', 'Agent', { description: 'Draw the maps' }) },
-    { at: 1002, ev: launched('g1', 'a5f') },
+    { created_at: 10, data: JSON.stringify(use('old', 'Agent', { description: 'The turn before' })) },
+    { created_at: 1000, data: JSON.stringify(use('g1', 'Agent', { description: 'Draw the maps' })) },
+    { created_at: 1002, data: JSON.stringify(launched('g1', 'a5f')) },
   ];
-  const back = replayed({ at: 900_000, tools: [] }, kept, true);
-  assert.deepEqual([back.at, lifeOf(back).call, lifeOf(back).grunt], [900_000, 1002, 'Draw the maps']);
-  assert.equal(lifeOf(replayed({ at: 900_000, tools: [] }, kept, false)).grunt, null);
+  const back = replayed({ at: 900_000, tools: [] }, kept, 500, true);
+  assert.deepEqual([back.at, lifeOf(back).call, lifeOf(back).grunt, lifeOf(back).more], [900_000, 1002, 'Draw the maps', 0]);
+  assert.equal(lifeOf(replayed({ at: 900_000, tools: [] }, kept, 500, false)).grunt, null);
 });
 
 test('a turn with no call yet has no age to show', () => {
@@ -122,12 +123,13 @@ const fake = join(root, 'claude-fake');
 writeFileSync(
   fake,
   `#!${process.execPath}
-const { existsSync, rmSync } = require('node:fs');
+const { existsSync, readFileSync, rmSync } = require('node:fs');
 process.stdin.resume();
 const tick = setInterval(() => {
   if (existsSync(${JSON.stringify(join(root, 'talk'))})) {
+    const say = readFileSync(${JSON.stringify(join(root, 'talk'))}, 'utf8');
     rmSync(${JSON.stringify(join(root, 'talk'))});
-    console.log(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'still here' }] } }));
+    console.log(say || JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'still here' }] } }));
   }
   if (!existsSync(${JSON.stringify(join(root, 'release'))})) return;
   clearInterval(tick);
@@ -172,14 +174,21 @@ test('the runner saves a turn going quiet, not while it waits on a person, and c
   assert.equal(live.activity.at, restartedAt, 'the quiet clock restarted at the time it was given');
   goQuiet();
   assert.equal(saved(), null, 'never quiet while it waits on a person');
+  assert.equal(r.lifeOf(t.id)!.waits, true, "its Plot's row says so too (#3196)");
   (r as any).approvals.waiting = waiting;
 
   goQuiet();
   assert.ok(saved());
   writeFileSync(join(root, 'talk'), '');
   await until('saved() === null', () => saved() === null);
+  assert.deepEqual(r.lifeOf(t.id), { grunt: null, more: 0, doing: null, call: null, quiet_at: null, waits: false }, 'words alone are no call');
+  // Renamed into place, so the stand-in never reads it half written.
+  writeFileSync(join(root, 'grunt-line'), JSON.stringify({ ...use('b1', 'Bash', { command: 'draw' }), parent_tool_use_id: 'g1' }));
+  renameSync(join(root, 'grunt-line'), join(root, 'talk'));
+  await until("a Grunt's line from the stream reaches the row", () => (r.lifeOf(t.id)?.call ?? 0) > Date.now() - 60_000);
   assert.equal(r.activityOf(t.id)!.quiet_since, null);
 
   writeFileSync(join(root, 'release'), '');
   await until('!r.isRunning(t.id)', () => !r.isRunning(t.id));
+  assert.equal(r.lifeOf(t.id), null, 'no turn, no sign of life');
 });

@@ -7,7 +7,7 @@
 // timeout when that is later (a test run with a 10 min timeout is not quiet until 12 min).
 import { readFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { ContentBlock } from './claude-events.ts';
+import type { ClaudeEvent, ContentBlock } from './claude-events.ts';
 import { onFileThread } from './file-thread.ts';
 import { gruntName } from '../public/grunts.js';
 import { activityLabel, isWorkTool } from '../public/progress.js';
@@ -104,8 +104,14 @@ function reported(grunts: OpenGrunt[], id: string, content: unknown): OpenGrunt[
 }
 
 /** A turn followed again after a restart, from what the chat kept of it (#3196): its last call keeps its own time, or a stuck turn would look fresh after each restart. The chat keeps no list of background Grunts, only (`background`) whether any ran. */
-export function replayed(a: Activity, kept: { at: number; ev: NotedEvent }[], background: boolean): Activity {
-  const was = kept.reduce((x, k) => noteEvent(x, k.ev, k.at), a);
+export function replayed(a: Activity, kept: { created_at: number; data: string }[], since: number, background: boolean, each: (ev: ClaudeEvent) => void = () => {}): Activity {
+  let was = a;
+  for (const k of kept) {
+    if (k.created_at < since) continue;
+    const ev = JSON.parse(k.data);
+    each(ev);
+    was = noteEvent(was, ev, k.created_at);
+  }
   return { ...was, at: a.at, grunts: was.grunts?.filter((g) => !g.task || background) };
 }
 
@@ -134,6 +140,9 @@ export function lifeOf(a: Activity): Life {
   };
 }
 
+/** A turn's sign of life as its row gets it, with whether it waits on a person; null when no turn runs. */
+export const turnLife = (a: Activity | undefined, waits: () => boolean) => (a ? { ...lifeOf(a), waits: waits() } : null);
+
 /** When the turn counts as quiet: 5 min after its last output, or later while an open tool is still inside its timeout. */
 export function quietAt(a: Activity): number {
   return Math.max(a.at + QUIET_MS, ...a.tools.map((t) => t.started + t.limit + GRACE_MS));
@@ -141,6 +150,12 @@ export function quietAt(a: Activity): number {
 
 /** The open tool that has run longest: what the popover names. */
 export const longestTool = (a: Activity): OpenTool | null => a.tools.reduce<OpenTool | null>((m, t) => (!m || t.started < m.started ? t : m), null);
+
+/** What a turn last did, as the page gets it: its last output and the longest-open call. */
+export function lastDone(a: Activity) {
+  const tool = longestTool(a);
+  return { at: a.at, tool: tool && { name: tool.name, label: tool.label, started: tool.started, limit: tool.limit } };
+}
 
 export interface ProcCheck {
   /** Alive and working, alive but idle, or gone; unknown where the server can't see the process (a container, another machine). */

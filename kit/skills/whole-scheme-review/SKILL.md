@@ -1,6 +1,6 @@
 ---
 name: whole-scheme-review
-description: 'Run a round of fresh-eyes reviews over one scheme or all of them: code and architecture, then product and ideas, ending in one page of picks. A person asks for a round; each minion's brief names this file.'
+description: 'Run a round of fresh-eyes reviews over one scheme or all of them: code and architecture, then product and ideas, ending in one page of picks. A person asks for a round; each minion''s brief names this file.'
 disable-model-invocation: true
 ---
 

@@ -81,7 +81,7 @@ test("an owner's queued job offers Run now only when pressing it would change so
   assert.match(String(await offers(87, { state: 'needs-go', when: 'hours', go: null }, 'machines')), /^Run in job hours, Run now/);
   // Where jobs start by themselves (#3190), that card only offers to run it sooner.
   assert.equal(await offers(89, { state: 'needs-go', when: 'hours', go: null, auto: true }, 'machines'), 'Run now, Wait for job hours, No');
-  assert.match(String(await page.eval(`put(90, { state: 'starting', go: 'auto', go_by: 'Cara' }).textContent`)), /Started by itself: Cara lets jobs do that in job hours/);
+  assert.match(String(await page.eval(`put(90, { state: 'starting', go: 'auto', go_by: 'Cara' }).textContent`)), /No card needed: Cara lets jobs start by themselves in job hours/);
 
   // Pressed on a job-hours job: the button goes at once, and is back when the server refuses.
   await page.eval(`(() => { window.pressed = put(88, { go: 'hours' }); held.length = 0; [...pressed.querySelectorAll('button')].find((b) => b.textContent === 'Run now').click(); })()`);

@@ -514,13 +514,14 @@ export class MachineJobs {
   }
 
   /**
-   * Where jobs start by themselves, job hours move the cards. Open: a job still waiting on its card gets its go, and the
-   * card settles. Closed: a job asked for now that hasn't started gets the card that offers Run now.
+   * Job hours move the cards of jobs that may start by themselves. Open: one still waiting on its card gets its go, and
+   * the card settles. Closed: one asked for now that hasn't started gets the card that offers Run now. Setting off (its
+   * owner's click, or a removed owner's machine): every one goes back to a card, or it would hold up the line for good.
    */
   private cardsFollowHours(m: Machine) {
-    if (!storedSettings(m).auto) return;
     if (!this.startsItself(m)) {
-      for (const j of this.store.machineJobs({ machine: m.id, states: ['queued'] }, 1000)) if (j.go === 'auto' && j.run_when === 'now') this.backToCard(j, m);
+      const { auto } = storedSettings(m);
+      for (const j of this.store.machineJobs({ machine: m.id, states: ['queued'] }, 1000)) if (j.go === 'auto' && (!auto || j.run_when === 'now')) this.backToCard(j, m);
       return;
     }
     for (const j of this.store.machineJobs({ machine: m.id, states: ['needs-go'] }, 1000)) {
@@ -729,13 +730,12 @@ export class MachineJobs {
 
   /**
    * "Start by themselves" was switched: a job nobody gave a go to follows the new setting (#3190). Its open card is
-   * replaced, since what happens unanswered changed; one the setting alone let through asks again once it is off.
+   * replaced, since what happens unanswered changed. (One the setting alone let through is pump's: cardsFollowHours.)
    */
   private askAgain(m: Machine) {
     if (this.startsItself(m)) return; // pump's cardsFollowHours gives them their go
     const { auto } = storedSettings(m);
-    for (const j of this.store.machineJobs({ machine: m.id, states: ['needs-go', 'queued'] }, 1000)) {
-      if (j.state === 'queued' && j.go !== 'auto') continue;
+    for (const j of this.store.machineJobs({ machine: m.id, states: ['needs-go'] }, 1000)) {
       this.closeCard(j, `${m.name}'s jobs ${auto ? 'now start by themselves in job hours' : 'no longer start by themselves'}, so job #${j.id} has a new card.`);
       this.backToCard(j, m);
     }

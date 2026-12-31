@@ -254,10 +254,14 @@ test('taking back an always-allowed kind in job hours leaves its waiting job to 
 
 test("a removed person's computer asks its new owner before each job", () => {
   const w = autoWorld(true, true);
+  w.jobs.setSettings(w.m(), { paused: true }, w.who);
+  const waiting = w.queue('hours');
   const heir = w.store.createUser({ name: 'Heir', login: 'heir', admin: true });
   w.store.deleteUser(w.who.uid, heir.id);
   assert.equal(w.m().owner_id, heir.id);
   assert.equal(w.jobs.startsItself(w.m()), false);
+  w.jobs.tickAll();
+  assert.deepEqual([w.job(waiting).state, w.job(waiting).go, w.offers().includes('Always allow this kind')], ['needs-go', null, true], 'it asks, rather than hold up the line');
 });
 
 test('outside job hours one card offers to run it sooner; unanswered, it starts when they open and the card says so', () => {

@@ -145,8 +145,12 @@ test('odd names are saved, and a file that stops being text or whose name is not
 
 test('more changed text than one night takes is saved over several, and says so', () => {
   const w = world();
+  for (const p of ['a', 'b', 'c']) w.put(1, p, 'first');
+  saveAll(w.data, MON - 86_400_000);
   for (const p of ['a', 'b', 'c']) w.put(1, p, p.repeat(600_000));
-  const nights = [MON, TUE, WED].map((at) => saveAll(w.data, at, 1024 * 1024));
+  const first = saveAll(w.data, MON, 1024 * 1024);
+  assert.deepEqual(deleted(w.data, '1'), [], 'a waiting file is not a deleted one');
+  const nights = [first, ...[TUE, WED].map((at) => saveAll(w.data, at, 1024 * 1024))];
   assert.deepEqual(
     nights.map((n) => [n.changed, n.problems.length]),
     [
@@ -156,7 +160,6 @@ test('more changed text than one night takes is saved over several, and says so'
     ],
   );
   assert.match(nights[0].problems[0], /^scheme 1: 2 changed files wait for the next night, as over 1 MB changed/);
-  assert.deepEqual(deleted(w.data, '1'), []);
 });
 
 test('a removed file leaves no trace in any night, and the others keep theirs', () => {

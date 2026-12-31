@@ -132,7 +132,6 @@ function saveScheme(dataDir: string, id: string, now: number, maxNight: number):
       night.bytes += body.length;
       if (before.get(path) === createHash('sha1').update(`blob ${body.length}\0`).update(body).digest('hex')) continue;
       if (size + body.length > maxNight) {
-        still.add(path);
         waiting++;
         continue;
       }

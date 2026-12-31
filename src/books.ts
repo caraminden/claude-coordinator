@@ -95,8 +95,8 @@ export function bookRows(db: DatabaseSync, rows: readonly BookRow[], now = Date.
 
 const ENDED = ['done', 'failed', 'stopped', 'refused'];
 
-/** A machine job as the books' row (Plot 13 S0): a build on a Builds-role PC (its recipe's lane) or a GPU job, one job per machine. */
-export function machineJobBook(j: MachineJob): BookRow {
+/** A machine job as the books' row (Plot 13 S0): a build on a Builds-role PC (its recipe's lane) or a GPU job, one job per machine. `auto`: its machine lets jobs start by themselves in job hours. */
+export function machineJobBook(j: MachineJob, auto = false): BookRow {
   let recipe: { lane?: unknown; threads?: unknown } = {};
   try {
     recipe = JSON.parse(j.kind) ?? {};
@@ -106,7 +106,19 @@ export function machineJobBook(j: MachineJob): BookRow {
   const build = recipe.lane === 'builds';
   const hours = (j.run_when === 'hours' || j.go === 'auto') && j.go !== 'now';
   const why =
-    j.state === 'needs-go' ? "waiting for its machine owner's go" : j.state === 'queued' ? (build ? 'waiting for room on its machine' : hours ? 'waiting for its job hours or the job ahead' : 'waiting for the job ahead') : j.state === 'paused' && !j.started_at ? `paused by ${j.paused_by ?? 'its owner'}` : null;
+    j.state === 'needs-go'
+      ? auto
+        ? "waiting for its job hours, or its machine owner's Run now"
+        : "waiting for its machine owner's go"
+      : j.state === 'queued'
+        ? build
+          ? 'waiting for room on its machine'
+          : hours
+            ? 'waiting for its job hours or the job ahead'
+            : 'waiting for the job ahead'
+        : j.state === 'paused' && !j.started_at
+          ? `paused by ${j.paused_by ?? 'its owner'}`
+          : null;
   return {
     kind: build ? 'build' : 'gpu',
     key: String(j.id),

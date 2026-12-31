@@ -31,11 +31,14 @@ function world() {
   const cards: object[] = [];
   const settled: string[] = [];
   const gone = { on: false };
+  const busy = { held: false, full: false };
   const jobs = new MachineJobs({
     store,
     send: (_m, msg) => (sent.push(msg), true),
     online: () => true,
     removing: () => gone.on,
+    held: () => (busy.held ? 'lending hours' : null),
+    room: () => !busy.full,
     broadcast() {},
     postCard: (_j, c) => (cards.push(c), { ticket: 1, question: `q${cards.length}` }),
     settleCard: (_c, _by, text) => void settled.push(text),
@@ -57,7 +60,7 @@ function world() {
   const job = (id: number) => store.getMachineJob(id)!;
   // The whole day, or (closed) a minute that is never now.
   const settings = (s: object) => store.updateMachine(box, { job_settings: JSON.stringify({ ...DEFAULT_SETTINGS, ...s }) });
-  return { store, jobs, sent, woke, cards, settled, clock, who, m, queue, running, job, settings, gone };
+  return { store, jobs, sent, woke, cards, settled, clock, who, m, queue, running, job, settings, gone, busy };
 }
 
 test('a "paused" the agent sent before it acted on a resume is answered with the resume, not believed; a second one is (2MA3)', () => {
@@ -206,6 +209,55 @@ test('a job let through by the setting still waits for Pause and the job ahead, 
   assert.equal(w.job(second).state, 'queued', 'job hours closed before its turn came');
   assert.match(String(w.jobs.waits(w.job(second))), /^outside job hours/);
   assert.equal(w.cards.length, 0);
+});
+
+test('a job let through by the setting waits for lending hours and for room like any other', () => {
+  for (const why of ['held', 'full'] as const) {
+    const w = autoWorld(true, true);
+    w.busy[why] = true;
+    const id = w.queue('hours');
+    assert.deepEqual([w.job(id).state, w.job(id).go, w.sent.length], ['queued', 'auto', 0], why);
+    w.busy[why] = false;
+    w.jobs.tickAll();
+    assert.deepEqual([w.job(id).state, w.cards.length], ['starting', 0], why);
+  }
+});
+
+test('a job asked for now that is still waiting when job hours close gets the card that offers Run now', () => {
+  const w = autoWorld(true, true);
+  const first = w.queue('hours');
+  const urgent = w.queue('now');
+  const later = w.queue('hours');
+  assert.equal(w.cards.length, 0);
+  w.hours(false);
+  w.jobs.tickAll();
+  assert.deepEqual([w.job(first).state, w.job(urgent).state, w.job(later).state, w.cards.length], ['starting', 'needs-go', 'queued', 1]);
+  assert.deepEqual(w.offers(), ['Run now*', 'Wait for job hours', 'No']);
+  assert.match(String(w.store.db.prepare("SELECT wait_why FROM sched_jobs WHERE kind = 'gpu' AND key = ?").get(String(urgent))?.wait_why), /job hours, or .*Run now/);
+  w.jobs.report(w.m(), { id: first, state: 'done', run_s: 1, exit_code: 0 });
+  w.jobs.decide(urgent, 'now', w.who, true);
+  assert.deepEqual([w.job(urgent).state, w.job(urgent).go, w.cards.length], ['starting', 'now', 1]);
+});
+
+test('taking back an always-allowed kind in job hours leaves its waiting job to the setting, with no card', () => {
+  const w = autoWorld();
+  const first = w.queue('hours');
+  w.jobs.decide(first, 'always', w.who, true);
+  const second = w.queue('hours');
+  assert.equal(w.job(second).go, 'standing');
+  w.jobs.setSettings(w.m(), { paused: true }, w.who);
+  w.hours(true);
+  const asked = w.cards.length;
+  w.jobs.forgetKind(w.m(), w.job(second).kind_hash, w.who);
+  assert.deepEqual([w.job(second).state, w.job(second).go, w.cards.length], ['queued', 'auto', asked]);
+});
+
+test("a removed person's computer asks its new owner before each job", () => {
+  const w = autoWorld(true, true);
+  const heir = w.store.createUser({ name: 'Heir', login: 'heir', admin: true });
+  w.store.deleteUser(w.who.uid, heir.id);
+  assert.equal(w.m().owner_id, heir.id);
+  assert.equal(w.jobs.startsItself(w.m()), false);
 });
 
 test('outside job hours one card offers to run it sooner; unanswered, it starts when they open and the card says so', () => {

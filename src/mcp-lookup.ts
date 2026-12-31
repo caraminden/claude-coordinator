@@ -42,7 +42,7 @@ export const QUEUE_JOB = () => ({
       },
       inputs: { type: 'array', items: { type: 'string' }, description: 'File paths (absolute, or relative to your worktree), at most 50 and 2 GB in all' },
       limit_min: { type: 'number', description: "This job's limit in minutes, at most the kind's top limit (default: the kind's)" },
-      when: { type: 'string', enum: ['hours', 'now'], description: '"hours" (default) or "now", which needs a reason and asks the owner (not in job hours, where jobs start by themselves)' },
+      when: { type: 'string', enum: ['hours', 'now'], description: '"hours" (default) or "now", which needs a reason and asks the owner (where jobs start by themselves: only outside job hours, or if they close before it starts)' },
       reason: { type: 'string', maxLength: 200, description: 'Why, shown on the go card; required with "now"' },
     },
     required: ['kind'],

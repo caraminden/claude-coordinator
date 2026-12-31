@@ -50,6 +50,8 @@ export const peopleQueries = {
       // nothing new until the heir switches it on or removes it.
       // Through the roles' own writer, so the old columns agree and the next boot's rollback check doesn't switch them back.
       for (const { id: m } of this.db.prepare('SELECT id FROM machines WHERE owner_id = ?').all(id) as { id: number }[]) this.writeMachineRoles(m, (roles) => roles.map((r) => ({ ...r, on: false, projects: [] })));
+      // Jobs starting there with no card was the gone person's yes, not the heir's (#3190).
+      this.db.prepare("UPDATE machines SET job_settings = json_remove(job_settings, '$.auto') WHERE owner_id = ?").run(id);
       this.db.prepare('DELETE FROM machine_projects WHERE machine_id IN (SELECT id FROM machines WHERE owner_id = ?)').run(id);
       this.db.prepare('DELETE FROM machine_role_projects WHERE machine_id IN (SELECT id FROM machines WHERE owner_id = ?)').run(id);
       this.db.prepare('UPDATE machines SET owner_id = ?, scoped = 1 WHERE owner_id = ?').run(heir, id);

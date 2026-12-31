@@ -515,7 +515,7 @@ export function machineServers(m: TurnMachine): { name: string; server: MachineS
 
 /** Machines whose owners let jobs run on them (#857): queue_job's one line. */
 function jobsLine(names: string[]): string {
-  return `GPU jobs: ${names.join(', ')} run container jobs (an image pinned by digest) with queue_job (leave machine out and Citadel picks one); its owner gives each new recipe a go on a card in your chat (none in job hours where they let jobs start by themselves), and jobs run in its job hours unless you ask for now with a reason. You are woken when one ends; results land in the shared folder's jobs/<id>/. job_status reads it, stop_job stops it.`;
+  return `GPU jobs: ${names.join(', ')} run container jobs (an image pinned by digest) with queue_job (leave machine out and Citadel picks one); its owner gives each new recipe a go on a card in your chat (where they let jobs start by themselves: none in job hours, and outside them an unanswered card's job starts when they open), and jobs run in its job hours unless you ask for now with a reason. You are woken when one ends; results land in the shared folder's jobs/<id>/. job_status reads it, stop_job stops it.`;
 }
 
 /** The tools Citadel's own server runs for this scheme's minions (src/server-tools.ts, #2179). */

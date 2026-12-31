@@ -231,7 +231,7 @@ export const machineQueries = {
     const keys = Object.keys(j) as (keyof typeof j)[];
     const { lastInsertRowid } = this.db.prepare(`INSERT INTO machine_jobs (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`).run(...keys.map((k) => j[k] ?? null));
     const job = this.getMachineJob(Number(lastInsertRowid))!;
-    bookRows(this.db, [machineJobBook(job)]);
+    this.bookMachineJob(job);
     return job;
   },
 
@@ -245,7 +245,12 @@ export const machineQueries = {
     this.db.prepare(`UPDATE machine_jobs SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => fields[k] ?? null), id);
     // Its news for the books, but for the bytes it uploads, which change nothing there.
     const job = keys.some((k) => k !== 'upload_bytes' && k !== 'swept_at' && k !== 'live' && k !== 'live_at') ? this.getMachineJob(id) : undefined;
-    if (job) bookRows(this.db, [machineJobBook(job)]);
+    if (job) this.bookMachineJob(job);
+  },
+
+  bookMachineJob(this: Store, job: MachineJob) {
+    const m = this.db.prepare("SELECT json_extract(job_settings, '$.auto') auto FROM machines WHERE id = ?").get(job.machine_id) as { auto: number | null } | undefined;
+    bookRows(this.db, [machineJobBook(job, !!m?.auto)]);
   },
 
   /** Jobs matching all of these: a machine's, a minion's, a contraption's, a scheme's, of a kind, or in some states; newest first, at most `limit`. */

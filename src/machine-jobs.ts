@@ -513,14 +513,28 @@ export class MachineJobs {
     return { go: 'auto' as const, go_by: this.ownerOf(m)?.name ?? null };
   }
 
-  /** Jobs still waiting on their card once they may start by themselves: each gets that go, and its card settles. */
-  private lapseCards(m: Machine) {
-    if (!this.startsItself(m)) return;
+  /**
+   * Where jobs start by themselves, job hours move the cards. Open: a job still waiting on its card gets its go, and the
+   * card settles. Closed: a job asked for now that hasn't started gets the card that offers Run now.
+   */
+  private cardsFollowHours(m: Machine) {
+    if (!storedSettings(m).auto) return;
+    if (!this.startsItself(m)) {
+      for (const j of this.store.machineJobs({ machine: m.id, states: ['queued'] }, 1000)) if (j.go === 'auto' && j.run_when === 'now') this.backToCard(j, m);
+      return;
+    }
     for (const j of this.store.machineJobs({ machine: m.id, states: ['needs-go'] }, 1000)) {
       this.store.updateMachineJob(j.id, { state: 'queued', ...this.autoGo(m), card: null });
       this.closeCard(j, `Job hours are open on ${m.name}, so job #${j.id} starts by itself. Its card needs no answer now.`);
       this.changed(j.id);
     }
+  }
+
+  /** A queued job loses its go and asks its owner. */
+  private backToCard(j: MachineJob, m: Machine) {
+    this.store.updateMachineJob(j.id, { state: 'needs-go', go: null, go_by: null, card: null });
+    this.askOwner(j, m);
+    this.changed(j.id);
   }
 
   /** Settle a job's open go card from here, saying why in its chat. */
@@ -695,9 +709,8 @@ export class MachineJobs {
     // Left on their standing go they would never start, and hold up the line behind them (2MA4).
     for (const j of this.store.machineJobs({ machine: m.id, states: ['queued'] }, 1000)) {
       if (j.go !== 'standing' || j.kind_hash !== hash) continue;
-      this.store.updateMachineJob(j.id, { state: 'needs-go', go: null, go_by: null });
-      this.askOwner(j, m);
-      this.changed(j.id);
+      if (this.startsItself(m)) this.store.updateMachineJob(j.id, this.autoGo(m));
+      else this.backToCard(j, m);
     }
     this.pump(m.id);
   }
@@ -719,14 +732,12 @@ export class MachineJobs {
    * replaced, since what happens unanswered changed; one the setting alone let through asks again once it is off.
    */
   private askAgain(m: Machine) {
-    if (this.startsItself(m)) return; // pump's lapseCards gives them their go
+    if (this.startsItself(m)) return; // pump's cardsFollowHours gives them their go
     const { auto } = storedSettings(m);
     for (const j of this.store.machineJobs({ machine: m.id, states: ['needs-go', 'queued'] }, 1000)) {
       if (j.state === 'queued' && j.go !== 'auto') continue;
-      this.store.updateMachineJob(j.id, { state: 'needs-go', go: null, go_by: null, card: null });
       this.closeCard(j, `${m.name}'s jobs ${auto ? 'now start by themselves in job hours' : 'no longer start by themselves'}, so job #${j.id} has a new card.`);
-      this.askOwner(this.store.getMachineJob(j.id)!, m);
-      this.changed(j.id);
+      this.backToCard(j, m);
     }
   }
 
@@ -752,7 +763,7 @@ export class MachineJobs {
    */
   pump(machineId: number, first?: number) {
     const m = this.store.getMachine(machineId);
-    if (m) this.lapseCards(m);
+    if (m) this.cardsFollowHours(m);
     if (!m || !this.d.online(machineId)) return;
     this.pumpBuilds(machineId, first);
     if (!storedOffer(m)) return;

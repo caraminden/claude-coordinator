@@ -850,7 +850,7 @@ queued outside them starts when they open, its card offering only "Run now", "Wa
   - `inputs`: file paths inside your `DATA_DIR` (absolute or relative to it), at most 50 and 2 GB
     in all; they land read-only in the container's `/in`.
   - `when`: `"hours"` (default) or `"now"`, which needs `reason` and asks the owner
-    (except in job hours where jobs start by themselves).
+    (where jobs start by themselves: only outside job hours, or if they close before it starts).
   - `person`: the Citadel user id it's for, shown on the card.
 - **`GET /api/contraptions/jobs/<id>`** answers the job, plus `results: "jobs/<id>"`.
 - **`POST /api/contraptions/jobs/<id>/stop`**: a waiting job ends at once; a running one is stopped

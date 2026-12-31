@@ -253,9 +253,9 @@ function body(v) {
   return out;
 }
 
-/** Why a job had no go card (#3190): its machine's setting. */
+/** Why a job started with nobody's go (#3190): its machine's setting. */
 /** @param {JobView} v */
-const autoText = (v) => `No card: ${v.go_by ?? 'its owner'} lets jobs start by themselves in job hours`;
+const autoText = (v) => `Started by itself: ${v.go_by ?? 'its owner'} lets jobs do that in job hours`;
 
 /** @param {number} pct */
 function bar(pct) {

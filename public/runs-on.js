@@ -3,7 +3,6 @@
 /** @import { RunsOnChoice, Ticket } from './types.js' */
 import { ago, api, h, view } from './base.js';
 import { renderSidebar } from './sidebar.js';
-import { renderTyping } from './thread.js';
 import { renderTicketHead } from './thread-head.js';
 import { openDialog } from './ui/dialog.js';
 import { optimistic } from './ui/optimistic.js';

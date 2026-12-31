@@ -602,7 +602,7 @@ function pinButton(t) {
 /** @param {Ticket} t */
 function runsOnButton(t) {
   const on = t.runs_on?.on;
-  return h('button', { type: 'button', class: `note-btn runs-on-btn${on ? ' on' : ''}`, 'data-part': 'runs-on', title: 'Where its turns run: pick a computer', onclick: () => openRunsOn(t) }, `⌂ Runs on: ${on ?? 'anywhere'}`);
+  return h('button', { type: 'button', class: `note-btn runs-on-btn${on ? ' on' : ''}`, 'data-part': 'runs-on', title: `Runs on: ${on ?? 'anywhere'}. Click to pick where its turns run.`, onclick: () => openRunsOn(t) }, h('span', {}, `⌂ Runs on: ${on ?? 'anywhere'}`));
 }
 
 /** "$14 of about $6.50" (#1114): what the minion has cost against what its kind of work usually does; amber once past the ask. */

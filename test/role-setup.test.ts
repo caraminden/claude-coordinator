@@ -747,3 +747,38 @@ for (const role of ['turns', 'ci'] as const) {
     assert.equal(role === 'turns' ? during.w.test?.id : during.last().ok, role === 'turns' ? 'tst' : true, 'its self-test runs');
   });
 }
+
+for (const role of ['turns', 'ci'] as const) {
+  test(`${role}: a pasted command that connects after the agent's install failed still wins, unless it was pressed again (#3172)`, async () => {
+    const failed = () => {
+      const t = byHand(role);
+      t.update();
+      t.tick(5000);
+      t.setups.heard(t.machine(), { id: t.id, done: { ok: false, why: 'Another installer is running' } });
+      t.tick(60_000);
+      assert.equal(t.last().ok, false);
+      return t;
+    };
+    const t = failed();
+    t.connect();
+    t.tick(5000);
+    assert.deepEqual([t.last().done, t.last().why], [null, null]);
+    t.tick(5000);
+    await settle();
+    assert.match(t.last().steps[0]!.text, /connected to Citadel/);
+    assert.equal(t.sent.length, 1, 'the agent is not asked again');
+
+    const again = failed();
+    const next = again.setups.start(again.machine(), role, 'setup', again.josh);
+    again.setups.heard(again.machine(), { id: next.id, done: { ok: false, why: 'No disk space' } });
+    again.connect();
+    again.tick(5000);
+    assert.equal(again.last().why, 'No disk space');
+
+    const tooLate = failed();
+    tooLate.tick(WORKER_WAIT_MS);
+    tooLate.connect();
+    tooLate.tick(5000);
+    assert.equal(tooLate.last().ok, false);
+  });
+}

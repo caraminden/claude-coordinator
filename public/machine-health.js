@@ -4,7 +4,7 @@ import { account, ago } from './base.js';
 import { removing } from './machine-remove.js';
 import { blocking, ciGone, failedRun, freeOf, lendsNothing, managesRoles, refusedSchemes, roleOf } from './machine-role-cards.js';
 import { heldCaps, workerState } from './machine-worker-row.js';
-import { capMax, lastRun, raiseTo } from './role-setup.js';
+import { capMax, lastRun, onlySetup, raiseTo } from './role-setup.js';
 
 /** @import { MachineRole, MachineRoleKey, MachineRow } from './types.js' */
 /** @import { Live } from './machine-card.js' */
@@ -123,7 +123,14 @@ function ofTurns(m, live) {
     case 'Ready · no mise':
       return null;
     case 'Not set up yet':
-      return { tone: 'warn', word: 'Needs set-up', say: 'Your minions can’t run here yet', why: 'Your minions run here once you run one line on that computer.', act: { kind: 'role', label: 'Show the line', role: 'turns' }, need: true };
+      return {
+        tone: 'warn',
+        word: 'Needs set-up',
+        say: 'Your minions can’t run here yet',
+        why: onlySetup(m) ? 'Your minions run here once you set it up.' : 'Your minions run here once you run one line on that computer.',
+        act: { kind: 'role', label: onlySetup(m) ? 'Set it up' : 'Show the line', role: 'turns' },
+        need: true,
+      };
     case 'Needs a Claude sign-in':
       return {
         tone: 'warn',

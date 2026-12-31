@@ -204,6 +204,9 @@ export class RoleSetups {
   /** The roles still to set up again on each machine after its restart (F8's paste at sign-in), one at a time. */
   private resumes = new Map<number, SetupRole[]>();
 
+  /** Runs whose agent failed after taking over from a pasted command, which may still connect. */
+  private late = new Map<number, { a: Active; until: number }>();
+
   constructor(d: RoleSetupDeps) {
     this.d = d;
     const shipped = shippedImages(d.buildImages);
@@ -331,6 +334,25 @@ export class RoleSetups {
     return this.d.send(machineId, { setup: { id, role, kind, ...(by === CHECK_BY ? { daily: true } : {}), ...(role === 'turns' || role === 'builds' ? { caps: own } : {}), ...(turnsCaps ? { turns_caps: turnsCaps } : {}), ...(images ? { builds: images } : {}), ...(also.length ? { also } : {}) } });
   }
 
+  private isOn(machineId: number, role: Role): boolean {
+    return this.d.store.machineRoles(machineId).some((r) => r.role === role && r.on);
+  }
+
+  /** What a Minion turns or CI run waits for is there: its worker, or a runner agent. */
+  private connected(a: Active): boolean {
+    return a.run.role === 'turns' ? !!this.d.workers?.here(a.machineId) : !!this.d.ci?.agents(a.machineId).length;
+  }
+
+  /** The pasted command's install connected though the agent's failed: the run goes on, and the next tick tests it. */
+  private pasteWon(a: Active) {
+    const turns = a.run.role === 'turns';
+    a.phase = turns ? 'worker' : 'runner';
+    a.heard = this.d.now();
+    Object.assign(a.run, { done: null, ok: null, why: null, admin: null, steps: [{ text: `The ${turns ? 'worker' : 'runner agent'} connects to Citadel`, state: 'running' }] });
+    this.active.set(a.machineId, a);
+    this.save(a.machineId, a.run);
+  }
+
   /**
    * A run waiting on a pasted command goes on through the PC's agent once one that does Set up is connected (#3172: Update
    * this PC, while it waits). The same run, so nothing shows as failed, and once: from here it ends as any agent's run does.
@@ -339,7 +361,7 @@ export class RoleSetups {
     const { role } = a.run;
     if (!a.run.worker_install || (storedReport(machine)?.agent ?? 0) < SETUP_AGENT || !this.d.online(machine.id) || this.d.updating?.(machine.id)) return;
     // Switched off meanwhile: nothing installs by itself.
-    if (!this.d.store.machineRoles(machine.id).some((r) => r.role === role && r.on) || !this.ask(a.run, machine.id)) return;
+    if (!this.isOn(machine.id, role) || !this.ask(a.run, machine.id)) return;
     Object.assign(a, { phase: 'agent', heard: this.d.now(), tookOver: true });
     Object.assign(a.run, { worker_install: false, steps: [] });
     // The update's own Set up of it, queued behind this run, is this one.
@@ -558,6 +580,14 @@ export class RoleSetups {
         else this.takeOver(a, machine);
       } else if (a.phase === 'test' && a.run.role !== 'ci') this.mirror(a, machine);
     }
+    for (const [id, { a, until }] of this.late) {
+      // Pressed again since: that run is the one.
+      if (now > until || storedRun(this.d.store, id, a.run.role)?.id !== a.run.id) this.late.delete(id);
+      else if (!this.active.has(id) && this.connected(a) && this.isOn(id, a.run.role)) {
+        this.late.delete(id);
+        this.pasteWon(a);
+      }
+    }
     this.nextResume();
   }
 
@@ -625,14 +655,10 @@ export class RoleSetups {
   }
 
   private finish(a: Active, ok: boolean, why: string | null) {
-    // What the pasted command installed connected while the agent's own install failed: it wins, and the next tick tests it.
+    // The pasted command may be at work still: what it installs wins, connected by now or in the next 30 minutes.
     if (!ok && a.tookOver && a.phase === 'agent') {
-      const turns = a.run.role === 'turns';
-      if (turns ? this.d.workers?.here(a.machineId) : this.d.ci?.agents(a.machineId).length) {
-        a.phase = turns ? 'worker' : 'runner';
-        Object.assign(a.run, { admin: null, steps: [{ text: `The ${turns ? 'worker' : 'runner agent'} connects to Citadel`, state: 'running' }] });
-        return this.save(a.machineId, a.run);
-      }
+      if (this.connected(a)) return this.pasteWon(a);
+      this.late.set(a.machineId, { a, until: this.d.now() + WORKER_WAIT_MS });
     }
     for (const runs of [this.active, this.selfTests]) if (runs.get(a.machineId) === a) runs.delete(a.machineId);
     // Steps still going when it ended didn't finish.

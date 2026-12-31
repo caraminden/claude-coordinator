@@ -12,7 +12,7 @@ import { problemsKey } from './login-notices.ts';
 import { casesOf, dot, dropWords, NOTICE, type NoticeFacts, personTz, plainWhy, signInFix, type Spells, spellsKey } from './machine-notices.ts';
 import { ROLE_NAMES, type Role } from './machine-roles.ts';
 import { CHECK_BY, imagesChanged, imagesMissing, isSetupRole, reasonOf, type Run, turnsFailure, untested } from './role-setup.ts';
-import { adminCommand, capMax, raiseTo, schemeTroubles } from '../public/role-setup.js';
+import { adminCommand, capMax, onlySetup, raiseTo, schemeTroubles } from '../public/role-setup.js';
 
 const MIN = 60_000;
 export type Row = ReturnType<MachineRelay['view']>;
@@ -135,7 +135,19 @@ function turnsProblems({ row: m, notice, spells, ci, expired }: PcFacts): Found[
     if (failure && run?.done) out.push(failedSetup(m, 'turns', run, failure, notice));
     // Its Set up runs: whichever entry it was pressed on stays, saying so.
     else if (run && run.done === null) for (const id of ['setup:turns', 'nosetup']) out.push({ ...base, via: 'agent', id, kind: 'running', what: '', why: '', act: null, short: '', fixed: '', clears: null, busy: 'Setting up' });
-    else if (!w.host) out.push({ ...base, via: 'agent', id: 'nosetup', kind: 'nosetup', what: `Your minions can’t run on ${pc} yet`, why: 'One line has to run on that computer first.', act: { kind: 'role', label: 'Show the line', role: 'turns' }, short: 'Needs set-up', fixed: 'It is set up.', clears: 'its set-up' });
+    else if (!w.host)
+      out.push({
+        ...base,
+        via: 'agent',
+        id: 'nosetup',
+        kind: 'nosetup',
+        what: `Your minions can’t run on ${pc} yet`,
+        why: onlySetup(m) ? 'It has to be set up first.' : 'One line has to run on that computer first.',
+        act: { kind: 'role', label: onlySetup(m) ? 'Set it up' : 'Show the line', role: 'turns' },
+        short: 'Needs set-up',
+        fixed: 'It is set up.',
+        clears: 'its set-up',
+      });
     else if (w.host && m.online)
       out.push({
         ...base,

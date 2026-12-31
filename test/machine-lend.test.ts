@@ -350,10 +350,10 @@ test("a paste's last word sets roles up again only after a sign-in run or an upd
   assert.equal(said({ update: true, steps: [{ key: 'restart', state: 'warn', text: 'Restart' }] }), false, 'a restart still waits');
 });
 
-test('a paste is at work until its last word, or while its PC is about to restart, and never once it has been silent 15 minutes (#3172)', () => {
+test('a paste is at work until its last word, or until its PC restarts, and not once it has been silent 15 minutes (#3172)', () => {
   const said = (o: Record<string, unknown>, after = 60_000) => atWork(cleanLend({ steps: [{ key: 'agent', state: 'ok', text: 'Agent' }], ...o }, 1000), 1000 + after);
   assert.equal(said({}), true);
   assert.equal(said({}, 15 * 60_000), false, 'its window was closed');
   assert.equal(said({ done: true }), false);
-  assert.equal(said({ done: true, steps: [{ key: 'restart', state: 'warn', text: 'Restart' }] }), true);
+  assert.equal(said({ done: true, steps: [{ key: 'restart', state: 'warn', text: 'Restart' }] }, 60 * 60_000), true, 'its owner restarts it when they are ready');
 });

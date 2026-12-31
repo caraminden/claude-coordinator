@@ -119,6 +119,7 @@ const STATES: [string, Bits, RegExp, string, boolean][] = [
   ['restarts', { notice: { reconnects: 5 } }, /^cara-desktop keeps reconnecting\. Its agent reconnected 5 times in 30 minutes\. It comes back by itself/, 'See each time', true],
   ['idle', { row: { worker: null, roles: [] } }, /isn’t doing anything yet/, 'Set it up', true],
   ['nosetup', { row: { worker: worker({ here: false, host: null }) } }, /can’t run on cara-desktop yet/, 'Show the line', true],
+  ['nosetup', { row: { token_showable: false, report: { os: 'windows', agent: 11 } as NonNullable<PcFacts['row']['report']>, worker: worker({ here: false, host: null }) } }, /can’t run on cara-desktop yet\. It has to be set up first/, 'Set it up', true],
   ['signin', { row: { worker: worker({ signed_in: false, accounts: [{ n: 1, there: 'out' }] }) } }, /You haven’t signed in to Claude/, 'Sign in', true],
   ['github', { row: { worker: worker({ github: false }) } }, /can’t push from/, 'Sign in to GitHub', true],
   ['full', { row: { worker: worker({ full: true, disk_gb: 60 }), report: { disk_free_gb: 500 } } }, /filled the 60 GB/, 'Raise to 90 GB', true],

@@ -4,7 +4,7 @@
 import { account, ago, api, h, pacificStamp } from './base.js';
 import { toneChip } from './look.js';
 import { rowNow } from './machine-rows.js';
-import { SETUP_AGENT } from './role-setup.js';
+import { onlySetup } from './role-setup.js';
 import { signInFlow, signingIn, startSignIn } from './machine-signin.js';
 import { machineSetupWorkerLinux, machineSetupWorkerWindows, WORKER_CHECKS, workerCommand } from './machine-setup.js';
 import { markdownElement } from './ui/markdown.js';
@@ -385,15 +385,8 @@ export function diskBar(m) {
   return el;
 }
 
-/**
- * The one command that makes a PC its owner's minions can run on. When only a new token could fill it in and the PC's agent
- * installs the worker itself, a line saying so: Set up, under it, does it, and a new token would cut that agent off (#3172).
- * @param {MachineRow} m @param {Redraw} redraw
- */
-export const installPart = (m, redraw) =>
-  !m.token_showable && m.online && (m.report?.agent ?? 0) >= SETUP_AGENT
-    ? h('p', { class: 'muted small' }, 'Nothing to run on that PC: its agent installs the worker when you press Set up.')
-    : h('section', { class: 'worker-part' }, h('div', { class: 'worker-part-head' }, h('h4', {}, 'Run once on that PC')), installBlock(m, keptFor(m.id), redraw));
+/** The one command that makes a PC its owner's minions can run on; null where Set up, under it, does it alone. @param {MachineRow} m @param {Redraw} redraw */
+export const installPart = (m, redraw) => (onlySetup(m) ? null : h('section', { class: 'worker-part' }, h('div', { class: 'worker-part-head' }, h('h4', {}, 'Run once on that PC')), installBlock(m, keptFor(m.id), redraw)));
 
 /** What is set up once there: the sign-ins, the self-test and the install command again. @param {MachineRow} m @param {Redraw} redraw @param {boolean} [signsUp] its sign-ins show elsewhere on its row */
 export function workerSetup(m, redraw, signsUp = false) {

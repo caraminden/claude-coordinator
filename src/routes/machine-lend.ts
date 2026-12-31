@@ -33,8 +33,8 @@ function keepLend(store: Store, machineId: number, p: LendProgress) {
   if (p.steps.at(-1)?.key === 'restart') store.setSetting(waitKey(machineId), p);
   else store.deleteSetting(waitKey(machineId));
 }
-/** Whether a paste is still at work, or its PC about to restart for it. One silent this long was closed: its longest step is WSL's install. */
-export const atWork = (p: LendProgress, now: number) => now - p.at < 15 * 60_000 && (!p.done || p.steps.at(-1)?.key === 'restart');
+/** Whether a paste is still at work (silent for 15 minutes, its window was closed: WSL's install is its longest step), or waits for its owner to restart the PC. */
+export const atWork = (p: LendProgress, now: number) => (p.done ? p.steps.at(-1)?.key === 'restart' : now - p.at < 15 * 60_000);
 export const lending = (machineId: number): boolean => {
   const p = progress.get(machineId);
   return !!p && atWork(p, Date.now());

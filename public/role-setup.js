@@ -12,6 +12,11 @@ import { WORKER_LIMITS } from './machine-setup.js';
 export const SETUP_ROLES = ['tools', 'screen', 'turns', 'gpu', 'ci', 'builds'];
 /** The first agent that runs a role's steps (machine-agent.mjs AGENT_VERSION): an older one is asked to Update. */
 export const SETUP_AGENT = 4;
+/**
+ * Whether Set up is the only way to put the worker there: a new token alone could fill the install line in, and would cut off
+ * the agent, which installs the worker itself (#3172). @param {{ online: boolean, token_showable: boolean, report: { agent: number } | null }} m
+ */
+export const onlySetup = (m) => !m.token_showable && m.online && (m.report?.agent ?? 0) >= SETUP_AGENT;
 
 /** What a step needs done as administrator, by key: the words people read and, per package manager, the command. */
 /** @type {Record<string, { what: string, os: 'windows' | 'linux' }>} */

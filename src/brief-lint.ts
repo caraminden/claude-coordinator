@@ -1,6 +1,6 @@
 // The check on a new minion's brief (#1108, citadel:briefing): it warns, never refuses, when the brief
 // an agent wrote has no quoted words from a person, no "Done when", no "Already shipped on this" or no "Leave alone",
-// or, for a feature or design, shows no search of past decisions.
+// or, for a feature or design, shows no search of past decisions, or, for those, art and research, no look at existing software.
 import { readFile, realpath, stat } from 'node:fs/promises';
 
 /** A person's words in quotes: three or more words between "…" or “…”, or a `>` quote line. */
@@ -52,6 +52,28 @@ function searchedDecisions(text: string): boolean {
   });
 }
 
+/** The labelled line (or heading) that says existing software was looked at (#3200, citadel:briefing part 6). */
+const SOFTWARE = /^\s*(?:(?:[-*]|\d+\.)\s+)?(#+\s*)?\**existing software\**\s*(?::\**(.*))?$/i;
+
+/** Whether the brief's own words say what existing software was looked at, or why none applies. A bare label or a bare "none" doesn't. */
+function lookedForSoftware(text: string): boolean {
+  const lines = text.replace(QUOTED, '').split('\n');
+  return lines.some((line, i) => {
+    const [found, heading, rest] = SOFTWARE.exec(line) ?? [];
+    if (!found || (!heading && rest === undefined)) return false;
+    let answer = rest?.trim() ?? '';
+    if (!answer) {
+      let from = i + 1;
+      while (heading && lines[from]?.trim() === '') from++;
+      // Under a bare label only a list is its answer: the next line may be the brief's next part.
+      const belongs = heading ? /^(?!#)\s*\S/ : /^\s*(?:[-*]|\d+\.)\s/;
+      for (let j = from; belongs.test(lines[j] ?? ''); j++) answer += ` ${lines[j]}`;
+    }
+    const why = answer.replace(/<[^>]*>/g, '').replace(/^\W*(?:none|n\/a|nothing)\b(?:\s+appl(?:y|ies))?/i, '');
+    return (why.match(/[a-z][\w.'-]*/gi)?.length ?? 0) >= 2;
+  });
+}
+
 /** What the brief (with the files it names) is missing, as one warning line, or null when it has every part. `type` is the minion's. */
 export function briefWarning(text: string, type?: string): string | null {
   const missing = [
@@ -61,6 +83,8 @@ export function briefWarning(text: string, type?: string): string | null {
     !LEAVE_ALONE.test(text) && 'no "Leave alone" (what the minion must not touch)',
     // Features and designs only: a bug or chore rarely reopens a decision, and most of their briefs would warn.
     (type === 'feature' || type === 'design') && !searchedDecisions(text) && 'no sign past decisions were searched (run search_decisions; quote the hits with who and the date, or write "searched, none")',
+    // The kinds that can grow a tool of their own (#3200; Cara, 2026-12-31: "Build it").
+    ['feature', 'design', 'art', 'research'].includes(type ?? '') && !lookedForSoftware(text) && 'no look at existing software (add a line "Existing software: looked at X, Y; using X" or why each doesn\'t fit, or "Existing software: none applies, <why>")',
   ].filter(Boolean);
   if (!missing.length) return null;
   return `Brief check (citadel:briefing): it has ${missing.join(' and ')}. The minion was still created: send the missing part with message_ticket now, or ignore this if there is none to give.`;

@@ -9,7 +9,8 @@ import { json } from './typed.ts';
 
 // The check on new briefs (#1108, citadel:briefing): a warning, never a refusal, when an agent's brief
 // has no quoted words from a person or no "Done when".
-const complete = 'Goal: a retry button.\n\nJosh, 2026-11-19: "Go on the retry button"\n\nDone when\n- A failed upload shows Retry.\n\nAlready shipped on this: nothing found (2026-11-19).\nLeave alone: the upload queue.';
+const unsearched = 'Goal: a retry button.\n\nJosh, 2026-11-19: "Go on the retry button"\n\nDone when\n- A failed upload shows Retry.\n\nAlready shipped on this: nothing found (2026-11-19).\nLeave alone: the upload queue.';
+const complete = `${unsearched}\nExisting software: none applies, a button on our own page.`;
 
 test('a complete brief gets no warning; each missing part is named', () => {
   assert.equal(briefWarning(complete), null);
@@ -49,6 +50,48 @@ test('a feature or design brief with no sign that past decisions were searched i
     '## Already shipped on this\n\nSearched, none.',
   ];
   for (const line of not) assert.match(briefWarning(`${complete}\n\n${line}`, 'feature')!, /past decisions/, line);
+});
+
+// A cut-down TWIReader #136: an art brief that names tools of its own and says nothing about software that exists.
+const goblins = `${unsearched}
+
+## 2. Their words
+**Cara, 2026-12-30:** "Lets go with code for characters inspired by image model concept art"
+
+Three Goblins exist as jointed code figures, seen from the side, coming toward us and going away.
+#130 has the figure tools you start from. What worked for Erin: match an approved painting first.`;
+
+test('a feature, design, art or research brief with no look at existing software is warned about (#3200)', () => {
+  const warn = /existing software.*Existing software: looked at.*still created/i;
+  for (const type of ['feature', 'design', 'art', 'research']) assert.match(briefWarning(`${goblins}\nSearched decisions, none.`, type) ?? '', warn, type);
+  for (const type of ['bug', 'chore', 'ideation', 'other', undefined]) assert.equal(briefWarning(goblins, type), null, String(type));
+  const art = (line: string) => briefWarning(`${goblins}\n\n${line}`, 'art');
+  const passes = [
+    'Existing software: looked at Blender, MPFB; using Blender',
+    'Existing software: none applies, a wording change on our own page',
+    '- **Existing software:** looked at Blender and MPFB, neither draws our line style.',
+    'Existing software: none, one more condition in our own brief check.',
+    '## Existing software\n\nLooked at Blender and MPFB; using Blender.',
+    'Existing software:\n- Blender: fits, using it\n- MPFB: bodies only',
+    '6. Existing software: looked at Godot; it fits, using it',
+  ];
+  for (const line of passes) assert.equal(art(line), null, line);
+  const warns = [
+    'Existing software:',
+    'Existing software: none',
+    'Existing software: none applies.',
+    'Existing software: none applies here',
+    'Existing software: n/a',
+    'Existing software: TBD',
+    'Existing software: <what was looked at, and why it is used or does not fit>',
+    '## Existing software\n\n## Leave alone\nThe queue and the film.',
+    'Existing software:\n\nLeave the queue alone.',
+    'Cara, 2026-12-31: "Existing software: looked at Blender, MPFB; using Blender"',
+    '> Existing software: looked at Blender, MPFB; using Blender',
+    'The slot reads `Existing software: none applies, <why>`.',
+    'We should look at existing software.',
+  ];
+  for (const line of warns) assert.match(art(line) ?? '', warn, line);
 });
 
 test('a brief that stops a high-risk ship for a go the scheme does not ask for is warned about (#2906)', () => {

@@ -94,6 +94,10 @@ goes on working out what was meant. Eight parts, in this order, cut that down.
 6. **Ruled out or tried**: decisions already made (quoted, dated), what was tried and failed and
    why, what is out of scope. Write "Nothing yet" when that's true, so the minion doesn't go looking.
    Run `search_decisions` for each screen or behaviour the brief changes, and quote the hits here or write "searched, none".
+   Say what existing software was looked at, on a line of its own in your own words: `Existing software: looked at
+   Blender, MPFB; using Blender` (or why each doesn't fit), or `Existing software: none applies, <why>`. When the job could
+   grow a tool of its own (a renderer, engine, parser, format), add that the minion stops at that point and looks for
+   existing software before building it: that choice is often made mid-turn.
    A change to how saved things are stored, read or applied (records, settings, saved files, a person's
    own items) also says here what happens to the ones saved before it: migrated, left as they are on
    purpose, or flagged to their owner.
@@ -213,6 +217,7 @@ Done when
 
 Already shipped on this: nothing found (git log main --grep=usage, main 4c6376dac, 2026-11-19).
 Leave alone: the per-person Costs page.
+Existing software: none applies, one query on our own page.
 Ruled out: a per-person toggle (Cara, same message: "no toggle"). Tried: nothing yet; searched decisions, none.
 Read first: src/costs.ts (the totals), public/topbar.js (the bar), test/costs.test.ts.
 Model: Sonnet 5.6 medium: known-shape change, one query and one label (table: small feature).
@@ -230,7 +235,9 @@ constraints that matter most first and again at the end.
 
 create_ticket, and a person's Start on a handoff, warn when the brief (with any handoff file it
 names) has no quoted words from a person, no "Done when", no "Already shipped on this" or no "Leave alone", or, for a
-feature or design, no sign past decisions were searched (part 6: a quoted, dated decision or "searched, none"). The minion is still created: add the
+feature or design, no sign past decisions were searched (part 6: a quoted, dated decision or "searched, none"), or, for a
+feature, design, art or research minion, no `Existing software:` line (part 6; a bare label or "none" with no reason
+doesn't count). The minion is still created: add the
 missing part with message_ticket in the same turn, or say in the brief why there is none. create_ticket
 also notes a missing "Expected cost" line; that minion starts anyway, its alarms counted from the usual cost.
 A proof brief (its title or Goal says prove, or its machine needs name a machine) also warns when it

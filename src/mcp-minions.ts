@@ -121,7 +121,7 @@ const MACHINE_NEEDS = {
 export const CREATE_TICKET = {
   name: 'create_ticket',
   description:
-    'Start a new minion: a separate Claude Code session in its own git worktree and branch. The message is its first instruction, so make it self-contained: write it with citadel:briefing. The result warns when it has no quoted words from a person, no "Done when", no "Already shipped on this" or no "Leave alone", or (a feature or design) no sign past decisions were searched, and when a proof brief isn\'t gated on the change it proves, names a machine lacking a capability it needs, or shares its machine with another open minion.',
+    'Start a new minion: a separate Claude Code session in its own git worktree and branch. The message is its first instruction, so make it self-contained: write it with citadel:briefing. The result warns when it has no quoted words from a person, no "Done when", no "Already shipped on this" or no "Leave alone", or (a feature or design) no sign past decisions were searched, or (those, art or research) no "Existing software: …" line, and when a proof brief isn\'t gated on the change it proves, names a machine lacking a capability it needs, or shares its machine with another open minion.',
   inputSchema: {
     type: 'object',
     properties: {

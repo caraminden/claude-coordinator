@@ -1,8 +1,8 @@
 # Dogfood pass: use it like a person, on a dev copy
 
 Read this when a change adds a page, a view or a flow (not for a one-part fix), or when someone asks
-to "QA", "dogfood" or "bug-hunt" an app. It's exploratory: you use the app the way a person would
-and write down what goes wrong, with proof. Ideas from vercel-labs/agent-browser's `dogfood` skill
+to "QA" or "dogfood" an app (to break one area on purpose: `citadel:break-it`). It's exploratory: you
+use the app the way a person would and write down what goes wrong, with proof. Ideas from vercel-labs/agent-browser's `dogfood` skill
 (credited in `THIRD_PARTY.md`); we drive our own headless browser and run none of its tools.
 
 ## Set up

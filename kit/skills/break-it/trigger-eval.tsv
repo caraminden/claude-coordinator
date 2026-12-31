@@ -1,0 +1,19 @@
+id	expected	prompt
+1	break-it	[Cara]: try to break the export screen in TripPresenter tonight. fix what you can prove, leave me one list in the morning
+2	break-it	[Josh]: Can you break search in Threadspace on purpose? Two tabs, no wifi, giant queries, whatever you can think of. Fix the small stuff.
+3	break-it	[Taskmaster]: Goal: find out how Mandate's sync fails when phones go offline part-way, fix the bugs you prove, one report. Stop at about $20. #88 has the calendar, leave it alone.
+4	break-it	[Cara]: go hunt for bugs in the audio player, I bet pausing and switching chapters is full of them
+5	break-it	[Josh]: throw everything you can at the cooldown reader: weird resolutions, HDR, tooltips over it. anything it gets wrong becomes a test and a fix
+6	break-it|briefing	[Cara]: I want three minions each trying to break a different part of the app overnight. write up what each one gets
+7	break-it	[Cara]: the settings import shipped yesterday and I don't trust it. spend up to $15 trying to make it fall over and fix what falls
+8	break-it	[Josh]: do what the chat hunt did, but on the billing pages of FuckSpamTexts
+9	bug-fixing	[Cara]: I broke the export screen, it says 0 slides after I reload. fix?
+10	bug-fixing	[Josh]: search breaks if you have two tabs open, the second one shows the first one's results
+11	diagnosing-bugs|bug-fixing	[Cara]: the sync test breaks about one run in ten and nobody knows why, find out
+12	self-review	[Josh]: before you ship this branch, get someone to try and poke holes in the diff
+13	grilling	[Cara]: here's my plan for shared playlists. try to break it, ask me the hard questions before we build anything
+14	test-quality	[Josh]: are the tests on the cooldown reader any good? would they catch it if the reader broke?
+15	post-mortem	[Cara]: what broke last night during #88's ship and how do we stop it breaking again
+16	ponytail-review	[Josh]: read through the whole billing folder and tell me in plain English what's fragile. don't change anything
+17	run-on-windows	[Cara]: does the overlay break at 150% scaling on real Windows? just run it there and send me a screenshot
+18	none	[Josh]: break the settings page into two tabs, General and Sound

@@ -123,6 +123,8 @@ After the eight parts, only what the minion can't find on its own: where it ship
 branch), the lane or chain it sits in, and anything to clean up when done. Don't write "stop before shipping" because a
 change is high risk: the shipping line in the minion's prompt says what waits. Write it only when a person asked to see it first, quoting them.
 
+A hunt that tries to break an area gets the short brief in `citadel:break-it`, "The brief".
+
 ## A brief that points at a handoff
 
 When a handoff file already holds the eight parts, the create_ticket message is a pointer to it by

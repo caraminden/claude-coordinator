@@ -836,9 +836,11 @@ export class Worker {
     try {
       await pipeline(res.body, tar.stdin, { signal: t.stop.signal });
     } catch (err) {
-      tar.kill();
-      if (err.code === 'EPIPE') await done; // tar stopped reading, and says why
-      throw err;
+      // tar stopped reading: at the folder's end, a moment before the download's own, or on a fault it tells of below.
+      if (!['EPIPE', 'ERR_STREAM_PREMATURE_CLOSE'].includes(err.code)) {
+        tar.kill();
+        throw err;
+      }
     }
     await done;
   }
@@ -944,10 +946,12 @@ export class Worker {
       if (systemd) await this.bootSystemd(container, launch.home);
     } catch (err) {
       if (!systemd) throw err;
+      const givenUp = self?.stop.signal.aborted; // it was stopped, so its image is not at fault
       // Turns still run without it, as they did before #2249, with what perigee's own containers have: told, not hidden.
-      this.log(`${container}: ${err.message}. Its turns run without systemd until this agent starts again.`);
-      this.unbooted.add(image);
+      if (!givenUp) this.log(`${container}: ${err.message}. Its turns run without systemd until this agent starts again.`);
+      if (!givenUp) this.unbooted.add(image);
       await this.exec(podman, ['rm', '-f', '-t', '0', container]);
+      if (givenUp) throw err;
       return this.ensureOnce(launch, extraMounts, container, self);
     }
     this.boxes.set(container, await this.boxFacts(container, systemd));

@@ -1,7 +1,8 @@
 // A turn a connected computer took and never starts (#3198): its worker's syncs keep its beat fresh, so nothing else
 // sees it. Taken back once nothing of the start has moved for a while, and run elsewhere; a slow copy is left to it.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { type IncomingMessage, ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
 import { join } from 'node:path';
@@ -169,7 +170,7 @@ function worker(stuckAt: 'box' | 'files' | 'launch') {
     Worker,
     run: async (_cmd: string, args: string[], _timeout?: number, signal?: AbortSignal) => {
       const hangs = stuckAt === 'files' ? args.some((a) => a.includes('machine-sync')) : args.includes('-d') && args[0] === (stuckAt === 'box' ? 'run' : 'exec');
-      if (stuckAt === 'box' && args.includes('inspect')) return { code: 1, out: '', err: 'no such container' };
+      if (stuckAt === 'box' && args.includes('inspect')) return args[0] === 'image' ? { code: 0, out: '1', err: '' } : { code: 1, out: '', err: 'no such container' };
       asked.push(args.join(' '));
       if (hangs) await new Promise<void>((done) => ((release = done), signal?.addEventListener('abort', () => ((freed = true), done()))));
       return hangs && signal?.aborted ? { code: 1, out: '', err: 'aborted' } : { code: 0, out: args.includes('inspect') ? 'true x' : '{"ok":true}', err: '' };
@@ -207,6 +208,8 @@ test('a container that never comes up is given up too, and leaves the way free f
   await s.w.heard(s.t(), { put: {} }, { sizes: {}, signals: [], giveUp: true });
   await s.begun;
   assert.deepEqual([s.said().gaveUp, s.freed(), s.w.ensuring.size], ['box', true, 0]);
+  assert.equal(await s.w.bootsSystemd('img'), true, 'its image is not blamed for it');
+  assert.ok(s.asked.at(-1)?.startsWith('rm -f'), 'and nothing half started is left');
 });
 
 test('a command its worker gives up ends there', async () => {
@@ -217,21 +220,40 @@ test('a command its worker gives up ends there', async () => {
   assert.equal((await ran).code, 1);
 });
 
-test('given up while its folder comes down, its unpacking there ends too', async () => {
+/** Whether a tar of this process unpacks into `local`. */
+const unpacks = (local: string) =>
+  readFileSync(`/proc/${process.pid}/task/${process.pid}/children`, 'utf8')
+    .split(' ')
+    .some((p) => p.trim() && existsSync(`/proc/${p}/cmdline`) && readFileSync(`/proc/${p}/cmdline`, 'utf8').includes(local));
+/** A turn's folder on its way to a worker, as `body` sends it. */
+function fetched(body: (signal: AbortSignal) => ReadableStream) {
   const w = new Worker({ config: { root: tmp.path(`worker-${++n}`), image: 'img', max: 1 }, appUrl: 'http://127.0.0.1:9', token: 't' });
   const stop = new AbortController();
-  w.call = async (_path: string, init: RequestInit) => new Response(new ReadableStream({ start: (c) => init.signal!.addEventListener('abort', () => c.error(new Error('aborted'))) }));
+  w.call = async (_path: string, init: RequestInit) => new Response(body(init.signal!));
   const local = tmp.path(`worker-${n}/t`);
-  const tars = () =>
-    readdirSync(`/proc/${process.pid}/task/${process.pid}`).includes('children') &&
-    readFileSync(`/proc/${process.pid}/task/${process.pid}/children`, 'utf8')
-      .split(' ')
-      .some((p) => p.trim() && existsSync(`/proc/${p}/cmdline`) && readFileSync(`/proc/${p}/cmdline`, 'utf8').includes(local));
-  const got = assert.rejects(w.fetchFolder(fake<Parameters<Worker['fetchFolder']>[0]>({ dir: '/data/turns/t', local, stop })), /aborted/);
-  await until('it unpacks', tars);
-  stop.abort();
+  return { local, stop, got: w.fetchFolder(fake<Parameters<Worker['fetchFolder']>[0]>({ dir: '/data/turns/t', local, stop })) };
+}
+
+test('given up while its folder comes down, its unpacking there ends too', async () => {
+  const f = fetched((signal) => new ReadableStream({ start: (c) => signal.addEventListener('abort', () => c.error(new Error('aborted'))) }));
+  const got = assert.rejects(f.got, /aborted/);
+  await until('it unpacks', () => unpacks(f.local));
+  f.stop.abort();
   await got;
-  await until('its tar is gone', () => !tars());
+  await until('its tar is gone', () => !unpacks(f.local));
+});
+
+test('a folder whose download ends a moment after its last file is whole; one cut short is not', async () => {
+  const from = tmp.path(`folder-${++n}`);
+  mkdirSync(from, { recursive: true });
+  writeFileSync(join(from, 'spec.json'), '{}'.padEnd(20_000));
+  const all = execFileSync('tar', ['-C', from, '-cf', '-', '.']);
+  let end = () => {};
+  const f = fetched(() => new ReadableStream({ start: (c) => (c.enqueue(new Uint8Array(all)), (end = () => c.close())) }));
+  await until('it is unpacked', () => existsSync(join(f.local, 'spec.json')) && !unpacks(f.local));
+  end();
+  await f.got;
+  await assert.rejects(fetched(() => new ReadableStream({ start: (c) => (c.enqueue(new Uint8Array(all.subarray(0, 9_000))), c.close()) })).got, /tar: /);
 });
 
 test('at its launch a start is given up only by taking its spec, which is what the wrapper runs from', async () => {

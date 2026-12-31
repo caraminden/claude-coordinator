@@ -211,7 +211,7 @@ test('a container is not replaced under a turn still starting or still sending i
   assert.equal(runs().length, 2, 'once its files are home the container is free to replace');
   w.turns.delete(a.dir);
   // The turn asking does not count itself.
-  const b = { dir: '/r/b', local: join(tmp.dir, `b${Math.random()}`), launch, starting: true, seeded: false, final: false };
+  const b = { dir: '/r/b', local: join(tmp.dir, `b${Math.random()}`), launch, starting: true, stop: new AbortController(), seeded: false, final: false };
   w.turns.set(b.dir, b as never);
   await w.ensureContainer(launch, [], 'citadel-worker', b as never);
   assert.equal(runs().length, 3, 'a lone starting turn still replaces a stale container');

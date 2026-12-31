@@ -276,7 +276,14 @@ test('the podman argv: the whole wall, for a GPU kind and a plain one', () => {
   assert.ok(!plain.includes('--network') && !plain.includes('--device') && !plain.some((a: string) => a.includes('/private/')));
   assert.deepEqual(plain.slice(plain.indexOf('CITADEL_JOB_RESUME=1') - 1, plain.indexOf('CITADEL_JOB_RESUME=1') + 1), ['-e', 'CITADEL_JOB_RESUME=1']);
   assert.ok(!podmanRunArgs(job, block({ gpu: false }), false).includes('--device'));
-  for (const args of [podmanRunArgs(job, block(), false), plain]) assert.ok(!args.some((a: string) => /privileged|cap-add|host/.test(a)));
+  // Where WSL has its graphics folders a GPU job gets both, read-only (#3195); a job without the GPU gets neither.
+  const wsl = ['/usr/lib/wsl/lib', '/usr/lib/wsl/drivers'];
+  const draws = podmanRunArgs(job, block(), false, wsl);
+  const at = draws.indexOf('nvidia.com/gpu=all') + 1;
+  assert.deepEqual(draws.slice(at, at + 4), ['--mount', 'type=bind,src=/usr/lib/wsl/lib,dst=/usr/lib/wsl/lib,ro', '--mount', 'type=bind,src=/usr/lib/wsl/drivers,dst=/usr/lib/wsl/drivers,ro']);
+  assert.deepEqual(draws.toSpliced(at, 4), podmanRunArgs(job, block(), false), 'nothing else in the wall changes');
+  for (const args of [podmanRunArgs({ ...job, kind: { ...job.kind, gpu: false } }, block(), false, wsl), podmanRunArgs(job, block({ gpu: false }), false, wsl)]) assert.ok(!args.some((a: string) => a.includes('wsl')));
+  for (const args of [draws, plain]) assert.ok(!args.some((a: string) => /privileged|cap-add|host/.test(a)));
 });
 
 test('every refusal reports failed with why, and makes no folder and no container', async () => {
@@ -1252,7 +1259,8 @@ test('in the citadel-workers distro: podman goes through wsl.exe (a stop too, on
   // podman as the worker user goes on to the fake podman, so the runner's own wsl.exe command is what runs the job.
   const worker = `if [ "$4" = citadel-worker ]; then shift 9; exec '${node}' '${fakePodman}' '${fakes}' "$@"; fi\n`;
   const wsl = (rest: string) => writeFileSync(join(bin, 'wsl.exe'), `#!/bin/sh\n${worker}${rest}`, { mode: 0o755 });
-  wsl(`printf '%s\\n' "$*" >> '${join(root, 'wsl.log')}'\n`);
+  // Asked for WSL's graphics folders, it has the first only, as the distro of a PC with no driver store would.
+  wsl(`printf '%s\\n' "$*" >> '${join(root, 'wsl.log')}'\nif [ "$6" = ls ]; then echo "$8"; echo "ls: cannot access '$9'" >&2; exit 2; fi\n`);
   process.chdir(root);
   process.env.PATH = `${bin}:${path}`;
   try {
@@ -1268,10 +1276,15 @@ test('in the citadel-workers distro: podman goes through wsl.exe (a stop too, on
     await r.handle(msg);
     await until('running', () => lastState(msg.id)?.state === 'running', undefined, statesTail);
     const linux = `/home/citadel-worker/jobs/${msg.id}`;
-    assert.equal(readFileSync(join(root, 'wsl.log'), 'utf8'), `-d citadel-workers -u root --exec chown citadel-worker:citadel-worker ${linux} ${linux}/in ${linux}/out ${linux}/state /home/citadel-worker/jobs/cache/whisperx\n`);
+    assert.equal(readFileSync(join(root, 'wsl.log'), 'utf8'), `-d citadel-workers -u root --exec chown citadel-worker:citadel-worker ${linux} ${linux}/in ${linux}/out ${linux}/state /home/citadel-worker/jobs/cache/whisperx\n-d citadel-workers -u root --exec ls -d /usr/lib/wsl/lib /usr/lib/wsl/drivers\n`);
     const run = podmanCalls().find(([cmd, ...a]) => cmd === 'run' && a.includes(`citadel-job-${msg.id}`))!;
     for (const want of [`path=${linux}/job.log`, `type=bind,src=${linux}/in,dst=/in,ro`, `type=bind,src=${linux}/out,dst=/out`, `type=bind,src=${linux}/state,dst=/state`, 'type=bind,src=/home/citadel-worker/jobs/cache/whisperx,dst=/cache']) assert.ok(run.includes(want), `${want} in ${run.join(' ')}`);
     assert.ok(!run.some((a: string) => a.includes('wsl.localhost')), 'no share path reaches podman');
+    assert.deepEqual(
+      run.filter((a: string) => a.includes('/usr/lib/wsl')),
+      ['type=bind,src=/usr/lib/wsl/lib,dst=/usr/lib/wsl/lib,ro'],
+      'a GPU job gets the graphics folders the distro has, and only those',
+    );
     assert.equal(readFileSync(join(unc, String(msg.id), 'in', 'clip.wav'), 'utf8'), `audio for ${msg.id}`, 'the agent writes through the share');
     // The owner takes the jobs block away mid-job: the stop still goes to the distro's podman, which ends it.
     await r.setBlock(null);

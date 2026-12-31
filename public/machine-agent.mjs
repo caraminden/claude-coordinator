@@ -1455,8 +1455,11 @@ export function outFiles(out) {
   return files;
 }
 
-/** The podman arguments that run a job: the whole wall in one list. */
-export function podmanRunArgs(job, block, resume) {
+// WSL's own Direct3D libraries and the driver they load. NVIDIA's device list passes compute only, so a job couldn't draw (#3195).
+const WSL_GRAPHICS = ['/usr/lib/wsl/lib', '/usr/lib/wsl/drivers'];
+
+/** The podman arguments that run a job: the whole wall in one list. `graphics`: the WSL_GRAPHICS folders this machine has. */
+export function podmanRunArgs(job, block, resume, graphics = []) {
   const dir = join(block.dir, job.id);
   // In a distro podman takes its own Linux paths, not the share's this agent writes through.
   const at = block.distro ? (p) => distroPath(p, block.distro) : (p) => p;
@@ -1482,7 +1485,8 @@ export function podmanRunArgs(job, block, resume) {
     '-e',
     'XDG_CACHE_HOME=/cache',
     ...(job.kind.network ? [] : ['--network', 'none']),
-    ...(job.kind.gpu && block.gpu ? ['--device', 'nvidia.com/gpu=all'] : []),
+    // Each on its own: both are mounts themselves, which read-only on their parent wouldn't reach.
+    ...(job.kind.gpu && block.gpu ? ['--device', 'nvidia.com/gpu=all', ...graphics.flatMap((d) => ['--mount', `type=bind,src=${d},dst=${d},ro`])] : []),
     ...(resume ? ['-e', 'CITADEL_JOB_RESUME=1'] : []),
     // podman writes the log itself, so it keeps growing while the agent is down.
     '--log-driver',
@@ -1845,15 +1849,23 @@ export class JobRunner {
     }
   }
 
+  /** The WSL_GRAPHICS folders where podman runs, asked in its distro; none on a machine that isn't WSL. */
+  async graphics(job) {
+    if (!job.kind.gpu || !this.block?.gpu) return [];
+    const { stdout } = await this.exec([...(this.block.distro ? ['wsl.exe', '-d', this.block.distro, '-u', 'root', '--exec'] : []), 'ls', '-d'], WSL_GRAPHICS, 60_000);
+    return WSL_GRAPHICS.filter((d) => stdout.split(/\r?\n/).includes(d));
+  }
+
   /** Runs the job's container (again, on resume); the job's own folders are already there. */
   async launch(job, resume) {
+    const graphics = await this.graphics(job);
     if (job.stopping) return this.finish(job, job.stopping.state, job.stopping.error);
     // A resume runs under the owner's block as it is now: a folder taken away since is not mounted.
     const block = this.block;
     if (!block) return this.finish(job, 'failed', "this machine's owner turned jobs off");
     const gone = job.kind.reads.filter((r) => !block.folders.has(r));
     if (gone.length) return this.finish(job, 'failed', `this machine's owner no longer offers ${gone.join(', ')}`);
-    const r = await this.exec(this.podman, podmanRunArgs(job, { ...block, dir: job.home }, resume), undefined, (p) => (job._run = p));
+    const r = await this.exec(this.podman, podmanRunArgs(job, { ...block, dir: job.home }, resume, graphics), undefined, (p) => (job._run = p));
     job._run = null;
     // Stopped during the pull (2MA11): that run was killed, which is no failure of its own.
     if (r.code !== 0 && job.stopping) return this.finish(job, job.stopping.state, job.stopping.error);

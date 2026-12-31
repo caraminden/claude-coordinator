@@ -57,7 +57,7 @@ test('the medium trial row names what stays high and stays after the high row (A
   const [first, trial] = TIERS.filter((t) => /hardest work/.test(t.work));
   assert.equal(first.effort, 'high');
   assert.equal(trial.effort, 'medium');
-  for (const word of ['pipeline', 'runner', 'tripwire', 'sign-in', 'saved data', 'migration', 'review', 'art']) assert.ok(trial.work.includes(word), word);
+  for (const word of ['pipeline', 'runner', 'tripwire', 'sign-in', 'saved data', 'migration', 'review']) assert.ok(trial.work.includes(word), word);
 });
 
 test('the picked-because line names who chose (#1061)', async () => {
@@ -80,9 +80,12 @@ test('the Taskmaster prompt: no tier is on Fable, Taskmasters run at medium, and
   assert.match(over, /Fable use is over the weekly cap[^.]*tell a person who asks for Fable/);
 });
 
-test('medium is the Opus default; art stays high (ADR 0055)', () => {
-  for (const type of ['feature', 'design', 'ideation', 'research']) assert.deepEqual(pickFor(type), { model: 'claude-opus-5-6', effort: 'medium' }, type);
-  assert.deepEqual(pickFor('art'), { model: 'claude-opus-5-6', effort: 'high' });
+test('medium is the Opus default, art included, and art steps to high when its critic keeps failing it (ADR 0055, 0081)', () => {
+  for (const type of ['feature', 'design', 'ideation', 'research', 'art']) assert.deepEqual(pickFor(type), { model: 'claude-opus-5-6', effort: 'medium' }, type);
+  const medium = TIERS.find((t) => t.short === 'for features and design')!;
+  assert.match(medium.work, /\bart\b/);
+  assert.match(medium.then!, /^high .*art when a piece keeps failing its critic/);
+  for (const t of TIERS.filter((t) => t.effort === 'high' || /hardest work/.test(t.work))) assert.doesNotMatch(t.work, /\bart\b/);
 });
 
 test("the model tiers moved out of every minion's prompt render in citadel:subagents and citadel:briefing from the table (#1574)", () => {

@@ -49,15 +49,16 @@ export const TIERS = [
     then: 'medium, then high',
   },
   // Medium is the Opus default, high is for risky work and the hardest (Cara, 2026-12-21, "Medium, except risky work"; ADR 0055).
+  // Art is medium too, high once a piece keeps failing its critic (Cara, 2026-12-30, "Every scheme"; ADR 0081).
   {
-    work: 'features, design, ideation, new screens or data models, multi-file refactors, research',
+    work: 'features, design, art, ideation, new screens or data models, multi-file refactors, research',
     model: 'claude-opus-5-6',
     effort: 'medium',
-    then: 'high (also for a thin or sent-back report)',
+    then: 'high (also for a thin or sent-back report, and for art when a piece keeps failing its critic)',
     short: 'for features and design',
   },
   {
-    work: 'the ship pipeline, runner, tripwire and other safety checks, sign-in, saved data and data migrations, art, a high-risk change’s security and risk reviews, and the hardest work (big multi-part architecture or features, intermittent bugs, a bug whose first repro failed, fixes that failed to hold)',
+    work: 'the ship pipeline, runner, tripwire and other safety checks, sign-in, saved data and data migrations, a high-risk change’s security and risk reviews, and the hardest work (big multi-part architecture or features, intermittent bugs, a bug whose first repro failed, fixes that failed to hold)',
     model: 'claude-opus-5-6',
     effort: 'high',
     then: 'xhigh',
@@ -66,7 +67,7 @@ export const TIERS = [
   // The medium trial on the hardest work (#3030; Cara, 2026-12-28, "Try medium on half"; ADR 0068). The creation date picks the arm, so nobody
   // saves medium for the easier ones. Stays after the high row, which its words point back to; the server's flake starts take that row, so stay high. Taken out on 2027-01-18.
   {
-    work: 'until 2027-01-18, the Opus 5.6 high row’s hardest work (not its ship pipeline or runner, tripwire or other safety check, sign-in, saved data or migration, security or risk review, or art work: those stay high every day) when the minion is created on an even day of the month, Pacific: the date decides, not how hard it looks (odd days: high). Write “hard-work trial” in the brief’s model line on both days',
+    work: 'until 2027-01-18, the Opus 5.6 high row’s hardest work (not its ship pipeline or runner, tripwire or other safety check, sign-in, saved data or migration, security or risk review: those stay high every day) when the minion is created on an even day of the month, Pacific: the date decides, not how hard it looks (odd days: high). Write “hard-work trial” in the brief’s model line on both days',
     model: 'claude-opus-5-6',
     effort: 'medium',
     then: 'high, then xhigh',
@@ -97,7 +98,7 @@ export const BY_TYPE = {
   design: { model: 'claude-opus-5-6', effort: 'medium' },
   research: { model: 'claude-opus-5-6', effort: 'medium' },
   ideation: { model: 'claude-opus-5-6', effort: 'medium' },
-  art: { model: 'claude-opus-5-6', effort: 'high' },
+  art: { model: 'claude-opus-5-6', effort: 'medium' },
 };
 
 /**

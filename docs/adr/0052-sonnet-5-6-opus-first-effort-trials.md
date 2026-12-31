@@ -6,6 +6,8 @@ Date: 2026-12-21. Minion #2766, from the Taskmaster's cards the same day. Replac
 Partly replaced by [ADR 0055](0055-opus-medium-default-fable-by-hand.md): the Fable step and Fable review row, the
 half-of-features medium trial and "Taskmasters stay high". The Sonnet pick and the two low-effort trials stand.
 
+Art no longer stays high: [ADR 0081](0081-art-starts-on-medium.md) starts it on Opus 5.6 medium (2026-12-30).
+
 ## Their words
 
 - Cara, 2026-12-21: "should we reconsider our Fable 5.2 vs Opus 5.6 process?", "what about effort level, do our rules

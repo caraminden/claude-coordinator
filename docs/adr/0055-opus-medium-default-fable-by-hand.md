@@ -4,6 +4,8 @@ Status: accepted, 2026-12-21. Minion #2812, from the Taskmaster's card the same 
 [ADR 0052](0052-sonnet-5-6-opus-first-effort-trials.md): the ladder's Fable step, the high-risk reviews' Fable row, the
 half-of-features medium trial and "Taskmasters stay high". The two low-effort trials of 0052 keep running to 2027-01-04.
 
+Art no longer stays high: [ADR 0081](0081-art-starts-on-medium.md) starts it on Opus 5.6 medium (2026-12-30).
+
 ## Their words
 
 - Cara, 2026-12-21: "Looking at these benchmarks is there even a reason to run Fable right now? Also I thought we were

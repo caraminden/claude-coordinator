@@ -3,6 +3,8 @@
 Status: accepted, 2026-12-28. Minion #3030. Narrows the "hardest bugs" part of
 [ADR 0055](0055-opus-medium-default-fable-by-hand.md)'s "Medium, except risky work"; the rest of 0055 stands.
 
+Art no longer stays high: [ADR 0081](0081-art-starts-on-medium.md) starts it on Opus 5.6 medium (2026-12-30).
+
 ## Their words
 
 - The card, 2026-12-28: "Opus on high effort is about half of what we've spent on minions since the 5.6 switch, and nothing

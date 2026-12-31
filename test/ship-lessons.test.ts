@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
 import { ScheduledRuns } from '../src/schedules.ts';
@@ -138,6 +139,7 @@ test('the weekly run skips free with fewer than two open lines or none new since
   await runs.runDue();
   assert.equal(made.length, 1);
   store.addEvent(ship.id, 'note', { text: 'Shipped abd "#1: y": Y. Risk low: Text. Not fixed: a double add. Live now.' });
+  await sleep(5); // a note as old as the run that reads it, to the millisecond, counts for the next run too
   due();
   await runs.runDue();
   assert.equal(made.length, 2);
@@ -237,6 +239,8 @@ test('a handed-off land queues its lines with the files the branch touched; a fa
   const srv = await bootServer();
   try {
     const store = new Store(join(srv.data, 'coordinator.db'));
+    const fresh = (await srv.call('/api/projects', { name: 'Fresh' })).data as { id: number };
+    assert.equal(lessonsCheck(store, fresh.id).length, 1, 'a new scheme has the weekly run before it ships anything (#3180)');
     const project = store.createProject('Peek Auras', null);
     const mk = (title: string) => store.createTicket({ project_id: project.id, title, permission_mode: 'default', created_by: 'Cara' });
     const cwd = join(srv.root, 'wt');

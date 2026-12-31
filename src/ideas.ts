@@ -61,6 +61,9 @@ export interface PageItem {
   label?: string;
 }
 
+/** An offer to make a skill: its handoff is named skill-<name>.md, wherever the tidy filed it. */
+const isSkillOffer = (r: Pick<Idea, 'handoff'>): boolean => /(^|\/)skill-[^/]+\.md$/.test(r.handoff ?? '');
+
 /** The status a row's facts give, before any hand edit. */
 export function derive(i: Pick<Idea, 'pick' | 'ticket_id'>, shipped: boolean): IdeaStatus {
   if (i.ticket_id) return shipped ? 'built' : 'started';
@@ -636,10 +639,15 @@ export class Ideas {
     return next;
   }
 
-  /** Later rows decided over two weeks ago, oldest first. */
+  /** Skill offers (#3180, kit/skills/retro/MISSING-SKILLS.md) put off over two weeks ago and not started: the weekly ship lessons run offers them again. */
+  skillOffersDue(projectId: number, now = Date.now()): Idea[] {
+    return this.list(projectId).filter((r) => r.status === 'later' && !r.ticket_id && isSkillOffer(r) && (r.manual_at ?? r.decided_at ?? r.created_at) < now - LATER_STALE_MS);
+  }
+
+  /** Later rows decided over two weeks ago, oldest first; skill offers come back by the weekly run instead. */
   staleLater(projectId: number, now = Date.now()): Idea[] {
     return this.list(projectId)
-      .filter((r) => r.status === 'later' && (r.decided_at ?? r.created_at) < now - LATER_STALE_MS)
+      .filter((r) => r.status === 'later' && !isSkillOffer(r) && (r.decided_at ?? r.created_at) < now - LATER_STALE_MS)
       .sort((a, b) => (a.decided_at ?? a.created_at) - (b.decided_at ?? b.created_at));
   }
 

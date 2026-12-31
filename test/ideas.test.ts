@@ -481,3 +481,32 @@ test("a sync reads the Send messages off the server's thread (#3176)", async () 
     "read on the server's thread",
   );
 });
+
+test('a skill offer (#3180) put off comes back after two weeks, by the weekly run and not the note; one turned down or started does not', async () => {
+  const store = newStore();
+  const p = store.createProject('Films', null);
+  const DAY = 86_400_000;
+  const now = Date.now();
+  const due = (at = now) => store.ideas.skillOffersDue(p.id, at).map((r) => r.title);
+  const offer = (title: string, handoff: string) => store.ideas.upsert(p.id, '', handoff, { handoff, title }, now - 40 * DAY);
+  const film = offer('Film', 'handoffs/skill-film.md');
+  const filed = offer('Filed', 'handoffs/not-picked/skill-filed.md');
+  const no = offer('No', 'handoffs/skill-no.md');
+  const plain = offer('Plain', 'handoffs/reskilling.md');
+  assert.deepEqual(due(), [], 'proposed: its card still waits');
+  for (const r of [film, filed, plain]) await store.ideas.edit(r.id, '#1', { status: 'later' }, now - 15 * DAY);
+  await store.ideas.edit(no.id, '#1', { status: 'declined' }, now - 15 * DAY);
+  assert.deepEqual(due().sort(), ['Filed', 'Film']);
+  assert.deepEqual(
+    store.ideas.staleLater(p.id, now).map((r) => r.title),
+    ['Plain'],
+  );
+  // Put off again: two more weeks from that answer.
+  await store.ideas.edit(film.id, '#2', { status: 'later' }, now);
+  assert.deepEqual(due(), ['Filed']);
+  assert.deepEqual(due(now + 15 * DAY).sort(), ['Filed', 'Film']);
+  // Made: started from its handoff, whatever its old hand-set status says.
+  const t = store.createTicket({ project_id: p.id, title: 'Make it', permission_mode: 'default', created_by: 'Cara' });
+  await store.ideas.edit(filed.id, '#2', { ticket: { id: t.id, number: t.number } });
+  assert.deepEqual(due(), []);
+});

@@ -64,7 +64,8 @@ Create either file when it is first needed.
    took a copy instead of a table row, a refactor found again. A yes becomes a proposed
    check in step 6 (a test, a hook, a script line that prints), not a note. A skill that
    fired on the wrong turn or failed to fire gets a quick citadel:skill-stocktake for its
-   verdict; the fix stays this retro's to ship.
+   verdict; the fix stays this retro's to ship. Last, the skill that isn't there: did this work find a method
+   later work needs and no skill covers? [`MISSING-SKILLS.md`](MISSING-SKILLS.md) has the test and the offer.
 4. **UI audit**, when the milestone touched a screen: check each screen it added or
    changed against the UI rules Project facts names, with a screenshot as the evidence, at the
    screen's fullest state as well as its first, and with the longest names and values a
@@ -98,5 +99,6 @@ Create either file when it is first needed.
    A fix the retro can't ship itself becomes a handoff (citadel:briefing), its path sent to your Taskmaster.
    Where your prompt says small low-risk bugs start without a card, send such a bug's handoff to your Taskmaster with `need: start`, name it in your reply and give it no option. End with one multi-select ask_question card, one option per handoff left that you wrote for this scheme's repo, each with its `start` (handoff path, title, type, model, effort) and your recommendation marked (pair a lone one with "None of these"); link the card in your reply, start none yourself, and stay open in state ready until it is answered. More than four handoffs go on a choices page with its card instead (citadel:docs-and-mocks). A handoff for another scheme's repo gets no option: its path goes only to your Taskmaster (one that waits on this scheme's pieces is queued to that scheme instead, with `relay_when_live`'s `after` naming them, once they are started), and a run with no option posts no card.
 
-Done when every finding has an edit in the PR or a line in the retro saying why not, every
+Done when every finding has an edit in the PR or a line in the retro saying why not, the retro names
+the missing skill it offered or says there was none, every
 number has its footnote and the five re-runs passed, the ledger is current, the owner has the top three in one reply, and the start card is posted (when there is a handoff that gets an option).

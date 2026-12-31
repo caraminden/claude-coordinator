@@ -60,7 +60,7 @@ import { cloneProject, projectDir, projectSharedDir, removeProjectDir } from '..
 import { relayFile } from '../taskmaster-files.ts';
 import { gapPage, mergedAfter, mergedPage } from '../history.ts';
 import { iconHeaders, iconVersion, readIcon } from '../scheme-icon.ts';
-import { addArchitectureCheck, addMemoryCurator } from '../standard-audits.ts';
+import { addArchitectureCheck, addMemoryCurator, addShipLessons } from '../standard-audits.ts';
 import { shipUnfixed } from '../ship-unfixed.ts';
 import { holdView } from './ship-hold.ts';
 import { spokenText } from '../chat-reads.ts';
@@ -655,6 +655,7 @@ export const projectRoutes: Route[] = [
       await ownWrites(); // the kickoff and the reply re-read the scheme it just wrote (#1244)
       addMemoryCurator(app.store, app.dataDir, project.id);
       addArchitectureCheck(app.store, app.dataDir, project.id);
+      addShipLessons(app.store, app.dataDir, project.id);
       void app.releases.refresh(true); // its targets show up without anyone asking (#627)
       if (setup) {
         const coordinator = await ensureCoordinator(app, app.store.getProject(project.id)!);

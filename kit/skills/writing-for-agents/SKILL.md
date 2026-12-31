@@ -136,7 +136,9 @@ Guidance is a fix for a failure you have watched happen. Before writing it, run 
 2. Re-run the same task with the guidance in 3 to 5 fresh Grunts, and read every output. **Variance** is the signal: reps that land on one shape mean the wording binds; five readings mean it doesn't, and the fix is a tighter form, not more words.
 3. A description is a pointer, so test what it fires on: a **trigger eval** of about 20 prompts, half that should fire it and half near-misses that share its words ([`TESTING.md`](TESTING.md), "Trigger evals"), and for a kit skill the live rerun there.
 
-*Done when* the baseline failed, the reps with the guidance pass and agree, and every description you touched has a trigger eval whose misfires are fixed or named.
+**A skill that captures a method worked out here** gets a repeat in place of steps 1 and 2 (Cara, 2026-12-30, picked "A fresh agent repeats it"): a fresh Grunt redoes one small piece that is already finished, from the skill and the files it names alone, without seeing the finished one. Compare the two. Wherever it got stuck, guessed or drifted, fix the skill and give the next fresh Grunt the same piece, until one gets through and its result would have been accepted.
+
+*Done when* the baseline failed (or a repeat got through), the reps with the guidance pass and agree, and every description you touched has a trigger eval whose misfires are fixed or named.
 
 ## Importing a third-party skill
 

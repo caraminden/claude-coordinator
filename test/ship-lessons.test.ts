@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
 import { ScheduledRuns } from '../src/schedules.ts';
+import { LATER_STALE_MS } from '../src/ideas.ts';
+import { SKILL_LOOK_MINIONS } from '../src/schedules.ts';
 import { isFiller, parseLearned, queueLesson } from '../src/ship-lessons.ts';
 import { shipUnfixed, unfixedOf } from '../src/ship-unfixed.ts';
 import { addReview, agentToken, bootServer, until } from './helpers.ts';
@@ -139,6 +141,37 @@ test('the weekly run skips free with fewer than two open lines or none new since
   due();
   await runs.runDue();
   assert.equal(made.length, 2);
+
+  // #3180: it also looks for a missing skill, so enough minions at work since that run start it, however old they are
+  // and with nothing shipped; Citadel's own runs don't count.
+  store.updateTicket(made[1], { status: 'closed' });
+  const db = store.db;
+  const works = (by: string) => {
+    const t = store.createTicket({ project_id: p.id, title: 'Works', permission_mode: 'default', created_by: by });
+    db.prepare('UPDATE tickets SET created_at = 1 WHERE id = ?').run(t.id);
+    db.prepare('INSERT INTO turns (ticket_id, ended_at, cost_usd, session_cost_usd) VALUES (?, ?, 0, 0)').run(t.id, Date.now() + 1000);
+  };
+  for (let i = 1; i < SKILL_LOOK_MINIONS; i++) works('Cara');
+  works('Citadel');
+  due();
+  await runs.runDue();
+  assert.equal(made.length, 2, 'one minion short');
+  works('Cara');
+  due();
+  await runs.runDue();
+  assert.equal(made.length, 3, 'enough minions at work');
+
+  // A skill offer put off over two weeks ago starts it in a quiet week.
+  store.updateTicket(made[2], { status: 'closed' });
+  db.prepare('UPDATE turns SET ended_at = 1').run();
+  due();
+  await runs.runDue();
+  assert.equal(made.length, 3, 'quiet');
+  const offer = store.ideas.upsert(p.id, '', 'handoffs/skill-film.md', { handoff: 'handoffs/skill-film.md', title: 'Film' });
+  await store.ideas.edit(offer.id, '#9', { status: 'later' }, Date.now() - LATER_STALE_MS - 1000);
+  due();
+  await runs.runDue();
+  assert.equal(made.length, 4, 'the offer is due');
 });
 
 // #2926. The wordings are from real ship notes.

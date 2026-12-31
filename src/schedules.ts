@@ -853,11 +853,19 @@ export class Schedules {
     return Number((this.db.prepare(`SELECT COUNT(*) AS n FROM tickets WHERE kind != 'coordinator' AND created_by != ? AND created_at > ? ${scope}`).get(by, this.since(s), ...args) as { n: number }).n);
   }
 
+  /** Minions with a turn since the last real run, however old they are, in the schedule's scheme; the same ones left out as above. */
+  minionsWorkedSince(s: Schedule, by: string): number {
+    return Number((this.db.prepare(`SELECT COUNT(*) AS n FROM tickets WHERE kind != 'coordinator' AND created_by != ? AND project_id = ? AND id IN (SELECT ticket_id FROM turns WHERE ended_at > ?)`).get(by, s.project_id, this.since(s)) as { n: number }).n);
+  }
+
   /** Ships to main since the last real run, in the schedule's scheme or every scheme (src/off-thread-reads.ts shipCount), read on a worker. */
   shipsSince(s: Schedule): Promise<number> {
     return readOff(this.db, 'shipCount', { since: this.since(s), projectId: s.gate_scope === 'all' ? null : s.project_id });
   }
 }
+
+/** This many minions at work since its last run start the weekly ship lessons run, for its look for a missing skill (#3180). */
+export const SKILL_LOOK_MINIONS = 5;
 
 /** The minion a run starts: its title, type, model and effort (runsOn, with its template `t`), assigned to the schedule's maker while they're around. */
 export function runMinion(s: Schedule, maker: Pick<User, 'name' | 'disabled_at'> | undefined, t?: ScheduleTemplate) {
@@ -993,7 +1001,8 @@ export class ScheduledRuns {
       }
     }
     // Ship lessons (#1119) skips, as free, a stretch with no new lines or too few open ones to repeat, and no ship that left a fault (#2926).
-    if (s.template === 'ship-lessons') {
+    // It also looks for a missing skill (#3180), so enough minions at work, shipping or not, or a put-off offer that is due starts it too.
+    if (s.template === 'ship-lessons' && store.schedules.minionsWorkedSince(s, by) < SKILL_LOOK_MINIONS && !store.ideas.skillOffersDue(s.project_id, now).length) {
       const newest = store.lessons.newestOpen(s.project_id);
       const open = store.lessons.list(s.project_id, { limit: 2 }, now).length;
       if ((!newest || newest <= store.schedules.since(s) || open < 2) && !(await shipUnfixed(store, s.project_id, { since: store.schedules.since(s) }, now)).total) {

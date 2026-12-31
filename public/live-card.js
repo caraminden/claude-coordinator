@@ -1,6 +1,7 @@
 // What went live from your own minions (#3104, src/gone-live.ts): one line over your Taskmaster's message box until Got it,
 // and the line each Got it leaves in the chat, which opens the same list. Everything here is yours alone.
 import { api, h, openView, pacificClockBare, pacificDate, pacificIso, view } from './base.js';
+import { heldByPick } from './chat-place.js';
 import { followChat, scrollToBottom } from './core.js';
 import { settingsHelp } from './settings.js';
 import { settingsRow, toneChip } from './look.js';
@@ -82,7 +83,7 @@ export function drawLive() {
     slot.hidden = !box;
     const tall = slot.offsetHeight;
     keep(slot, () => slot.replaceChildren(box ?? ''));
-    if (followChat && slot.offsetHeight !== tall) scrollToBottom(); // the chat above gets shorter or taller with it
+    if (followChat && slot.offsetHeight !== tall && !heldByPick()) scrollToBottom(); // the chat above gets shorter or taller with it
     if (s) s.bump = s.rise = false;
   }
   drawCleared();

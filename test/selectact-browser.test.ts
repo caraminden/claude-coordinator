@@ -15,6 +15,7 @@ const skip = !bin && skipMessage;
 const BOX = '[data-part="message-box"]';
 const root = mkdtempSync(join(tmpdir(), 'selectact-'));
 const stop = join(root, 'stop');
+const land = join(root, 'land');
 
 let srv: Booted;
 let browser: Browser;
@@ -23,17 +24,23 @@ let c: SeedCtx;
 let chats: Record<'taskmaster' | 'minion' | 'quiet', Ticket>;
 
 before(async () => {
-  // A turn that says a line and runs a command, over and over, until `stop` exists.
+  // A turn that says a line and runs a command, over and over, until `stop` exists. Asked to wait, it says one line, and
+  // its long reply once `land` exists.
   const fake = join(root, 'claude-fake');
   writeFileSync(
     fake,
     `#!${process.execPath}
 const say = (o) => console.log(JSON.stringify(o));
-require('node:readline').createInterface({ input: process.stdin }).once('line', () => {
+require('node:readline').createInterface({ input: process.stdin }).once('line', (asked) => {
   say({ type: 'system', subtype: 'init', session_id: 's', model: 'm' });
+  const waits = asked.includes('wait for it');
+  const text = (t) => say({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: t }] } });
+  if (waits) text('Waiting');
   let n = 0;
   setInterval(() => {
+    if (waits && !n && require('node:fs').existsSync(${JSON.stringify(land)})) text(Array.from({ length: 40 }, (_, i) => 'Landed ' + ++n).join('\\n\\n'));
     if (require('node:fs').existsSync(${JSON.stringify(stop)})) { say({ type: 'result', subtype: 'success', is_error: false, result: 'done' }); process.exit(0); }
+    if (waits) return;
     n++;
     say({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Progress line ' + n }, { type: 'tool_use', id: 't' + n, name: 'Bash', input: { command: 'echo ' + n } }] } });
     say({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't' + n, content: 'ok' }] } });
@@ -53,7 +60,7 @@ require('node:readline').createInterface({ input: process.stdin }).once('line', 
     w.said('Pick these words');
     w.done('Pick these words');
   }
-  if (!skip) browser = await launch(bin!);
+  if (!skip) browser = await launch(bin!, ['--disable-smooth-scrolling']); // a wheel's scroll is over once it shows
 });
 after(async () => {
   writeFileSync(stop, '');
@@ -66,11 +73,15 @@ after(async () => {
 
 const button = (page: Page, type: string, at: { x: number; y: number }, buttons = 0) => page.send('Input.dispatchMouseEvent', { type, ...at, button: 'left', buttons, clickCount: 1 });
 
-/** Drags over 'Pick these words' in the newest message, and waits for the bar. */
-async function select(page: Page) {
-  const r = await page.eval<{ x: number; y: number; to: number }>(
-    `(() => { const p = [...document.querySelectorAll('.msg.reply p')].findLast((e) => e.textContent.includes('Pick these words')); p.scrollIntoView({ block: 'center' }); const g = document.createRange(); g.selectNodeContents(p); const b = g.getBoundingClientRect(); return { x: b.left + 1, y: b.top + b.height / 2, to: b.right - 1 }; })()`,
+/** Where 'Pick these words' is on the screen, in the newest message that says it. */
+const wordsAt = (page: Page) =>
+  page.eval<{ x: number; y: number; to: number }>(
+    `(() => { const p = [...document.querySelectorAll('.msg.reply p')].findLast((e) => e.textContent.includes('Pick these words')); const g = document.createRange(); g.selectNodeContents(p); const b = g.getBoundingClientRect(); return { x: b.left + 1, y: b.top + b.height / 2, to: b.right - 1 }; })()`,
   );
+/** Drags over 'Pick these words' in the middle of a chat scrolled up from its end (wheel), and waits for the bar. */
+async function select(page: Page) {
+  await page.eval(`[...document.querySelectorAll('.msg.reply p')].findLast((e) => e.textContent.includes('Pick these words')).scrollIntoView({ block: 'center' })`);
+  const r = await wordsAt(page);
   await button(page, 'mousePressed', r, 1);
   await button(page, 'mouseMoved', { x: (r.x + r.to) / 2, y: r.y }, 1);
   await button(page, 'mouseMoved', { x: r.to, y: r.y }, 1);
@@ -91,17 +102,28 @@ const box = (page: Page) =>
 
 const quote = '> Pick these words\n\n';
 
-/** One of the seeded chats, open in its own page. */
+/** One of the seeded chats, open in its own page and drawn back to its first message. */
 async function open(t: Ticket) {
   const page = await openSignedIn(browser, srv, t.kind === 'coordinator' ? `#/p/${c.project.id}` : route(c, t));
-  await waitFor(page, 'the chat', `[...document.querySelectorAll('.msg.reply p')].some((e) => e.textContent === 'Pick these words') && !!document.querySelector('${BOX}')`);
+  await waitFor(page, 'the chat', `[...document.querySelectorAll('.msg.reply p')].some((e) => e.textContent === 'Pick these words') && document.querySelector('#log').textContent.includes('Filler 0') && !!document.querySelector('${BOX}')`);
   return page;
+}
+/**
+ * Turns the wheel to the chat's end, or up from it, before any turn writes. Up from it the chat never moves by itself, so
+ * where words are measured is where the mouse finds them.
+ */
+async function wheel(page: Page, to: 'end' | 'up') {
+  const y = await page.eval<number>('scrollY');
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 600, y: 300, deltaX: 0, deltaY: to === 'end' ? 5000 : -200 });
+  const there = to === 'end' ? 'innerHeight + scrollY >= document.documentElement.scrollHeight - 1' : `scrollY < ${y}`;
+  await waitFor(page, `the chat scrolled: ${to}`, `${there} && document.querySelector('.to-latest').hidden === ${to === 'end'}`);
 }
 
 for (const kind of ['taskmaster', 'minion'] as const)
   test(`Reply puts the quote in a ${kind}'s chat box with the cursor under it, idle and while a turn writes to the chat`, { skip }, async () => {
     const t = chats[kind];
     const page = await open(t);
+    await wheel(page, 'up');
     await select(page);
     await press(page, 'Reply');
     await waitFor(page, 'the quote', `document.querySelector('${BOX}').value !== ''`);
@@ -120,6 +142,7 @@ for (const kind of ['taskmaster', 'minion'] as const)
 
 test('Ask on the side starts a side question with the quote, and Copy link copies the link to that message', { skip }, async () => {
   const page = await open(chats.quiet);
+  await wheel(page, 'up');
   await page.eval(`navigator.clipboard.writeText = async (t) => void (window.copied = t)`);
   await select(page);
   await press(page, 'Copy link');
@@ -136,4 +159,26 @@ test("the chat box is found by its part name: the cui- classes are the apps', an
   const dir = join(import.meta.dirname, '../public');
   const wrong = readdirSync(dir).filter((f) => f.endsWith('.js') && /\.cui-composer-input|'\.composer textarea'/.test(readFileSync(join(dir, f), 'utf8')));
   assert.deepEqual(wrong, [], `look the box up with ${BOX}`);
+});
+
+test('at the end of a chat, a long reply that lands mid-drag moves nothing until the words are quoted, and then the chat goes to it', { skip }, async () => {
+  const page = await open(chats.quiet);
+  await wheel(page, 'end');
+  assert.equal((await srv.call(`/api/tickets/${chats.quiet.id}/messages`, { text: 'wait for it' })).status, 202);
+  await waitFor(page, 'the turn started', `document.querySelector('#log').innerText.includes('Waiting')`);
+  const frames = 'new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))'; // the chat follows a frame after it draws
+  await page.eval(frames);
+  const at = await wordsAt(page);
+  await button(page, 'mousePressed', at, 1);
+  writeFileSync(land, '');
+  await waitFor(page, 'the reply', `document.querySelector('#log').innerText.includes('Landed 40')`);
+  await page.eval(frames);
+  await button(page, 'mouseMoved', { x: at.to, y: at.y }, 1);
+  await button(page, 'mouseReleased', { x: at.to, y: at.y });
+  await waitFor(page, 'the bar', `document.querySelector('.select-menu')?.hidden === false`);
+  assert.equal(await page.eval('getSelection().toString()'), 'Pick these words');
+  assert.deepEqual(await wordsAt(page), at);
+  await press(page, 'Reply');
+  assert.equal((await box(page)).value, quote);
+  await waitFor(page, 'the chat at the reply', `(() => { const y = [...document.querySelectorAll('#log p')].find((e) => e.textContent === 'Landed 1').getBoundingClientRect().top; return y > 0 && y < 200; })()`);
 });

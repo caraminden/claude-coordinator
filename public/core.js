@@ -4,7 +4,7 @@ import { accountLine, combineWindows } from './claudeusage.js';
 import { markCeiling } from './ai-use.js';
 import { reloadMoment, shouldReload } from './update-when.js';
 import { endSlowOpen, quietFor, reconnecting, slowOpen, undim } from './connection.js';
-import { placeNow, saveScroll, USER_SCROLL } from './chat-place.js';
+import { heldByPick, placeNow, saveScroll, USER_SCROLL } from './chat-place.js';
 import { inMerged } from './mine.js';
 import { cutToKeep, openView, reloadQuietly, ago, api, baseName, fileExt, fileHref, fileKind, fileUrl, h, isLocalPath, jittered, keepChat, me, missedNews, newsArrived, replayKept, setAccount, setShowLogin, setView, shortPath, threadHref, threadLabel, view } from './base.js';
 import { noteTicketChange } from './closedlist.js';
@@ -273,7 +273,7 @@ document.addEventListener(
     const img = /** @type {HTMLImageElement} */ (e.target);
     if (img.tagName !== 'IMG' || !img.closest('#log')) return;
     if (img.naturalWidth) picSizes.set(img.getAttribute('src'), [img.naturalWidth, img.naturalHeight]);
-    if (followChat) scrollToBottom();
+    if (followChat && !heldByPick()) scrollToBottom();
   },
   true,
 );

@@ -5,7 +5,7 @@
 /** @typedef {Parameters<typeof markQueued>[0] & import('./thread-head.js').Bubble & { source?: string, ticketId?: number }} Bubble A chat bubble with the fields composer.js and this file hang on it. */
 import { needsLine } from './inbox.js';
 import { account, api, baseName, fileHref, sharedHref, h, isCoordinator, jumpHref, me, openView, uploadUrl, view } from './base.js';
-import { bringInSight, holdInPlace, restoreScroll, USER_SCROLL } from './chat-place.js';
+import { bringInSight, heldByPick, holdInPlace, restoreScroll, USER_SCROLL } from './chat-place.js';
 import { inLine, leftOut, withNewer } from './history-gap.js';
 import { everyoneRow, inMerged, mergedView } from './mine.js';
 import { chatFindBox } from './chat-find.js';
@@ -422,7 +422,10 @@ export function chatSection(chatId, ticket) {
   // Opening at the first unread message leaves the newest out of sight; this takes you there.
   // It sits in the composer's button row at every width, where it covers no chat words.
   const latest = h('button', { type: 'button', class: 'small secondary to-latest', title: 'Jump to the latest', 'aria-label': 'Jump to the latest', hidden: true }, h('span', { 'aria-hidden': 'true' }, '↓'), h('span', { class: 'wide-only' }, ' Latest'));
-  latest.addEventListener('click', scrollToBottom);
+  latest.addEventListener('click', () => {
+    getSelection()?.removeAllRanges(); // words still selected would hold the chat still (heldByPick)
+    scrollToBottom();
+  });
   // A card still waiting on people, out of sight (#382): this takes you to it, oldest first.
   const toCard = h('button', { type: 'button', class: 'small secondary to-card', title: 'Jump to a card waiting on you', 'aria-label': 'Jump to a card waiting on you', hidden: true }, h('span', { 'aria-hidden': 'true' }, '↑'), ' Card');
   toCard.addEventListener('click', jumpToOpenCard);
@@ -533,11 +536,12 @@ export function appendEvent(event, scroll = true, followed = false) {
 
 // Live events drawn in one frame scroll and look for out-of-sight cards once, both reading layout, not once each (#1531).
 let liveDrawn = false;
-function afterLiveDraw() {
+export function afterLiveDraw() {
   if (liveDrawn) return;
   liveDrawn = true;
   requestAnimationFrame(() => {
     liveDrawn = false;
+    if (heldByPick()) return; // drawn again once it's let go
     replyHold?.align();
     if (!replyHold && (followChat || followOn)) scrollToBottom();
     followOn = false;
@@ -550,7 +554,7 @@ function afterLiveDraw() {
  * and stays there as it grows, its progress lines and cards arrive, until you scroll yourself or send. A reply
  * that fits shows in full at the bottom as before. Scrolled up, nothing moves. Each newer reply of the turn takes over.
  */
-/** @type {{ align: () => void, settle: ResizeObserver, stop: () => void } | null} */
+/** @type {{ align: () => void, settle: ResizeObserver, stop: (e: Event) => void } | null} */
 let replyHold = null;
 // A long catch-up draws over many frames, so a hold it began can end part-way with the chat no longer at its end: it follows on (#3108).
 let followOn = false;
@@ -558,13 +562,17 @@ let followOn = false;
 function holdReply(el) {
   releaseReply();
   const scroller = /** @type {Element} */ (chatScroller() ?? document.scrollingElement);
+  let placed = false;
   const align = () => {
     if (!el.isConnected) return releaseReply();
+    if (heldByPick()) return;
+    placed = true;
     const head = document.getElementById('ticket-head')?.getBoundingClientRect().bottom ?? 0;
     scroller.scrollTop += el.getBoundingClientRect().top - head - 8;
   };
   const settle = new ResizeObserver(align);
-  const stop = () => releaseReply();
+  /** @param {Event} e */
+  const stop = (e) => void ((e.type === 'pointerdown' && !placed) || releaseReply()); // a press on Reply (selectact.js) isn't a scroll away from a reply not shown yet
   const hold = { align, settle, stop };
   replyHold = hold;
   for (const type of USER_SCROLL) addEventListener(type, stop, { capture: true, passive: true });

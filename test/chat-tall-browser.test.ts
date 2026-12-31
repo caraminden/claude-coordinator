@@ -215,3 +215,19 @@ for (const width of [1440, 390]) {
     atEnd(await run(`fill('c', 20); document.getElementById('chat').scrollHeight; fill('c', 450)`), 'a card redrawn shorter and back in one go');
   });
 }
+
+test('words dragged over at the end while a reply streams in are the ones selected; the chat stands still for them, then catches up (#3208)', { skip }, async () => {
+  const page = await browser.page(app.base, { width: 1440, height: 800 });
+  const mouse = (type: string, x: number, y: number, buttons: number) => page.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons, clickCount: 1 });
+  const at = await page.eval<{ x: number; y: number; to: number }>(
+    `(async () => { chat.load(past); chat.ask('go'); chat.push(text('Pick these words\\n\\n')); await at(); const g = document.createRange(); g.selectNodeContents([...document.querySelectorAll('.cui-reply p')].at(-1)); const b = g.getBoundingClientRect(); return { x: b.left + 1, y: b.top + b.height / 2, to: b.right - 1 }; })()`,
+  );
+  await mouse('mousePressed', at.x, at.y, 1);
+  await page.eval(`(async () => { chat.push(text(long(20))); await at(); })()`);
+  await mouse('mouseMoved', at.to, at.y, 1);
+  await mouse('mouseReleased', at.to, at.y, 0);
+  const picked = await page.eval<At & { words: string }>(`(async () => { chat.push(text('\\n\\n' + long(20))); return { ...(await at()), words: getSelection().toString() }; })()`);
+  assert.equal(picked.words, 'Pick these words');
+  assert.ok(picked.end > 500, `moved while the words were selected: ${JSON.stringify(picked)}`);
+  atEnd(await page.eval<At>(`(async () => { getSelection().removeAllRanges(); return at(); })()`), 'let go of');
+});

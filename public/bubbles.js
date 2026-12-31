@@ -3,6 +3,7 @@ import { asSpeaker, authorKind } from './avatars.js';
 import { GITHUB_NAME, machineAuthor, senderTone } from './chattext.js';
 import { api, fileHref, formatSize, h, me, openView, taskmasterName, view } from './base.js';
 import { askHeader } from './askcard.js';
+import { heldByPick } from './chat-place.js';
 import { loadDraft, saveDraft } from './composer.js';
 import { followChat, markdown, threadRefs, holdPicSize, scrollToBottom } from './core.js';
 import { noteStrike, struckSource } from './strike.js';
@@ -48,7 +49,7 @@ const fillSoon = () =>
       const tall = body?.offsetHeight;
       button?.fill();
       // Its end can change how its start is spaced (a list turns out loose): a chat at its end stays there.
-      if (followChat && body?.offsetHeight !== tall) scrollToBottom();
+      if (followChat && body?.offsetHeight !== tall && !heldByPick()) scrollToBottom();
       if (unfilled.length) fillSoon();
     }),
   );

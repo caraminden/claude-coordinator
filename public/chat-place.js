@@ -1,6 +1,7 @@
 // Where a chat opens and comes back to: the message you were reading, or the top of a card too tall for the window (#3142).
 import { openView, view } from './base.js';
 import { chatScroller, followChat, forgetGrown, letGo, scrollToBottom, stillFollowed } from './core.js';
+import { afterLiveDraw } from './thread.js';
 import { onMeasured } from './steady.js';
 
 // Here, not in core.js: this file runs first of the two, and listens at once.
@@ -103,6 +104,35 @@ addEventListener('resize', () => {
 let touched = 0;
 for (const type of [...USER_SCROLL, 'touchmove']) addEventListener(type, () => void (touched = performance.now()), { capture: true, passive: true });
 onMeasured.push(() => stillFollowed(touched));
+
+// While someone picks words in the chat (the mouse is down on it, or a selection stands), it stands still: following its end
+// would put other words under the pointer, and those get selected and quoted (#3208). It catches up once they let go.
+let pressing = false;
+let missed = false;
+/** Ask before a scroll nobody asked for: true while words are being picked, and the chat catches up after. */
+export function heldByPick() {
+  const s = getSelection();
+  if (!pressing && !(s && !s.isCollapsed && document.getElementById('log')?.contains(s.anchorNode))) return false;
+  missed = true;
+  return true;
+}
+const letGoOfWords = () => {
+  if (!missed || heldByPick()) return;
+  missed = false;
+  afterLiveDraw();
+};
+addEventListener('pointerdown', (e) => void (pressing = e.pointerType !== 'touch' && e.button === 0 && !!(/** @type {Element} */ (e.target).closest?.('#log'))), { capture: true, passive: true });
+for (const type of /** @type {const} */ (['pointerup', 'pointercancel', 'pointermove']))
+  addEventListener(
+    type,
+    (e) => {
+      if (!pressing || (type === 'pointermove' && e.buttons & 1)) return; // a scrollbar's release only shows in the next move
+      pressing = false;
+      letGoOfWords();
+    },
+    { capture: true, passive: true },
+  );
+document.addEventListener('selectionchange', letGoOfWords);
 
 /** Where each thread was scrolled to, so coming back lands in the same place. */
 export function saveScroll() {

@@ -592,7 +592,18 @@ export function mountChat(el, opts = {}) {
     unseen.delete(tall.node);
     follow = false;
   };
+  // While someone picks words in the log (the mouse is down on it, or a selection stands), it stands still: following the end
+  // would select what comes under the pointer (#3208). It catches up once they let go.
+  let picking = false;
+  let missed = false;
+  const heldByPick = () => {
+    const s = globalThis.getSelection?.();
+    missed = picking || (!!s && !s.isCollapsed && log.contains(s.anchorNode));
+    return missed;
+  };
+  const letGoOfWords = () => void (missed && !heldByPick() && stick());
   const stick = () => {
+    if (heldByPick()) return markLatest();
     if (follow) {
       tall = null;
       el.scrollTop = el.scrollHeight;
@@ -629,11 +640,17 @@ export function mountChat(el, opts = {}) {
   };
   /** @param {Event} e */
   const gesture = (e) => {
+    // The log's own, not `el`: a press on its scrollbar picks nothing, and its release isn't always heard.
+    if (e.type === 'pointerdown') picking = /** @type {PointerEvent} */ (e).pointerType !== 'touch' && /** @type {PointerEvent} */ (e).button === 0 && log.contains(/** @type {Node} */ (e.target));
     if (e.type === 'touchstart' || e.type === 'pointerdown') pressed = true;
     if (tall) tall.hold = tall.pressed = false;
     personUntil = performance.now() + PERSON_MS;
   };
-  const release = () => {
+  /** @param {Event} e */
+  const release = (e) => {
+    if (e.type === 'pointermove' && (!picking || /** @type {PointerEvent} */ (e).buttons & 1)) return;
+    picking = false;
+    letGoOfWords();
     if (!pressed) return;
     pressed = false;
     personUntil = performance.now() + PERSON_MS; // a fling keeps going after the finger lifts
@@ -665,6 +682,7 @@ export function mountChat(el, opts = {}) {
     }
   };
   const toLatest = () => {
+    globalThis.getSelection?.()?.removeAllRanges(); // words still selected would hold it still
     el.scrollTop = el.scrollHeight;
     followEnd();
     markLatest();
@@ -673,7 +691,8 @@ export function mountChat(el, opts = {}) {
   for (const type of ['wheel', 'touchstart', 'touchmove', 'pointerdown']) el.addEventListener(type, gesture, { passive: true });
   // Keys scroll the log with focus on the page's body (after a click in it), so they're heard on document.
   document.addEventListener('keydown', gesture, { passive: true });
-  for (const type of ['touchend', 'touchcancel', 'pointerup', 'pointercancel']) document.addEventListener(type, release, { passive: true });
+  for (const type of ['touchend', 'touchcancel', 'pointerup', 'pointercancel', 'pointermove']) document.addEventListener(type, release, { passive: true });
+  document.addEventListener('selectionchange', letGoOfWords);
   sized?.observe(el);
   sized?.observe(log);
   el.addEventListener('click', onClick);
@@ -776,7 +795,8 @@ export function mountChat(el, opts = {}) {
       el.removeEventListener('scroll', onScroll);
       for (const type of ['wheel', 'touchstart', 'touchmove', 'pointerdown']) el.removeEventListener(type, gesture);
       document.removeEventListener('keydown', gesture);
-      for (const type of ['touchend', 'touchcancel', 'pointerup', 'pointercancel']) document.removeEventListener(type, release);
+      document.removeEventListener('selectionchange', letGoOfWords);
+      for (const type of ['touchend', 'touchcancel', 'pointerup', 'pointercancel', 'pointermove']) document.removeEventListener(type, release);
       sized?.disconnect();
       redraws?.disconnect();
       el.removeEventListener('click', onClick);

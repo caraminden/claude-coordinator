@@ -204,8 +204,8 @@ export class RoleSetups {
   /** The roles still to set up again on each machine after its restart (F8's paste at sign-in), one at a time. */
   private resumes = new Map<number, SetupRole[]>();
 
-  /** Runs whose agent failed after taking over from a pasted command, which may still connect. */
-  private late = new Map<number, { a: Active; until: number }>();
+  /** Runs whose agent failed after taking over from a pasted command, which may still connect, by run id. */
+  private late = new Map<string, { a: Active; until: number }>();
 
   constructor(d: RoleSetupDeps) {
     this.d = d;
@@ -580,11 +580,12 @@ export class RoleSetups {
         else this.takeOver(a, machine);
       } else if (a.phase === 'test' && a.run.role !== 'ci') this.mirror(a, machine);
     }
-    for (const [id, { a, until }] of this.late) {
+    for (const { a, until } of this.late.values()) {
+      const id = a.machineId;
       // Pressed again since: that run is the one.
-      if (now > until || storedRun(this.d.store, id, a.run.role)?.id !== a.run.id) this.late.delete(id);
+      if (now > until || storedRun(this.d.store, id, a.run.role)?.id !== a.run.id) this.late.delete(a.run.id);
       else if (!this.active.has(id) && this.connected(a) && this.isOn(id, a.run.role)) {
-        this.late.delete(id);
+        this.late.delete(a.run.id);
         this.pasteWon(a);
       }
     }
@@ -658,7 +659,7 @@ export class RoleSetups {
     // The pasted command may be at work still: what it installs wins, connected by now or in the next 30 minutes.
     if (!ok && a.tookOver && a.phase === 'agent') {
       if (this.connected(a)) return this.pasteWon(a);
-      this.late.set(a.machineId, { a, until: this.d.now() + WORKER_WAIT_MS });
+      this.late.set(a.run.id, { a, until: this.d.now() + WORKER_WAIT_MS });
     }
     for (const runs of [this.active, this.selfTests]) if (runs.get(a.machineId) === a) runs.delete(a.machineId);
     // Steps still going when it ended didn't finish.

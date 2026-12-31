@@ -307,6 +307,7 @@ test("Minion turns' Set up waits while a ship's tests, or another self-test, run
     { text: "Waiting for a ship's tests on that PC to end; the self-test starts by itself then", state: 'running' },
   ]);
   // Update this PC, pasted meanwhile: the screen's Set up starts, and Minion turns' stays queued behind the waiting run.
+  for (const role of ['tools', 'gpu'] as const) t.store.setMachineRole(t.machine().id, role, { on: false });
   t.store.setMachineRole(t.machine().id, 'screen', { on: true });
   t.setups.resume(t.machine(), { all: true });
   t.tick(5000);

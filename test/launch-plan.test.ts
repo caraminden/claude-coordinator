@@ -254,6 +254,9 @@ test("a pooled turn reaches its place's shared tool server by HTTP, with its own
   const taskmaster = { ...minion, kind: 'coordinator' as const };
   assert.notEqual((await plan({ pool: true, place: container, ticket: taskmaster })).pool!.dir, (await plan({ pool: true, place: container })).pool!.dir);
   assert.equal((await plan({ pool: true, ticket: taskmaster })).pool!.dir, (await plan({ pool: true })).pool!.dir, 'the host is one place');
+  // So does a PC's container for the turns that reach its host: sharing one, each took the other's pool for dead (#3211).
+  const onPc = { pool: true, place: container, machine: true } as const;
+  assert.notEqual((await plan({ ...onPc, hostReach: 'cara-desktop' })).pool!.dir, (await plan(onPc)).pool!.dir);
   const codex = await plan({ pool: true, codex: { thread: null } });
   assert.equal(codex.pool, undefined);
   assert.equal(

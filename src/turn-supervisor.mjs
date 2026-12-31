@@ -218,8 +218,9 @@ function adopt() {
           const i = kv.indexOf('=');
           if (i > 0) env[kv.slice(0, i)] = kv.slice(i + 1);
         }
+        const port = Number(env.CITADEL_POOL_PORT);
         delete env.CITADEL_POOL_PORT; // added at start, not part of what it registered with
-        t.pooled = { spec: pool, token: env.COORDINATOR_TOKEN ?? '', reg: { env, cwd: readlinkSync(`/proc/${p.wrapper}/cwd`) } };
+        t.pooled = { spec: pool, token: env.COORDINATOR_TOKEN ?? '', reg: { env, cwd: readlinkSync(`/proc/${p.wrapper}/cwd`), port }, dir };
       }
     } catch {}
     putIfThere(dir, 'pid.json', JSON.stringify({ ...p, supervisor: process.pid }));

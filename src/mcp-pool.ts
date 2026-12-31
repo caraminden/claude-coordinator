@@ -74,6 +74,7 @@ function register(token: string, b: Record<string, unknown>): string | null {
   for (const [k, v] of Object.entries(b.env)) if (typeof v === 'string') env[k] = v;
   // The token is the identity: a turn's tools always call the app as the token that reached them.
   env.COORDINATOR_TOKEN = token;
+  if (Number.isInteger(b.port)) answerOn(b.port as number);
   const old = turns.get(token);
   turns.set(token, { env: old && JSON.stringify(old.env) === JSON.stringify(env) ? old.env : env, cwd: b.cwd, seen: Date.now() });
   for (const wake of waiting.get(token) ?? []) wake();
@@ -105,7 +106,7 @@ async function serve(req: IncomingMessage, res: ServerResponse, turn: TurnContex
   res.end(`event: message\ndata: ${JSON.stringify(answer)}\n\n`);
 }
 
-const server = createServer(async (req, res) => {
+const answer = async (req: IncomingMessage, res: ServerResponse) => {
   try {
     const url = new URL(req.url ?? '/', 'http://pool');
     if (req.method === 'GET' && url.pathname === '/health') return send(res, 200, { version, pid: process.pid });
@@ -137,10 +138,27 @@ const server = createServer(async (req, res) => {
     if (!res.headersSent) send(res, 500, { error: thrown(err).message });
     else res.end();
   }
-});
-server.requestTimeout = 0;
-server.headersTimeout = 30_000;
-server.keepAliveTimeout = 65_000;
+};
+function newServer() {
+  const s = createServer(answer);
+  s.requestTimeout = 0;
+  s.headersTimeout = 30_000;
+  s.keepAliveTimeout = 65_000;
+  return s;
+}
+const server = newServer();
+/**
+ * A running turn's Claude has the port it started with for good. When this pool took over on another one, it answers
+ * on the turn's too as soon as the old pool lets go of it: a port still held is tried again at the turn's next beat.
+ */
+const ports = new Set<number>();
+function answerOn(p: number) {
+  if (ports.has(p) || p < 1024 || p > 65535) return;
+  ports.add(p);
+  newServer()
+    .on('error', () => ports.delete(p))
+    .listen(p, '127.0.0.1');
+}
 
 const poolFile = join(dir, 'pool.json');
 /** The port this place's pool had before, so turns started then still reach it after a restart. */
@@ -159,7 +177,7 @@ const listen = (port: number) =>
   });
 /**
  * Running turns' Claude has the last port in its env for good, so a restart waits up to 10 s for it to come free
- * before taking a new one (then only turns started from now on reach the pool; the others lose their tools).
+ * before taking a new one (then the turns' old port is taken back once it is free: answerOn).
  */
 async function bind(): Promise<boolean> {
   const last = lastPort();
@@ -172,6 +190,7 @@ async function bind(): Promise<boolean> {
 }
 if (!(await bind())) throw new Error('could not listen');
 const port = (server.address() as AddressInfo).port;
+ports.add(port);
 const write = (file: string, text: string) => {
   writeFileSync(`${file}.tmp`, text, { mode: 0o600 });
   renameSync(`${file}.tmp`, file);

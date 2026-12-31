@@ -13,7 +13,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
  * @typedef {{ dir: string, script: string, node: string, version: string, env: Record<string, string>, systemdRun?: string[] }} PoolSpec
  */
 /** @typedef {{ pid: number, port: number, key: string, version: string }} PoolInfo */
-/** @typedef {{ env: Record<string, string | undefined>, cwd: string }} TurnReg */
+/** @typedef {{ env: Record<string, string | undefined>, cwd: string, port?: number }} TurnReg `port`: the one the turn's Claude calls, which a pool that took over answers on too */
 
 /**
  * `pid` runs a pool; its pid reused by another process doesn't count (where /proc can't say, a live pid does).

@@ -53,7 +53,7 @@ import { type TurnPlace } from './claude-link.ts';
 import { asData } from './quote.ts';
 import { type Chain } from './wake.ts';
 import { dropTurnDir, sweepTurnDirs } from './turn-tmp.ts';
-import { endFiles, STEER_PENDING, steerLater, unsentSteers, unsentSteersAtBoot, type EndFiles } from './turn-files.ts';
+import { endFiles, splitToolsLines, STEER_PENDING, steerLater, unsentSteers, unsentSteersAtBoot, type EndFiles } from './turn-files.ts';
 import { size } from './build-output.ts';
 import { gradleCacheDir } from './build-cache.ts';
 import { codexResetAt, codexUsageKey, isCodexModel, type CodexUsage } from './codex.ts';
@@ -3227,7 +3227,9 @@ export class Runner {
     const startError = exit?.error ? `Could not start claude: ${exit.error}` : null;
     if (startError && stopped) this.emit(ticketId, 'error', { text: startError });
     this.statuses.delete(ticketId);
-    const stderr = (files.stderr ?? '').split('\n').filter(Boolean);
+    const [moves, stderr] = splitToolsLines(files.stderr);
+    // Its folder goes below, a PC's too: the journal keeps what happened to its tool server (#3211).
+    if (moves.length) console.error(`${basename(live.dir ?? '')}${live.machine ? ` on ${live.machine.name}` : ''}: ${moves.slice(0, 20).join(' | ')}`);
     this.approvals.endTurn(ticketId, stopped ? 'The turn was stopped while this waited.' : 'The turn ended while this waited.');
     this.taskmasterCards.turnEnded(ticketId);
     const closing = this.closing.has(ticketId);

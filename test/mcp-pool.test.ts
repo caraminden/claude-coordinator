@@ -2,12 +2,13 @@
 // the host) on one pinned version, reached over Claude Code's HTTP MCP transport. Each turn is known only by its own
 // token, which its wrapper registers (src/pool-client.mjs); a turn's machines are reached lazily from a remembered tool list.
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync, writeFileSync, mkdirSync, unlinkSync } from 'node:fs';
 import { createServer, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { ensurePool, keepTurn, readPool, registerTurn, type PoolInfo, type PoolSpec } from '../src/pool-client.mjs';
+import { splitToolsLines } from '../src/turn-files.ts';
 import { REPO, tempRoot, until } from './helpers.ts';
 import { json } from './typed.ts';
 
@@ -407,6 +408,52 @@ test('a turn whose pool starts gets its port, and its wrapper registers it', asy
   assert.equal(Number(out.port), pool?.port);
   assert.deepEqual(out.argv, ['--mcp-config', join(dir, 'mcp.json')]);
   assert.ok(app.calls.some((c) => c.path === '/api/tickets/44' && c.token === 'tok-w'));
+});
+
+// #3211: a turn's Claude has its port for good. When another pool took the record, the turn's port went with the old pool.
+test("a pool that takes over mid-turn on another port answers on the running turn's port too, and the turn's log says it moved", async () => {
+  const app = await fakeApp();
+  const r = root();
+  const dir = join(r, 'turn');
+  mkdirSync(dir);
+  const fake = join(r, 'fake-claude.mjs');
+  // The stand-in keeps to the port it started with, as Claude does, and calls a tool once another pool answers there.
+  writeFileSync(
+    fake,
+    `import { writeFileSync } from 'node:fs';
+    const base = 'http://127.0.0.1:' + process.env.CITADEL_POOL_PORT;
+    const pid = () => fetch(base + '/health').then(async (x) => (await x.json()).pid, () => null);
+    const first = await pid();
+    writeFileSync(${JSON.stringify(join(r, 'first.json'))}, JSON.stringify(first));
+    let now = first;
+    // timing-ok: the stand-in's polling pace, with its own deadline
+    // poll-ok: runs in the stand-in's own process; its deadline reaches the asserts as a refused call
+    for (const end = Date.now() + 15000; (now === first || !now) && Date.now() < end; ) { await new Promise((x) => setTimeout(x, 100)); now = await pid(); }
+    const status = await fetch(base + '/mcp', { method: 'POST', headers: { Authorization: 'Bearer ' + process.env.COORDINATOR_TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'set_thread_status', arguments: { note: 'back' } } }) }).then((x) => x.status, (e) => e.cause.code);
+    writeFileSync(${JSON.stringify(join(r, 'out.json'))}, JSON.stringify({ first, now, status }));
+    console.log(JSON.stringify({ type: 'result' }));`,
+  );
+  writeFileSync(join(dir, 'prompt.jsonl'), '{}\n');
+  const s = spec(r);
+  writeFileSync(join(dir, 'spec.json'), JSON.stringify({ command: process.execPath, args: [fake], cwd: r, env: { ...turn(app.base, 55, 1).env, PATH: process.env.PATH, COORDINATOR_TOKEN: 'tok-m' }, pool: s }));
+  const w = tmp.spawn(process.execPath, [join(REPO, 'src', 'turn-wrapper.mjs'), dir], { stdio: 'ignore' });
+  await until('the turn runs', () => existsSync(join(r, 'first.json')));
+  pools.push(readPool(s.dir)!.pid);
+  // What another container on the same folder did: its own pool's port on record, and no pool this one can see alive.
+  writeFileSync(join(s.dir, 'port'), '0');
+  unlinkSync(join(s.dir, 'pool.json'));
+  await until('the turn ended', () => existsSync(join(dir, 'exit.json')));
+  w.kill();
+  const pool = readPool(s.dir);
+  if (pool) pools.push(pool.pid);
+  const out = JSON.parse(readFileSync(join(r, 'out.json'), 'utf8'));
+  assert.equal(out.status, 200, JSON.stringify(out));
+  assert.equal(out.now, pool?.pid);
+  assert.ok(app.calls.some((c) => c.path === '/api/tickets/55' && c.token === 'tok-m'));
+  // Its log keeps the move, which the server puts in the journal at the turn's end, apart from what a failure quotes.
+  const [moves, rest] = splitToolsLines(`${readFileSync(join(dir, 'stderr.log'), 'utf8')}Claude's own words\n`);
+  assert.match(moves.join('\n'), new RegExp(`^Citadel tools: \\S+Z served by pool ${pool?.pid} on port ${pool?.port}; the turn calls port \\d+$`, 'm'));
+  assert.deepEqual(rest, ["Claude's own words"]);
 });
 
 // #1272: the runner once left the pool out of spec.json, and Claude Code ran the turn with no Citadel tools at all.

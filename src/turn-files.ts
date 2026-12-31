@@ -8,6 +8,7 @@ import type { Steer } from './minion-queue.ts';
 import type { QueuedMessage } from './runner.ts';
 import { track } from './settled.ts';
 import type { TurnEnd } from './turn-outcome.ts';
+import { TOOLS_LINE } from './turn-run.mjs';
 
 /** The part of a followed turn these use. */
 export interface TurnFiles {
@@ -68,6 +69,12 @@ export async function endFiles(live: TurnFiles): Promise<EndFiles> {
   const text = (name: string) => readFile(join(live.dir, name), 'utf8').catch(() => null);
   const [sent, stderr, codexLog, geminiLog, never] = await Promise.all([text('steer.sent'), text('stderr.log'), text('codex-log.jsonl'), text('gemini-log.jsonl'), neverTaken(live.dir)]);
   return { sent, stderr, codexLog, geminiLog, neverTaken: never };
+}
+
+/** A turn's stderr as its lines about its tool server (src/turn-run.mjs keepPooled), and the rest, which a failure quotes. */
+export function splitToolsLines(stderr: string | null): [string[], string[]] {
+  const lines = (stderr ?? '').split('\n').filter(Boolean);
+  return [lines.filter((l) => l.startsWith(TOOLS_LINE)), lines.filter((l) => !l.startsWith(TOOLS_LINE))];
 }
 
 /** A turn's steers its wrapper never passed to claude (see src/turn-wrapper.mjs), from its steer.sent's text (null: none passed on). */

@@ -31,7 +31,7 @@ const join_ = (id: number, label: string) => {
 const [busy, idle, gone, far] = [minion(home.id, 'Busy', 'running'), minion(home.id, 'Idle', 'idle'), minion(home.id, 'Gone', 'closed'), minion(away.id, 'Far', 'running')];
 const rows = { busy: join_(busy, 'B'), idle: join_(idle, 'I'), gone: join_(gone, 'G'), far: join_(far, 'F') };
 
-const life = { grunt: 'Draw the maps', more: 0, doing: null, call: 1000, quiet_at: 301_000, waits: false };
+const life = { grunt: 'Draw the maps', more: 0, doing: null, call: 1000, quiet_at: 301_000, started: 500, waits: false };
 const deps = { life: () => life, shipping: () => false }; // says every turn runs, so only the pulse's own check leaves the idle and closed ones out
 const everyone = () => true;
 const pulse = (sees = everyone as (p: number) => boolean) => readPulse(store, lead, deps, sees);
@@ -117,9 +117,11 @@ test('a row shows the newer of the status note and the board note, with its time
 
 test('a busy member names what runs and its last call; a quiet one leads with its silence, which keeps growing', () => {
   assert.deepEqual(lifeText(life, 13_000), { text: 'Last call 12s ago · Grunt: Draw the maps', tone: null });
-  assert.deepEqual(lifeText({ ...life, more: 2 }, 121_000), { text: 'Last call 2m ago · Grunt: Draw the maps +2 more', tone: null });
+  assert.deepEqual(lifeText({ ...life, more: 2 }, 121_000), { text: 'Last call 2m ago · 3 Grunts: Draw the maps', tone: null });
   assert.deepEqual(lifeText(life, 301_000), { text: 'No call for 5m · Grunt: Draw the maps', tone: 'quiet' });
   assert.deepEqual(lifeText(life, 1_981_000), { text: 'No call for 33m · Grunt: Draw the maps', tone: 'quiet' });
   assert.deepEqual(lifeText({ ...life, waits: true }, 1_981_000), { text: "Waiting on a person's answer", tone: 'waits' });
-  assert.deepEqual(lifeText({ ...life, grunt: null, call: null, quiet_at: null }, 5000), { text: 'Turn started, no call yet', tone: null });
+  const fresh = { ...life, grunt: null, call: null, started: 1000 };
+  assert.deepEqual(lifeText(fresh, 5000), { text: 'Turn started 4s ago, no call yet', tone: null });
+  assert.deepEqual(lifeText(fresh, 421_000), { text: 'No call for 7m', tone: 'quiet' }, 'a turn stuck before its first call goes quiet too');
 });

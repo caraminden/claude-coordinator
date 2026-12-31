@@ -2384,7 +2384,7 @@ export class Runner {
 
   /** A running turn's sign of life for its Plot's row (#3196), and whether it waits on a person. */
   lifeOf(ticketId: number) {
-    return turnLife(this.turns.get(ticketId)?.activity, () => !!this.waitsOnPerson(ticketId));
+    return turnLife(this.turns.get(ticketId), () => !!this.waitsOnPerson(ticketId));
   }
 
   /** "Is this still going?" (#906): a look at the running turn's process, read from /proc; no message, no model call. */

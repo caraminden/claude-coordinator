@@ -143,8 +143,13 @@ export function lifeOf(a: Activity): Life {
 /** While a turn waits on a person, its clocks stand still at `now`: a tool held for approval starts once they answer. */
 export const heldFor = (a: Activity, now: number): Activity => ({ ...a, at: now, tools: a.tools.map((t) => ({ ...t, started: now })), ...(a.call == null ? {} : { call: now }) });
 
-/** A turn's sign of life as its row gets it, with whether it waits on a person; null when no turn runs. */
-export const turnLife = (a: Activity | undefined, waits: () => boolean) => (a ? { ...lifeOf(a), waits: waits() } : null);
+/** A turn's sign of life as its row gets it: also when the turn started, which a turn with no call yet counts its silence from, and whether it waits on a person. */
+export type TurnLife = Life & { started: number; waits: boolean };
+export function turnLife(turn: { activity: Activity; startedAt: number } | undefined, waits: () => boolean): TurnLife | null {
+  if (!turn) return null;
+  const life = lifeOf(turn.activity);
+  return { ...life, quiet_at: life.quiet_at ?? turn.startedAt + QUIET_MS, started: turn.startedAt, waits: waits() };
+}
 
 /** When the turn counts as quiet: 5 min after its last output, or later while an open tool is still inside its timeout. */
 export function quietAt(a: Activity): number {

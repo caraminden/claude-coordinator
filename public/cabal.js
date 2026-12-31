@@ -13,7 +13,7 @@ import { loadingLine } from './ui/state.js';
  * @typedef {{ row: number, label: string, title: string, number: number | null, project_id: number | null, scheme: string | null, open: boolean, lane: string, role: string, state: MemberState, word: string, after: string | null, note: string, note_at: number | null, status_note?: string, status_at?: number | null, spend: number, risk: string | null, claims: string[], files: string[], doubled: string[] }} BoardMember
  * @typedef {{ id: number, from: string, number: number | null, scheme: string | null, text: string, blocking: boolean, opened_at: number, answer: string | null, answered_at: number | null }} BoardAsk
  * @typedef {{ lead: { id: number, number: number | null, title: string, spend: number, project_id: number, open: boolean }, name: string, kind: 'build' | 'goal', build: number | null, members: BoardMember[], asks: BoardAsk[], log: { at: number, by: string, text: string }[], red: { text: string, at: number } | null, counts: { members: number, started: number, merged: number, open: number, running: number, spend: number } }} Board
- * @typedef {{ grunt: string | null, more: number, doing: string | null, call: number | null, quiet_at: number | null, waits: boolean }} Life a running member's sign of life (src/cabal-pulse.ts)
+ * @typedef {{ grunt: string | null, more: number, doing: string | null, call: number | null, quiet_at: number | null, started: number, waits: boolean }} Life a running member's sign of life (src/cabal-pulse.ts)
  * @typedef {{ mark: string, now: number, live: Record<number, Life> }} Pulse
  * @typedef {'open' | 'all' | 'done'} Filter
  * @typedef {{ filter: Filter, open: number | null, shown: boolean, lines: Set<string>, pulse?: Pulse | null }} LedgerState
@@ -165,11 +165,11 @@ export function noteOf(m) {
 /** A running member's line in words (#3196): how long since its last call, then what runs now. Times lead, so a phone's two lines never cut them. @param {Life} l @param {number} now the pulse's own clock @returns {{ text: string, tone: 'waits' | 'quiet' | null }} */
 export function lifeText(l, now) {
   if (l.waits) return { text: "Waiting on a person's answer", tone: 'waits' };
-  const what = l.grunt ? `Grunt: ${l.grunt}${l.more ? ` +${l.more} more` : ''}` : (l.doing ?? '');
-  if (l.call == null) return { text: 'Turn started, no call yet', tone: null };
-  const ms = Math.max(0, now - l.call);
+  const what = l.grunt ? `${l.more ? `${l.more + 1} Grunts` : 'Grunt'}: ${l.grunt}` : (l.doing ?? '');
+  const ms = Math.max(0, now - (l.call ?? l.started));
   const since = ms < 60_000 ? `${Math.floor(ms / 1000)}s` : span(ms);
   const quiet = l.quiet_at != null && now >= l.quiet_at;
+  if (!quiet && l.call == null) return { text: `Turn started ${since} ago, no call yet`, tone: null };
   return { text: [quiet ? `No call for ${since}` : `Last call ${since} ago`, what].filter(Boolean).join(' · '), tone: quiet ? 'quiet' : null };
 }
 

@@ -183,7 +183,7 @@ test('the runner saves a turn going quiet, not while it waits on a person, and c
   assert.ok(saved());
   writeFileSync(join(root, 'talk'), '');
   await until('saved() === null', () => saved() === null);
-  assert.deepEqual(r.lifeOf(t.id), { grunt: null, more: 0, doing: null, call: null, quiet_at: null, waits: false }, 'words alone are no call');
+  assert.deepEqual(r.lifeOf(t.id), { grunt: null, more: 0, doing: null, call: null, quiet_at: live.startedAt + QUIET_MS, started: live.startedAt, waits: false }, 'words alone are no call');
   // Renamed into place, so the stand-in never reads it half written.
   writeFileSync(join(root, 'grunt-line'), JSON.stringify({ ...use('b1', 'Bash', { command: 'draw' }), parent_tool_use_id: 'g1' }));
   renameSync(join(root, 'grunt-line'), join(root, 'talk'));

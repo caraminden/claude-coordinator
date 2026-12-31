@@ -2,7 +2,7 @@
 // member's own session only waits on Grunts or a long command. Which turns run and what they last called is in memory
 // (Runner.lifeOf); the only reads are the board's rows and, by id, their minions. No git, spend or cards, as readBoard has.
 import type { Store } from './db.ts';
-import type { Life } from './quiet.ts';
+import type { TurnLife } from './quiet.ts';
 
 export interface Pulse {
   /** The parts of the members a page can't see change by itself (state, seal, ship, notes): when it differs, the page reads the board again. */
@@ -10,11 +10,11 @@ export interface Pulse {
   /** The server's clock at the read: ages count from it, so neither a page's own clock nor an old pulse adds to a silence. */
   now: number;
   /** The members whose turn runs now, by board row. */
-  live: Record<number, Life & { waits: boolean }>;
+  live: Record<number, TurnLife>;
 }
 
 export interface PulseDeps {
-  life: (ticketId: number) => (Life & { waits: boolean }) | null;
+  life: (ticketId: number) => TurnLife | null;
   shipping: (ticketId: number) => boolean;
 }
 

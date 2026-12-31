@@ -31,6 +31,7 @@ Prefer a narrow matcher and the end of a turn over every call.
 | `retro-log.ts` | PostToolUse on Bash (inside `run.ts`), Stop, SubagentStop | Writes the retro log the other modes count into | counts |
 | `run.ts` | PostToolUse on Bash (and PostToolUseFailure on Bash), file tools, Read, Grep, Glob | Runs test-first, any-nudge, flail-brake (with batch-nudge), retro-log and seen.ts in one node process, in hooks.json's old order (#1296) | as each check |
 | `hook-input.ts` | none: not a hook | The types of the hook input and transcript lines the hooks read (#1799) | none |
+| `card-tools-down.ts` | none: not a hook | Whether the turn found the card tools out of reach, so `answer-check.ts` asks for no card (#3212; its twin in `src/` does it for `link-check.ts`) | none |
 | `seen.ts` (inside `run.ts`) | PostToolUse, Bash and Read | File lines already in context, unchanged, aren't printed again | rewrites the output |
 | `after-compact.sh` | SessionStart after a compaction | Puts back the branch, head, what it had read and its notes | reminds |
 

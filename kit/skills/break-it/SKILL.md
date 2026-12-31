@@ -11,14 +11,23 @@ a row on the one card at the end.
 
 ## The brief
 
-The method and the end state are here, so a brief opens with
-"Open `citadel:break-it` first" and gives only:
+The method and the end state are here, so whoever writes the brief brings only four things: the
+**area**, the **first families** to try (below), the **spend line** and what to **leave alone**. Several
+areas are several minions. Copy this and fill it in:
 
-- **The area**, and the person's words that asked for it. Several areas are several minions.
-- **The first families** to try (below), aimed at this area.
-- **The spend line.** None given: $25 in all. Hunting ends at about 70% of it; the rest pays for
-  review, shipping and the report.
-- **What to leave alone**: open minions on the same code, siblings' areas, live data.
+```markdown
+Open `citadel:break-it` first.
+**Goal:** try to break <area>, fix what you prove, leave one report.
+**Their words:** <who, date: "the ask">
+**Done when:** the skill's own Done when.
+**Already shipped on this:** yours to look up (the skill's first step).
+**First families:** <three to six, aimed at this area>
+**Leave alone:** <open minions on this code, siblings' areas>
+**Expected cost:** ~$<spend line>
+```
+
+No spend line given: $25. It covers everything, so **hunting ends at about 70% of it** and the rest pays
+for review, shipping and the report. Model and effort: as `citadel:briefing` says.
 
 ## Before the first try
 
@@ -60,8 +69,8 @@ Then combine families that held on their own.
    - **By design:** someone chose it. Quote them; it is not counted as a bug.
 3. Commit after each family. Looks and wording you would do differently are not breaks.
 
-**Stop hunting** when two whole families in a row give nothing new, or at the spend line, and say
-in the report which it was. Few or no bugs is a good result: don't pad the list.
+**Stop hunting** when two whole families in a row give nothing new, or when hunting's 70% of the
+spend line is used, and say in the report which it was. Few or no bugs is a good result: don't pad the list.
 
 ## Shipping the fixes
 
@@ -89,5 +98,5 @@ One file in the shared folder's `reports/`, named `break-<area>-<date>.md`, kept
 
 End with one card asking which handoffs to start, worst first. No handoffs and nothing to decide: no card.
 
-*Done when* every family has its rows, every fixed row has a test that was red first and is live, the
-cold reader's doubts are settled, and the report's totals match its table.
+*Done when* every family has its rows, every fixed row has a test that was red first and is live or waiting
+on its go card, the cold reader's doubts are settled, and the report's totals match its table.

@@ -97,8 +97,10 @@ function approvalOutcome(r) {
   return [`⌛ Expired, not run: ${r.reason}`];
 }
 
-/** How long a card's answer may take before the card opens again to be sent once more: the server settles a card once, and takes words alone once by their sendId. */
+/** How long a card's answer may take: past it an approval card opens again (the server settles it once), and a question card asks again, still shut. */
 const CARD_MS = 30_000;
+/** How often a question card asks before it opens again with a Retry, about 10 minutes in all: with no reply for that long, the answer may never have arrived. */
+const CARD_TRIES = 20;
 
 /**
  * A tool call that matches one of the project's approval rules, or that the tripwire stopped (then the
@@ -932,12 +934,13 @@ export function questionCard(ticketId, card, opts = {}) {
         // Past the page's wait the server may still be at it (a pick can start minions): asked again, the same sendId waits for the
         // first one's outcome and runs nothing twice (src/routes/answer-once.ts), so the card stays shut until there is one (#3187).
         const ask = async () => {
-          for (;;) {
+          for (let tries = 1; ; tries++) {
             try {
               return await api(`api/tickets/${ticketId}/answer`, { method: 'POST', body: { questionId: card.id, answers, sendId, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}) }, ms: CARD_MS });
             } catch (err) {
               if (!(/** @type {{ timedOut?: boolean }} */ (err).timedOut)) throw err;
               if (confirmed) return null; // its reply hung, but the chat already shows the card answered
+              if (tries >= CARD_TRIES) throw err;
               status.textContent = 'Your answer is still going through';
             }
           }

@@ -561,6 +561,7 @@ test('a pick still starting its minion: the same person sending it again gets it
     const events = (await s.call(`/api/tickets/${owner.id}/events?after=0`)).data as Ev[];
     assert.equal(events.filter((e) => e.kind === 'user_message' && JSON.parse(e.data).answer?.questionId === id).length, 1, 'answered once');
   } finally {
+    rmSync(join(s.data, 'projects'), { recursive: true, force: true }); // timing-ok: lets a pick still held end
     await s.stop();
     rmSync(root, { recursive: true, force: true }); // timing-ok: own temp dir
   }

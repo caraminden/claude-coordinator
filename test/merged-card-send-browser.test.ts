@@ -168,10 +168,13 @@ test('an answer slower than the page waits stays shut and says so, then opens ag
       return c.signal;
     };
     const cards = await import('/cards.js');
-    window.card = cards.questionCard(7, { id: 'slow', questions: [{ question: 'Start it?', options: [{ label: 'Start' }, { label: 'Not now' }] }] });
-    document.body.append(card);
-    card.querySelector('.opt[data-label="Start"]').click();
-    [...card.querySelectorAll('.row button')].find((b) => /^Send/.test(b.textContent)).click();
+    window.put = (id) => {
+      window.card = cards.questionCard(7, { id, questions: [{ question: 'Start it?', options: [{ label: 'Start' }, { label: 'Not now' }] }] });
+      document.body.append(card);
+      card.querySelector('.opt[data-label="Start"]').click();
+      [...card.querySelectorAll('.row button')].find((b) => /^Send/.test(b.textContent)).click();
+    };
+    put('slow');
   })()`);
   const shut = `card.classList.contains('answered') && card.querySelector('.opt').disabled`;
   const toasts = `document.querySelectorAll('.cui-toast').length`;
@@ -193,4 +196,13 @@ test('an answer slower than the page waits stays shut and says so, then opens ag
   await page.eval(`asks.at(-1).end(202, { id: 7, project_id: 1, kind: 'ticket', number: 7, title: 'Minion 7', status: 'idle', updated_at: 0, created_at: 0 })`);
   await waitFor(page, 'the retry done', `card.textContent.includes('Answered by')`);
   assert.equal(await page.eval(shut), true);
+  // With no reply at all for about 10 minutes it may never have arrived, so the card opens again.
+  await page.eval(`asks.length = 0, put('dead')`);
+  for (let n = 1; n <= 20; n++) {
+    await waitFor(page, `try ${n}`, `asks.length === ${n}`);
+    assert.equal(await page.eval(shut), true);
+    await page.eval('timeUp()');
+  }
+  await waitFor(page, 'the card open again', `!card.classList.contains('answered')`);
+  assert.equal(await page.eval('asks.length'), 20);
 });

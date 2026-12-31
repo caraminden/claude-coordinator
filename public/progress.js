@@ -906,10 +906,10 @@ function goTo(p, stages, to, at, kind, prep = false) {
   const here = st.some((t) => t.id === p.front);
   const moves = !!kind && (kind !== 'read' || !here);
   const built = st.findLastIndex((t) => t.kind === 'build' && !!p.reached?.includes(t.id));
-  const judging = here && built >= 0 ? st.find((t, i) => i > built && t.id === p.front && t.judged) : undefined;
+  const judging = here && built >= 0 ? st.slice(built + 1, st.findIndex((t) => t.id === p.front) + 1).findLast((t) => t.judged) : undefined;
   const last = moves && kind !== 'read' ? st.slice(0, r + 1).findLast((t) => isOpen(t) && t.kind === kind) : undefined;
   const after = kind === 'review' && built >= 0 && st.some((t, i) => i > built && isOpen(t) && t.kind === kind);
-  const back = last && judging ? judging : after && last && st.indexOf(last) < built ? undefined : last;
+  const back = last && judging && st.indexOf(last) < st.indexOf(judging) ? judging : after && last && st.indexOf(last) < built ? undefined : last;
   const next = moves ? st.findIndex((t, i) => i > r && isOpen(t) && t.kind === kind) : -1;
   const jumps = here && kind !== 'build' && !(after && !prep) && st.slice(r + 1, next).some((t) => isOpen(t) && (t.kind === 'build' || t.kind === 'review'));
   const front = back ?? (next >= 0 && !jumps ? st[next] : undefined) ?? (here ? undefined : (st.slice(0, r + 1).findLast(isOpen) ?? st.find(isOpen)));

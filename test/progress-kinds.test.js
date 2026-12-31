@@ -504,6 +504,15 @@ test('only a reviewer, never the review skill alone, ends the builds before a re
   assert.equal(e.bar(), 'ccip');
   e.plan([{ n: 2, status: 'doing' }]);
   assert.equal(e.bar(), 'ciip', 'A was not named');
+  const f = chat([['build', 'A'], ['review', 'R'], ['test', 'T'], ['build', 'B'], ['ship']]);
+  f.edit();
+  f.inGrunt(f.grunt({ subagent_type: 'citadel:reviewer' }));
+  f.test();
+  assert.deepEqual([f.bar(), stepName(f.p, true)], ['ccipp', 'T']);
+  f.edit();
+  assert.deepEqual([f.bar(), stepName(f.p, true)], ['ciipp', 'R'], 'a fix after the re-test is still the review');
+  f.test();
+  assert.deepEqual([f.bar(), stepName(f.p, true)], ['ccipp', 'T']);
 });
 
 test('builds a reviewer ends split their time by the guesses (#3171)', () => {

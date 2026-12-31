@@ -3,7 +3,7 @@
 // With `profile` on (the live server, #609), a CPU sampler runs all along at one sample per 10 ms, and each
 // stall's line names the code that ran during it, as its commonest stacks:
 //   The event loop was held for 1.2 s: ... Running: 70% listTickets (src/db.ts:1201) < handler (src/routes/projects.ts:411); 20% (garbage collector)
-import { readdir, readFile, readlink } from 'node:fs/promises';
+import { readdir, readFile, readlink, realpath } from 'node:fs/promises';
 import { Session } from 'node:inspector/promises';
 import { basename } from 'node:path';
 import { Worker } from 'node:worker_threads';
@@ -292,6 +292,8 @@ export function stallCause(a: Reading, b: Reading, wallMs: number): { cause: Cau
  */
 export async function openersOf(files: string[]): Promise<string[]> {
   const out: string[] = [];
+  // /proc names the real file, which a database on another drive is only linked to (src/db-home.ts).
+  files = await Promise.all(files.map((f) => realpath(f).catch(() => f)));
   for (const pid of await readdir('/proc').catch(() => [] as string[])) {
     if (!/^\d+$/.test(pid) || Number(pid) === process.pid) continue;
     for (const fd of await readdir(`/proc/${pid}/fd`).catch(() => [] as string[])) {

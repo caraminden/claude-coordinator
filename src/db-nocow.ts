@@ -4,7 +4,7 @@
 // before the Store opens the file, and does nothing on later starts (the file has C) or where the filesystem
 // has no such attribute. Any failure leaves the old file where it was, and the server starts on it as before.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { closeSync, existsSync, fsyncSync, linkSync, openSync, readdirSync, readlinkSync, renameSync, statfsSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, linkSync, lstatSync, openSync, readdirSync, readlinkSync, renameSync, statfsSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
@@ -61,6 +61,9 @@ export const hostOps: NoCowOps = {
   },
 };
 
+/** The note for a database that is a link (src/db-home.ts): nothing to do, at every start. */
+export const ON_ANOTHER_DRIVE = 'a link to another drive';
+
 export type NoCowResult = { moved: boolean; note: string };
 
 const quote = (s: string) => `'${s.replaceAll("'", "''")}'`;
@@ -114,6 +117,8 @@ function move(db: string, ops: NoCowOps, now: Date, budgetMs: number): NoCowResu
   const tmp = `${db}.nocow-tmp`;
   const failed = `${db}.nocow-failed`;
   const skip = (note: string): NoCowResult => ({ moved: false, note });
+  // The rename at the end would put a file here in place of the link, and leave the real database behind.
+  if (lstatSync(db, { throwIfNoEntry: false })?.isSymbolicLink()) return skip(ON_ANOTHER_DRIVE);
   if (!existsSync(db)) return skip('no database yet');
   const has = ops.noCow(db);
   if (has === null) return skip('this filesystem has no file attributes');

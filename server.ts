@@ -256,7 +256,8 @@ import { writeOffThread } from './src/db-writer.ts';
 import { busySource, settled } from './src/settled.ts';
 import { soon } from './src/soon.ts';
 import { readScope } from './src/read-scope.ts';
-import { moveToNoCow } from './src/db-nocow.ts';
+import { databaseFolder, missingDatabase } from './src/db-home.ts';
+import { moveToNoCow, ON_ANOTHER_DRIVE } from './src/db-nocow.ts';
 import { Presence } from './src/presence.ts';
 import { COMMAND_MS } from './src/exec.ts';
 
@@ -282,6 +283,13 @@ const LOCAL_HOST = HOST === '0.0.0.0' || HOST === '::' ? '127.0.0.1' : HOST;
 // warms its slowest caches read-only (src/warm-up.ts, #2119) and waits for the old one to let go before it does anything
 // else. Null in a server started any other way, which warms nothing here.
 let warmed = null as Awaited<ReturnType<typeof warmUp>>;
+// Before anything opens a database, a handover's warm-up included: never an empty one in place of one on a missing drive (#3186).
+const missing = missingDatabase(DATA_DIR);
+databaseFolder(DATA_DIR); // looked up now, for the turns' guards later
+if (missing) {
+  console.error(missing);
+  process.exit(1);
+}
 const handover = await standby(SCHEMA_VERSION, process.env, 4, async () => (warmed = await warmUp(join(DATA_DIR, 'coordinator.db'))));
 // The environment as this server got it, for the next one's handover: secrets and systemd's variables leave process.env below.
 const bootEnv = { ...process.env };
@@ -424,7 +432,7 @@ if (config.noCowDb || (!BOOT_CHECK && DATA_DIR === DEFAULT_DATA_DIR)) {
   // events.db too (#1169): before the move below fills it, it is the empty file the last release made.
   for (const file of ['coordinator.db', 'events.db']) {
     const { moved, note } = moveToNoCow(join(DATA_DIR, file));
-    if (note !== 'already no-COW' && note !== 'no database yet') (moved ? console.log : console.warn)(`${file}: ${note}`);
+    if (note !== 'already no-COW' && note !== 'no database yet' && note !== ON_ANOTHER_DRIVE) (moved ? console.log : console.warn)(`${file}: ${note}`);
   }
 }
 const BOOT_AT = Date.now();

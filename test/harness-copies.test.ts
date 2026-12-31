@@ -27,6 +27,8 @@ const FAMILIES: Record<string, { use: string; copy: (line: string) => boolean; p
 const KEPT: Record<string, Record<string, number>> = {
   'fake executable': {
     'test/apk-machine.test.ts': 1,
+    // A systemctl whose restart runs a unit's ExecStartPre, and a cmp that finds a difference: neither is a claude (#3186).
+    'test/move-databases.test.ts': 2,
     // A wsl.exe that answers in UTF-16 (#3175).
     'test/worker-install-distro.test.ts': 1,
     'test/apk-release.test.ts': 1,

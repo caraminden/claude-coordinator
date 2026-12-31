@@ -29,6 +29,7 @@
 import { existsSync, globSync, opendirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { databaseFolder, livePath } from './db-home.ts';
 import { hard, ownChildren, ownPids, savesNote, SOLE, under, type TripwireConfig, type Verdict, type Word } from './tripwire-base.ts';
 import { gitHabitReason, noteLink, sharedRepoFile, sharedRepoReason, sideTreeReason, writeSaves, type RepoNotes, type Save } from './tripwire-git.ts';
 
@@ -47,7 +48,8 @@ function hasDeployScript(cfg: TripwireConfig): boolean {
 }
 
 /** Why a write to this absolute path is blocked, or null. */
-function writeReason(p: string, cfg: TripwireConfig): string | null {
+function writeReason(at: string, cfg: TripwireConfig): string | null {
+  const p = livePath(at, cfg.data);
   const configDir = join(cfg.home, '.config');
   if (cfg.copies && under(p, cfg.copies)) return null;
   if (cfg.turnDir && under(p, cfg.turnDir)) return `${cfg.turnDir} is this turn's own folder: its pinned tripwire and the config its hooks read. Nothing in a turn changes it.`;
@@ -441,7 +443,8 @@ function searchRoots(args: Word[]): Word[] {
 const LIVE_DB = ['coordinator.db', 'coordinator.db-wal', 'coordinator.db-shm', 'coordinator.db-journal', 'state.db', 'state.db-wal', 'state.db-shm', 'state.db-journal', 'events.db', 'events.db-wal', 'events.db-shm', 'events.db-journal']; // the chat log, in its own file since #1169
 
 /** Whether a person may approve this write once, rather than it being a hard block. */
-function askable(p: string, cmd: string, cfg: TripwireConfig): boolean {
+function askable(at: string, cmd: string, cfg: TripwireConfig): boolean {
+  const p = livePath(at, cfg.data);
   const configDir = join(cfg.home, '.config');
   // Copying a unit into the folder can ask; deleting the folder itself, or touching the app's own units, can't.
   if ([join(configDir, 'systemd/user'), join(configDir, 'containers/systemd')].some((u) => under(p, u) && (p !== u || !REMOVERS.has(cmd)))) return !APP_UNITS.test(basename(p));
@@ -1028,7 +1031,7 @@ function globRe(part: string): RegExp {
 /** The folders whose writes are blocked, or that rm and mv mustn't take with them. */
 function protectedRoots(cfg: TripwireConfig): string[] {
   const configDir = join(cfg.home, '.config');
-  return [cfg.checkout, cfg.data, join(configDir, 'claude-coordinator'), join(configDir, 'systemd/user'), join(configDir, 'containers/systemd'), join(cfg.home, '.ssh')];
+  return [cfg.checkout, cfg.data, databaseFolder(cfg.data) ?? cfg.data, join(configDir, 'claude-coordinator'), join(configDir, 'systemd/user'), join(configDir, 'containers/systemd'), join(cfg.home, '.ssh')];
 }
 
 /** For a path with a glob in it: the protected folders, or paths in them, it could match (`~/.local/*\/claude-coordinator/state.db`). */
@@ -1191,7 +1194,7 @@ function blindReason(w: Word, st: State, cfg: TripwireConfig, name: string): Ver
   const here = !st.cwd || (dots && (REMOVERS.has(name) || name === 'find' || name === 'truncate')) ? [] : dots ? cwds(st).flatMap((d) => [d, dirname(d)]) : cwds(st);
   const dirs = cut >= 0 ? pathsOf({ text: lit.slice(0, cut) || '/', unknown: false }, st, cfg) : lit || oneName ? here : [];
   const unknowns = [...new Set([...tmpl.matchAll(/\0([A-Za-z_]\w*)?\0/g)].map((m) => (m[1] ? varShown(m[1]) : '$(…)')))].join(' and ');
-  if (!dirs.length || dirs.some((d) => under(cfg.data, d))) {
+  if (!dirs.length || dirs.some((d) => under(cfg.data, d) || under(databaseFolder(cfg.data) ?? cfg.data, d))) {
     // #1030: lead with what passes. Shell variables don't carry between Bash calls, so one set in an earlier call is empty here.
     return hard(
       `${shown(w)}: the tripwire can't tell what ${unknowns} holds, so this could reach ${cfg.data}, the live data dir (the database, its backups and every scheme's folders). Write the path out (\`$TMPDIR/x\`: the tripwire knows $TMPDIR), or bind it first in this same command: \`f=$TMPDIR/x\` or \`for f in a b\` (a variable from an earlier call is empty here, and one from $(…), read or a sourced file can't be followed).${/db\b|sqlite/i.test(w.text) || /^(cp|rsync|sqlite3)$/.test(name) ? ` ${SCRATCH}` : ''}`,
@@ -1268,7 +1271,9 @@ function sqliteReason(args: Word[], st: State, cfg: TripwireConfig): string | nu
   // The turn's own scheme folder (its worktrees, TMPDIRs) holds the scheme's own databases, not the live
   // ones (#468 S01-5); where a symlink or glob there leads still counts.
   const own = join(cfg.data, 'projects', String(cfg.project));
-  const p = pathsOf(file, st, cfg).find((x) => under(x, cfg.data) && !under(x, own) && !(cfg.copies && under(x, cfg.copies)));
+  const p = pathsOf(file, st, cfg)
+    .map((x) => livePath(x, cfg.data))
+    .find((x) => under(x, cfg.data) && !under(x, own) && !(cfg.copies && under(x, cfg.copies)));
   if (!p) return null;
   const readonly = a.some((t) => t === '-readonly' || t === '--readonly' || t.includes('mode=ro'));
   if (/^state\b/.test(basename(p)) && !readonly) return `${basename(p)} holds every minion's Claude session. Open it with \`sqlite3 -readonly\`.`;

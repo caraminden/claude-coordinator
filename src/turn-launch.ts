@@ -22,6 +22,7 @@ import { GLOBAL_OWNER } from './properties.ts';
 import { claudeConfigDir, projectSlug } from './sessions.ts';
 import { isTaskmasterOwn } from './memory-files.ts';
 import type { TripwireConfig } from './tripwire.ts';
+import { databaseFolder } from './db-home.ts';
 import { COPIES } from './tripwire-base.ts';
 import { hookRunMatchers, type HookRunConfig } from './hook-run.ts';
 import type { ReadPlaces } from './taskmaster-reads.ts';
@@ -526,7 +527,8 @@ export function credentialDenies(home: string, claudeConfig: string, dataDir: st
   // resolve (#485). The tripwire guards ~/.ssh, ~/.config/claude-coordinator, ~/.config/citadel-claude and
   // podman's storage and socket (#213) for every tool. If Claude Code's sandbox is ever turned on for
   // turns, those folders go in its filesystem denyRead list.
-  const files = [join(home, '.claude/.credentials.json'), join(claudeConfig, '.credentials.json'), join(home, '.config/gh/hosts.yml'), join(dataDir, 'state.db*'), join(dataDir, 'backups/state-*'), join(dataDir, 'vapid.json')];
+  const dbs = databaseFolder(dataDir);
+  const files = [join(home, '.claude/.credentials.json'), join(claudeConfig, '.credentials.json'), join(home, '.config/gh/hosts.yml'), join(dataDir, 'state.db*'), join(dataDir, 'backups/state-*'), join(dataDir, 'vapid.json'), ...(dbs ? [join(dbs, 'state.db*')] : [])];
   // `//` makes the path absolute.
   return [...new Set(files)].map((f) => `Read(/${f})`);
 }

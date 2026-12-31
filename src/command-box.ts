@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { databaseFolder } from './db-home.ts';
 import type { HookResult } from './pre-tool-hook.ts';
 import { askRules, onlyCaution } from './scratch.ts';
 import type { ReadPlaces } from './taskmaster-reads.ts';
@@ -58,6 +59,7 @@ const search = (dirs: string[]) => ['find', '-H', ...dirs, ...'( -name node_modu
 export function commandBox(f: BoxFolders): CommandBox {
   const home = (p: string) => join(homedir(), p);
   const read = [...new Set(f.reads.dirs)];
+  const dbs = databaseFolder(f.data);
   const roots = read.filter((d) => !read.some((o) => o !== d && under(d, o)));
   return {
     landlock: 9,
@@ -65,7 +67,7 @@ export function commandBox(f: BoxFolders): CommandBox {
     read,
     roots,
     search: search(roots),
-    closed: [...f.reads.closed, ...CLOSED.map((n) => join(f.data, n))],
+    closed: [...f.reads.closed, ...CLOSED.map((n) => join(f.data, n)), ...(dbs ? [dbs] : [])],
     write: [...new Set([...f.own, f.tmp].filter((d): d is string => !!d))],
     repo: f.repo,
     sessions: f.sessions,

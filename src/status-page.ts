@@ -6,6 +6,7 @@ import { median } from './stats.ts';
 import { statfs } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { cores as hostCores, hostText, loadavg, MEMINFO } from './host-signals.ts';
+import { databaseFolder } from './db-home.ts';
 import type { Store, HostSample, ReleaseRow, ContraptionRow } from './db.ts';
 import { SLOW_KEEP, type SlowMoment } from './db/slow-moments.ts';
 import type { CiView } from './ci-health.ts';
@@ -267,8 +268,15 @@ export class StatusPage {
       const disk = await (
         this.deps.disk ??
         (async (dir) => {
-          const s = await statfs(dir);
-          return { total: s.blocks * s.bsize, free: s.bavail * s.bsize };
+          // The fuller of the two drives when the databases are on another one (src/db-home.ts): either one full stops the saves.
+          const read = async (d: string) => {
+            const s = await statfs(d);
+            return { total: s.blocks * s.bsize, free: s.bavail * s.bsize };
+          };
+          const main = await read(dir);
+          const dbs = databaseFolder(dir);
+          const other = dbs ? await read(dbs).catch(() => main) : main;
+          return other.free / other.total < main.free / main.total ? other : main;
         })
       )(this.deps.dataDir);
       const psi = await pressure.read();

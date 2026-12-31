@@ -58,10 +58,14 @@
  "src/credentials.ts": {
   "sealKey": ["proc",1,"hkdfSync crypto, no I/O; constructors at boot"]
  },
+ "src/db-home.ts": {
+  "leadsTo": ["boot",1,"databaseFolder looks once a process and keeps the answer: the server at its start (server.ts, beside missingDatabase)"],
+  "missingDatabase": ["boot",1,"server.ts, at the start, before a database opens"]
+ },
  "src/db-nocow.ts": {
   "hostOps": ["boot",6,"moveToNoCow, once at boot before database opens (server.ts:308)"],
   "fsyncPath": ["boot",3,"moveToNoCow, once at boot before database opens"],
-  "move": ["boot",19,"moveToNoCow, once at boot before database opens"],
+  "move": ["boot",20,"moveToNoCow, once at boot before database opens"],
   "dropTmp": ["boot",2,"moveToNoCow, once at boot before database opens"],
   "walNoCow": ["boot",2,"moveToNoCow, once at boot before database opens"]
  },

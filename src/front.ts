@@ -104,6 +104,21 @@ const READER_ASKS = 4;
 const MAIN_READS = 2;
 /** How long a page (its URL) a reader died on is remembered: asked again by a reload, it is still what may be killing them. */
 const KILLER_MS = 60_000;
+/** n: 2 once a page is what kills readers. alone: a reader has died with only that page to answer. */
+type Deaths = { n: number; alone: boolean; at: number };
+/**
+ * What a reader's death says of the pages it had open. One kills them when two have died on it and it was alone on either:
+ * the other can have had any read beside it, such as the server's own look at Status every second (#3177). Beside others
+ * both times, it may be one of them, so it is asked once more, alone.
+ */
+export const onDeath = (open: string[], before: (url: string) => Deaths | undefined): [string, Deaths][] => {
+  const pages = [...new Set(open)];
+  return pages.map((url) => {
+    const was = before(url);
+    const alone = pages.length === 1 || !!was?.alone;
+    return [url, { n: was && alone ? 2 : 1, alone, at: Date.now() }];
+  });
+};
 /** How often the front thread records the page reads the main thread answered (reader-fallback); at a stop too. */
 const FALLBACK_NOTE_MS = 15 * 60_000;
 
@@ -544,10 +559,11 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
       started_up();
       const left = [...r.open.values()];
       r.open.clear();
-      // One that died: another reader is asked, but a page two have died on, the last with only that to answer, is what kills
-      // them: refused, since asked again it would kill more, and in the main thread it would take the server down. One
-      // replaced: the read it was stuck on is asked again by the page, the rest of another reader here.
-      if (!r.ended) for (const { a } of left) died.set(a.req.url ?? '', { n: left.length === 1 && deaths(a) ? 2 : 1, at: Date.now() });
+      // One that died: another reader is asked, but a page that kills them (onDeath) is refused, since asked again it would
+      // kill more, and in the main thread it would take the server down. One replaced: the read it was stuck on is asked
+      // again by the page, the rest of another reader here.
+      const urls = left.map(({ a }) => a.req.url ?? '');
+      if (!r.ended) for (const [url, d] of onDeath(urls, recent)) died.set(url, d);
       else if (left.length) settle(left[0].a, () => busy(left[0].a.res));
       if (stopping) {
         for (const a of asks) give(a);
@@ -633,12 +649,13 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
       settle(a, () => pass(a.req, a.res, over));
     }
   };
-  // Readers that died on each page: 2 once one had only that to answer, so the page is what kills them.
-  const died = new Map<string, { n: number; at: number }>();
-  const deaths = (a: Ask) => {
-    const d = died.get(a.req.url ?? '');
-    return d && Date.now() - d.at < KILLER_MS ? d.n : 0;
+  // The pages readers died on.
+  const died = new Map<string, Deaths>();
+  const recent = (url: string) => {
+    const d = died.get(url);
+    return d && Date.now() - d.at < KILLER_MS ? d : undefined;
   };
+  const deaths = (a: Ask) => recent(a.req.url ?? '')?.n ?? 0;
   // Never the main thread's: a page a reader died on, whatever its query (a chat's catch-up asks for newer events each time).
   const suspect = (a: Ask) => {
     const page = (url?: string) => (url ?? '').split('?')[0];

@@ -15,7 +15,7 @@ import { cleanSample } from '../src/ci-load.ts';
 import { lastRead } from '../src/ci-tools-repo.ts';
 import { Store } from '../src/db.ts';
 import { homeVisitKey } from '../src/db-keys.ts';
-import { READER_PATHS, READER_ROUTES } from '../src/front.ts';
+import { onDeath, READER_PATHS, READER_ROUTES } from '../src/front.ts';
 import { personTz } from '../src/machine-notices.ts';
 import { SHELL_OFF_FILE } from '../src/shell.ts';
 import { mainOnly, readerRoutes } from '../src/reader.ts';
@@ -420,6 +420,26 @@ test('a reader never sees half of one main step: two writes in one run of the ma
     const t = await title();
     return t.reader && t.title === 'whole';
   });
+});
+
+test('a page is refused once two readers died on it and it was alone on either; one only ever beside others is not (#3177)', () => {
+  /** Readers dying one after another, each with these pages open: the pages then refused. */
+  const refused = (...readers: string[][]) => {
+    const died = new Map<string, ReturnType<typeof onDeath>[number][1]>();
+    for (const open of readers) for (const [url, d] of onDeath(open, (u) => died.get(u))) died.set(url, d);
+    return [...died].filter(([, d]) => d.n > 1).map(([url]) => url);
+  };
+  assert.deepEqual(refused(['bad']), []);
+  assert.deepEqual(refused(['bad', 'bad']), [], 'two people on it, one reader dead');
+  assert.deepEqual(refused(['bad'], ['bad', 'status']), ['bad']);
+  assert.deepEqual(refused(['bad', 'status'], ['bad']), ['bad']);
+  assert.deepEqual(refused(['bad', 'bad'], ['bad', 'bad']), ['bad']);
+  // Either could be it: nobody is refused until one dies alone.
+  assert.deepEqual(refused(['bad', 'status'], ['bad', 'status']), []);
+  assert.deepEqual(refused(['bad', 'status'], ['worse', 'status']), [], 'two pages that kill, and one beside both');
+  assert.deepEqual(refused(['bad', 'status'], ['bad', 'status'], ['bad']), ['bad']);
+  // Refused stays refused: a reader that had it too dies a moment later.
+  assert.deepEqual(refused(['bad'], ['bad'], ['bad', 'status']), ['bad']);
 });
 
 test("a reader that dies mid-request is replaced, and its request is another reader's; one two have died on is refused for good (#3081)", { timeout: 60_000 }, async () => {

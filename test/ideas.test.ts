@@ -318,14 +318,13 @@ test("a sync reads the scheme's Send messages once, however many untitled pages 
     store.addEvent(t.id, 'user_message', { author: 'Josh', text: 'Picks on "X":\n- A1 One: Go', comment: { path: join(shared, 'mockups', page), about: 'X' } });
     store.writeArtifactData(p.id, join(shared, 'mockups', page), [{ key: 'db/ideas', value: '{}' }], 'Josh');
   }
-  const db = (store.ideas as unknown as { db: { prepare: (s: string) => { all: (...a: unknown[]) => unknown } } }).db;
-  const real = db.prepare.bind(db);
+  const real = store.db.prepare.bind(store.db); // the ledger's own connection
   const from: unknown[] = []; // the event id each read of the messages starts after
-  db.prepare = (sql: string) => {
+  store.db.prepare = (sql: string) => {
     const st = real(sql);
     if (!sql.includes('Picks on')) return st;
     const all = st.all.bind(st);
-    st.all = (...a: unknown[]) => {
+    st.all = (...a: Parameters<typeof all>) => {
       from.push(a[0]);
       return all(...a);
     };

@@ -67,8 +67,7 @@ import type { ServerTool } from './server-tools.ts';
 import { fallbacks } from './fallbacks.ts';
 import { ensureSupervisor, handTurn, supervisorSpec, type SupervisorSpec } from './supervisor-client.ts';
 import { awayLine, awayResume, nextMark } from './machine-away.ts';
-import { stuckOn } from './machine-start.ts';
-import { type AwayEnd, machineFollows, MachineTurn, placedAt } from './machine-turn.ts';
+import { type AwayEnd, machineFollows, MachineTurn, placedAt, unbegunNote } from './machine-turn.ts';
 import { lackedNote, type Met, metWhere, ownNeeds, perigeeLack, type RunnerNeeds, setOwnNeeds, setWaivedNeeds, waivedNeeds } from './machine-needs.ts';
 import { hostReach, writesLine } from './host-reach.ts';
 import type { Block, MachineHost, MachinePools } from './machine-pools.ts';
@@ -3690,10 +3689,8 @@ export class Runner {
     const status: 'idle' | 'error' = cleared || unreached || out.kind === 'stopped' || out.kind === 'paused' || out.kind === 'away' || out.kind === 'needs' || out.kind === 'full' || out.kind === 'stuck' || out.kind === 'card' || out.kind === 'refused' ? 'idle' : 'error';
     if (out.kind === 'refused') this.refusedTurn(ticketId, out.reason!);
     if (out.kind === 'needs') this.lackedAtStart(ticketId, live, missedNeeds(exit));
-    if (out.kind === 'full') this.emit(ticketId, 'note', { text: `${live.machine?.name ?? 'Its computer'} had no room for this turn after all, so it is back in line. No Claude ran.` });
-    if (out.kind === 'stuck') this.emit(ticketId, 'note', { text: `${live.machine?.name ?? 'Its computer'} didn't start this turn: it got stuck ${stuckOn(exit!.stuck)}. No Claude ran, so the turn starts again elsewhere.` });
-    const unbegun = out.kind === 'needs' || out.kind === 'full' || out.kind === 'stuck';
-    if (out.kind === 'paused' || out.kind === 'away' || unbegun) this.waitOutPause(ticketId, turn!, out.retry!, out.kind === 'away' ? exit!.away : undefined, unbegun);
+    if (out.kind === 'full' || out.kind === 'stuck') this.emit(ticketId, 'note', { text: unbegunNote(live.machine?.name, exit?.stuck) });
+    if (out.kind === 'paused' || out.kind === 'away' || out.kind === 'needs' || out.kind === 'full' || out.kind === 'stuck') this.waitOutPause(ticketId, turn!, out.retry!, out.kind === 'away' ? exit!.away : undefined, out.kind !== 'paused' && out.kind !== 'away');
     if (status === 'error') {
       out = this.endFailed(ticketId, live, turn, end, out, hideSecrets(stderr.slice(-10).join('\n'), secrets), code);
       const said = out.killed && !exit ? this.store.eventsOfKinds(ticketId, ['note', 'error']).findLast((e) => JSON.parse(e.data).text?.startsWith(out.killed)) : undefined;

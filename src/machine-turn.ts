@@ -14,7 +14,7 @@ import { appendFile, readFile, rename, stat, utimes, writeFile } from 'node:fs/p
 import type { ServerResponse } from 'node:http';
 import { basename, dirname, isAbsolute, join, normalize } from 'node:path';
 import type { Clear } from './machine-away.ts';
-import { machineStarts, startOver, startPlaced, startSaid, stepOf, stuckStart } from './machine-start.ts';
+import { machineStarts, startOver, startPlaced, startSaid, stepOf, stuckOn, stuckStart } from './machine-start.ts';
 import { type Has, needKind } from './machine-needs.ts';
 import { syncDir, syncScript, type TurnState } from './machine-sync.ts';
 import type { ProcCheck } from './quiet.ts';
@@ -216,6 +216,9 @@ const APPENDED = ['stream.jsonl', 'stderr.log'];
 /** Small files the agent sends whole when they change. exit.json is put last, after the stream it ends; host-writes.json (T8) and cpu.json (Plot 13 S4: the turn tree's CPU, src/turn-cpu.ts) before it. */
 const WHOLE = ['pid.json', 'steer.sent', 'host-writes.json', 'cpu.json', 'exit.json'];
 const SIGNALS = /^SIG(INT|TERM|KILL)$/;
+
+/** What the chat says when a machine had no room for the turn it took, or (`stuck`) never got it started. */
+export const unbegunNote = (name = 'Its computer', stuck?: string) => (stuck ? `${name} didn't start this turn: it got stuck ${stuckOn(stuck)}. No Claude ran, so the turn starts again elsewhere.` : `${name} had no room for this turn after all, so it is back in line. No Claude ran.`);
 
 /** The folder's `machine` file, or null: not a machine turn (or its folder is gone). */
 export function placedAt(dir: string): Placed | null {

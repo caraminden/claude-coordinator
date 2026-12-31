@@ -96,11 +96,11 @@ export function readTurn(transcript: string, promptId?: string): Turn {
   if (start < 0) start = entries.findLastIndex(isPrompt);
   const turn: Turn = { toolCalls: [], finalText: '', steered: false };
   if (start >= 0) turn.prompt = textOf(entries[start]?.message?.content);
-  // A Grunt's or background command's notice opens a prompt of its own in the turn that started it, so that turn's hand-off counts (#3016).
+  // A Grunt's or background command's notice opens a prompt of its own in the turn that started it, so that turn's hand-off (#3016) and its failed try at a card (#3212) count.
   let from = start;
   while (from > 0 && isNotification(textOf(entries[from]?.message?.content))) from = entries.slice(0, from).findLastIndex(isPrompt);
   if (wentThrough(entries.slice(Math.max(from, 0) + 1))) turn.handedOff = true;
-  if (cardToolsDown(entries.slice(Math.max(start, 0) + 1))) turn.cardsDown = true;
+  if (cardToolsDown(entries.slice(Math.max(from, 0) + 1))) turn.cardsDown = true;
   let waiting = 0;
   const requestCalls = new Set<string>();
   for (const e of entries.slice(Math.max(start, 0) + 1)) {

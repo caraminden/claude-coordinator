@@ -116,8 +116,8 @@ const OFFER = /(?<!(\b(it|they|he|she|will|'ll|would|and)\s))\b((just )?say (the
 const QUOTED = /"[^"\n]*"|“[^”\n]*”/g;
 const CARD_TOOLS = /^mcp__[a-z-]+__(ask_question|ask_steps|propose_plan|propose_machine_notes|propose_machine_lend|propose_setting|propose_host_tool|propose_memory|make_release_key)$/;
 
-/** This turn's transcript lines, those after its last real prompt; null if the transcript can't be read. */
-function turnEntries(transcript?: string) {
+/** This turn's transcript lines, those after its last real prompt; null if the transcript can't be read. `acrossNotices`: a Grunt's or background job's finish notice starts no new turn. */
+function turnEntries(transcript?: string, acrossNotices = false) {
   if (!transcript) return null;
   try {
     let turn = [];
@@ -125,7 +125,7 @@ function turnEntries(transcript?: string) {
       if (!l) continue;
       const e = JSON.parse(l);
       const content = e.message?.content;
-      if (e.type === 'user' && !e.isMeta && !(Array.isArray(content) && content.some((c: ContentBlock | null) => c?.type === 'tool_result'))) turn = [];
+      if (e.type === 'user' && !e.isMeta && !(Array.isArray(content) && content.some((c: ContentBlock | null) => c?.type === 'tool_result')) && !(acrossNotices && NOTICE.test(typeof content === 'string' ? content : String(content?.[0]?.text ?? '')))) turn = [];
       else turn.push(e);
     }
     return turn;
@@ -134,11 +134,15 @@ function turnEntries(transcript?: string) {
   }
 }
 
+const NOTICE = /^\s*<task-notification>/;
+/** Whether the turn found the card tools out of reach (#3212). */
+const cardsDown = (transcript?: string): boolean => cardToolsDown(turnEntries(transcript, true) ?? []);
+
 /** Whether this turn called a card tool, or found them out of reach (#3212); null if the transcript can't be read. */
 function postedCard(transcript?: string): boolean | null {
   const turn = turnEntries(transcript);
   if (!turn) return null;
-  return turn.some((e) => e.type === 'assistant' && Array.isArray(e.message?.content) && e.message.content.some((c: ContentBlock | null) => c?.type === 'tool_use' && CARD_TOOLS.test(String(c.name)))) || cardToolsDown(turn);
+  return turn.some((e) => e.type === 'assistant' && Array.isArray(e.message?.content) && e.message.content.some((c: ContentBlock | null) => c?.type === 'tool_use' && CARD_TOOLS.test(String(c.name)))) || cardsDown(transcript);
 }
 
 /** The sentence in the reply's last two paragraphs that asks a choice, when no card, link to one or reply button answers it; else null. */
@@ -280,7 +284,7 @@ export async function check(input: { stop_hook_active?: boolean; last_assistant_
   const stale = refs?.settled ? staleCards(reply, refs.settled) : [];
   const rolled = await handRolledPages(reply, cfg);
   const docs = new Set([...(refs?.cards ?? []), ...(refs?.settled ?? [])].flatMap((c) => (c.doc ? [c.doc] : [])));
-  const choices = refs?.cards && !cardToolsDown(turnEntries(input.transcript_path) ?? []) ? await cardlessChoices(reply, cfg, docs) : [];
+  const choices = refs?.cards && !cardsDown(input.transcript_path) ? await cardlessChoices(reply, cfg, docs) : [];
   const asked = proseChoice(reply, status, input.transcript_path);
   const waiting = !(Array.isArray(status?.replies) && status.replies.length) && postedCard(input.transcript_path) === false ? waitingNoCard(reply) : null;
   const closing = closingClaim(reply, status, input.transcript_path, refs ? (refs.self ?? null) : undefined);

@@ -10,7 +10,8 @@ type Entry = { isSidechain?: boolean; message?: { content?: unknown } } | null;
 const CITADEL = /^mcp__(?:thread|coordinator)__/;
 const CARD = /(?:ask_question|ask_steps|propose_[a-z_]+)/;
 // Anchored: a content refusal may quote any of these further in.
-const NO_CONNECTION = /^(?:<tool_use_error>)?(?:Error: )?(?:ECONN[A-Z]+\b|MCP server "[^"]*" is not connected|No such tool available: mcp__)/;
+const NO_CONNECTION = /^(?:<tool_use_error>)?(?:Error: )?(?:ECONN[A-Z]+\b|fetch failed|MCP server "[^"]*" is not connected)/;
+const GONE = /^(?:<tool_use_error>)?(?:Error: )?No such tool available: mcp__/;
 
 const blocks = (content: unknown): Block[] => (Array.isArray(content) ? content.filter((b) => b && typeof b === 'object') : []);
 
@@ -18,6 +19,7 @@ const blocks = (content: unknown): Block[] => (Array.isArray(content) ? content.
 export function cardToolsDown(entries: Entry[]): boolean {
   const calls = new Map<string, Block>();
   let down = false;
+  let answered = false;
   for (const e of entries) {
     if (e?.isSidechain) continue;
     for (const b of blocks(e?.message?.content)) {
@@ -28,13 +30,19 @@ export function cardToolsDown(entries: Entry[]): boolean {
       const parts = blocks(b.content);
       const text = typeof b.content === 'string' ? b.content : parts.map((p) => String(p.text ?? '')).join('');
       if (CITADEL.test(name)) {
-        if (!(b.is_error && NO_CONNECTION.test(text))) down = false;
-        else if (CARD.test(name)) down = true;
+        const gone = GONE.test(text);
+        if (!b.is_error || !(gone || NO_CONNECTION.test(text))) {
+          down = false;
+          answered = true;
+        } else if (CARD.test(name) && !(gone && answered)) down = true;
       } else if (name === 'ToolSearch') {
         const query = String(call?.input?.query ?? '');
         if (parts.some((p) => CITADEL.test(String(p.tool_name ?? '')))) down = false;
-        // Gone: a search by full name finds nothing, or Claude Code names Citadel's server among those that failed to connect.
-        else if (CARD.test(query) && text.startsWith('No matching deferred tools') && (/mcp__(?:thread|coordinator)__/.test(query) || /failed to connect.*\b(?:thread|coordinator) \(/.test(text))) down = true;
+        else if (CARD.test(query) && text.startsWith('No matching deferred tools')) {
+          // Claude Code names Citadel's server among those that failed to connect. With no such note, a full name that finds
+          // nothing may just be a wrong one, so it counts only while no Citadel tool has answered this turn.
+          if (/failed to connect.*\b(?:thread|coordinator) \(/.test(text) || (!answered && /mcp__(?:thread|coordinator)__/.test(query))) down = true;
+        }
       }
     }
   }

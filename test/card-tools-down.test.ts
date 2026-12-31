@@ -16,6 +16,7 @@ const CARD = 'mcp__thread__ask_question';
 
 const prompt = { type: 'user', promptId: 'p1', message: { role: 'user', content: 'go' } };
 const later = { ...prompt, promptId: 'p2' };
+const notice = { ...later, message: { role: 'user', content: '<task-notification>\n<task-id>b1</task-id>\n</task-notification>' } };
 let id = 0;
 const use = (name: string, input: object, content: unknown, is_error = false) => {
   const tool_use_id = `t${id++}`;
@@ -38,7 +39,7 @@ async function sentBack(...calls: object[][]): Promise<string[]> {
   const transcript_path = join(root, `t${id++}.jsonl`);
   writeFileSync(transcript_path, lines);
   const out: string[] = [];
-  for (const [name, text] of Object.entries({ byHand: BY_HAND, proposal: PROPOSAL })) if (answerCheck({ ...readTurn(lines, calls.at(-1)?.[0] === later ? 'p2' : 'p1'), finalText: text }).some((h) => /without a card/.test(h))) out.push(name);
+  for (const [name, text] of Object.entries({ byHand: BY_HAND, proposal: PROPOSAL })) if (answerCheck({ ...readTurn(lines, calls.at(-1)?.[0] !== undefined && [later, notice].includes(calls.at(-1)![0] as typeof later) ? 'p2' : 'p1'), finalText: text }).some((h) => /without a card/.test(h))) out.push(name);
   for (const [name, text] of Object.entries({ choice: CHOICE, waiting: WAITING })) if (await check({ last_assistant_message: text, transcript_path }, { cwd: root, roots: [root] })) out.push(name);
   return out;
 }
@@ -50,6 +51,8 @@ test('a turn that found the card tool out of reach ends on its plain message', a
   assert.deepEqual(await sentBack(search('No matching deferred tools found')), [], 'gone from the session');
   assert.deepEqual(await sentBack(use(CARD, {}, REFUSED, true)), []);
   assert.deepEqual(await sentBack(use(CARD, {}, 'MCP server "thread" is not connected', true)), []);
+  assert.deepEqual(await sentBack(use('mcp__thread__plan', {}, 'ok'), search(GONE)), [], 'dropped mid-turn');
+  assert.deepEqual(await sentBack(search(GONE), [notice]), [], "a background job's finish notice since");
 });
 
 test('a choices page linked while the card tool is out of reach passes', async () => {
@@ -75,6 +78,8 @@ test('a turn whose card tool works, or that never tried one, is still sent back'
   assert.deepEqual(await sentBack(search(GONE), search(found)), ALL, 'back since');
   assert.deepEqual(await sentBack(search(GONE), use('mcp__thread__plan', {}, 'ok')), ALL, 'another Citadel tool answered since');
   assert.deepEqual(await sentBack(search(GONE), [later]), ALL, 'an earlier turn');
+  assert.deepEqual(await sentBack(use(CARD, {}, 'ok'), [notice]), ALL, 'a card before a notice counts as it did');
+  assert.deepEqual(await sentBack(use('mcp__thread__plan', {}, 'ok'), search('No matching deferred tools found', 'select:mcp__thread__propose_card')), ALL, 'a wrong name while the tools work');
 });
 
 for (const dir of ['kit/hooks', 'src'])
@@ -83,6 +88,10 @@ for (const dir of ['kit/hooks', 'src'])
     assert.equal(cardToolsDown(use(CARD, {}, REFUSED, true)), true);
     assert.equal(cardToolsDown(use(CARD, {}, 'Refused: a card like this one is already open', true)), false);
     assert.equal(cardToolsDown(use(CARD, {}, `Option 2 needs why_not: "${REFUSED}"`, true)), false, 'a refusal quoting the error');
+    assert.equal(cardToolsDown(use(CARD, {}, 'Error: fetch failed', true)), true);
+    const wrong = use('mcp__coordinator__ask_question', {}, '<tool_use_error>Error: No such tool available: mcp__coordinator__ask_question</tool_use_error>', true);
+    assert.equal(cardToolsDown(wrong), true, 'gone from the session');
+    assert.equal(cardToolsDown([...use('mcp__thread__plan', {}, 'ok'), ...wrong]), false, 'a wrong name while the tools work');
     assert.equal(cardToolsDown([...use(CARD, {}, REFUSED, true), ...use(CARD, {}, 'Refused: a wrong option', true)]), false);
   });
 

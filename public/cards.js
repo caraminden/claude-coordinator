@@ -969,7 +969,7 @@ export function questionCard(ticketId, card, opts = {}) {
         if (!ticket) return;
         if (!confirmed) status.textContent = `Answered by ${me}`;
         if (ticket.refused) {
-          sending(false);
+          if (!confirmed) sending(false);
           // A page that hadn't heard of the hold: the card shows it now, and the toast says nothing shipped.
           unanswer();
           const hold = /** @type {CardHold} */ (holdOf(ticket.refused));

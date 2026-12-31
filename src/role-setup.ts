@@ -98,6 +98,8 @@ export type RoleSetupDeps = {
   workers: { here(id: number): boolean; testing(id: number): boolean; startTest(m: Machine): SelfTest; view(m: Machine): { test: SelfTest | null } } | null;
   lendsWorker(m: Machine): boolean;
   ships(machineId: number): boolean;
+  /** Update this PC is still running there: it may stop WSL or install it, so nothing else installs meanwhile. */
+  updating?(machineId: number): boolean;
   /** CI runners: the runner agents connected on the row, a list job through one, the schemes its CI is lent to, and GitHub's runners of one. */
   ci?: {
     agents(machineId: number): { os: 'windows' | 'linux'; host: string }[];
@@ -335,7 +337,7 @@ export class RoleSetups {
    */
   private takeOver(a: Active, machine: Machine) {
     const { role } = a.run;
-    if (!a.run.worker_install || (storedReport(machine)?.agent ?? 0) < SETUP_AGENT || !this.d.online(machine.id)) return;
+    if (!a.run.worker_install || (storedReport(machine)?.agent ?? 0) < SETUP_AGENT || !this.d.online(machine.id) || this.d.updating?.(machine.id)) return;
     // Switched off meanwhile: nothing installs by itself.
     if (!this.d.store.machineRoles(machine.id).some((r) => r.role === role && r.on) || !this.ask(a.run, machine.id)) return;
     Object.assign(a, { phase: 'agent', heard: this.d.now(), tookOver: true });

@@ -44,7 +44,7 @@ test('the New token advice shows only when the agent cannot install the worker i
     const el = installPart({ id: 8, online, token_showable: false, report: { os: 'windows', agent }, worker: { host: null } } as Parameters<typeof installPart>[0], () => {});
     return el?.textContent ?? '';
   };
-  assert.equal(text(true, 4), '', "Set up's button, under it, is all there is to press");
+  assert.equal(text(true, 4), 'Nothing to run on that PC: its agent installs the worker when you press Set up.');
   assert.match(text(true, 3), /Press "New token"/);
   assert.match(text(false, 11), /Press "New token"/);
 });

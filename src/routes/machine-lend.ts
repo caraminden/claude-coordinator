@@ -33,6 +33,12 @@ function keepLend(store: Store, machineId: number, p: LendProgress) {
   if (p.steps.at(-1)?.key === 'restart') store.setSetting(waitKey(machineId), p);
   else store.deleteSetting(waitKey(machineId));
 }
+/** Whether a paste is still at work, or its PC about to restart for it. One silent this long was closed: its longest step is WSL's install. */
+export const atWork = (p: LendProgress, now: number) => now - p.at < 15 * 60_000 && (!p.done || p.steps.at(-1)?.key === 'restart');
+export const lending = (machineId: number): boolean => {
+  const p = progress.get(machineId);
+  return !!p && atWork(p, Date.now());
+};
 /** For a machine that goes: ids are reused. */
 export function forgetLend(store: Store, machineId: number) {
   progress.delete(machineId);

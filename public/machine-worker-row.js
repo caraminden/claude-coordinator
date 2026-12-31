@@ -386,11 +386,14 @@ export function diskBar(m) {
 }
 
 /**
- * The one command that makes a PC its owner's minions can run on. Null when only a new token could fill it in and the PC's
- * agent installs the worker itself: Set up, under it, does it, and a new token would cut that agent off (#3172).
+ * The one command that makes a PC its owner's minions can run on. When only a new token could fill it in and the PC's agent
+ * installs the worker itself, a line saying so: Set up, under it, does it, and a new token would cut that agent off (#3172).
  * @param {MachineRow} m @param {Redraw} redraw
  */
-export const installPart = (m, redraw) => (!m.token_showable && m.online && (m.report?.agent ?? 0) >= SETUP_AGENT ? null : h('section', { class: 'worker-part' }, h('div', { class: 'worker-part-head' }, h('h4', {}, 'Run once on that PC')), installBlock(m, keptFor(m.id), redraw)));
+export const installPart = (m, redraw) =>
+  !m.token_showable && m.online && (m.report?.agent ?? 0) >= SETUP_AGENT
+    ? h('p', { class: 'muted small' }, 'Nothing to run on that PC: its agent installs the worker when you press Set up.')
+    : h('section', { class: 'worker-part' }, h('div', { class: 'worker-part-head' }, h('h4', {}, 'Run once on that PC')), installBlock(m, keptFor(m.id), redraw));
 
 /** What is set up once there: the sign-ins, the self-test and the install command again. @param {MachineRow} m @param {Redraw} redraw @param {boolean} [signsUp] its sign-ins show elsewhere on its row */
 export function workerSetup(m, redraw, signsUp = false) {

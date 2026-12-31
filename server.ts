@@ -142,6 +142,7 @@ import { acceptsGzip, connection, framedWithApps, front, HttpError, isSecure, js
 import { publishLive } from './src/reader-live.ts';
 import { KIT_FILE, listenThroughFront, readyFile, staticAnswer, stampServerTime, upgrades, type Statics } from './src/front.ts';
 import { shellOff } from './src/shell.ts';
+import { lending } from './src/routes/machine-lend.ts';
 import { agentRoutes, dropRemoved, endTimedPauses, withMeter } from './src/routes/machines.ts';
 import { CiNumbers } from './src/ci-numbers.ts';
 import { readRetro } from './src/land-reds.ts';
@@ -1108,6 +1109,7 @@ machines.roleSetups = new RoleSetups({
   workers,
   lendsWorker: (m) => machines.lendsWorker(m),
   ships: (id) => machines.shipsAtWorker(id),
+  updating: (id) => lending(id),
   // CI runners (#2064): the runner agents on the row, a list job through one, and GitHub's runners of each lent scheme.
   ci: {
     agents: (id) =>

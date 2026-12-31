@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { lendLine, machineRelinkWindows } from '../public/machine-setup.js';
 import { HttpError } from '../src/http.ts';
-import { AGENT_TASK, cleanLend, lendScript, resumes } from '../src/routes/machine-lend.ts';
+import { AGENT_TASK, atWork, cleanLend, lendScript, resumes } from '../src/routes/machine-lend.ts';
 
 const { stepOf } = createRequire(import.meta.url)('../desktop/connect-script.cjs');
 const dir = mkdtempSync(join(tmpdir(), 'machine-lend-'));
@@ -348,4 +348,12 @@ test("a paste's last word sets roles up again only after a sign-in run or an upd
   assert.equal(said({ update: true, done: false }), false, 'not while it runs');
   assert.equal(said({ resume: true, steps: [{ key: 'git', state: 'fail', text: 'No admin' }, ok] }), false, 'a failed step would stop each Set up too');
   assert.equal(said({ update: true, steps: [{ key: 'restart', state: 'warn', text: 'Restart' }] }), false, 'a restart still waits');
+});
+
+test('a paste is at work until its last word, or while its PC is about to restart, and never once it has been silent 15 minutes (#3172)', () => {
+  const said = (o: Record<string, unknown>, after = 60_000) => atWork(cleanLend({ steps: [{ key: 'agent', state: 'ok', text: 'Agent' }], ...o }, 1000), 1000 + after);
+  assert.equal(said({}), true);
+  assert.equal(said({}, 15 * 60_000), false, 'its window was closed');
+  assert.equal(said({ done: true }), false);
+  assert.equal(said({ done: true, steps: [{ key: 'restart', state: 'warn', text: 'Restart' }] }), true);
 });

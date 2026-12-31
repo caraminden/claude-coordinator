@@ -686,11 +686,25 @@ for (const role of ['turns', 'ci'] as const) {
     assert.deepEqual([kept.done, kept.worker_install, kept.steps.length], [null, false, 0], 'still going, with no command to paste');
     assert.equal(t.sent.length, 1);
     assert.equal((t.sent[0] as { setup: { role: string } }).setup.role, role);
-    assert.equal(t.setups.resume(t.machine(), { all: true }).includes(role), false, "an update that ends later doesn't queue it again");
     assert.equal(t.setups.heard(t.machine(), { id: kept.id, step: { n: 0, text: 'Installing', state: 'fail' }, done: { ok: false, why: 'No disk space' } }), true);
     assert.deepEqual([t.last().ok, t.last().why], [false, 'No disk space']);
-    for (let i = 0; i < 3; i++) t.tick(5000);
-    assert.equal(t.sent.length, 1, 'a failure ends it: nothing starts it again');
+    // Tools and GPU jobs are queued too: each gets its turn.
+    for (let i = 0; i < 4; i++) t.tick(5000), await settle();
+    const asked = t.sent.filter((x) => (x as { setup: { role: string } }).setup.role === role);
+    assert.equal(asked.length, 1, 'a failure ends it: nothing starts it again');
+  });
+
+  test(`${role}: it waits for Update this PC to finish, and an update that ends during the takeover doesn't queue it again (#3172)`, () => {
+    const t = byHand(role);
+    let updating = true;
+    t.deps.updating = () => updating;
+    t.update();
+    t.tick(5000);
+    assert.deepEqual([t.last().worker_install, t.sent.length], [true, 0], 'the update may be installing WSL');
+    updating = false;
+    t.tick(5000);
+    assert.equal(t.sent.length, 1);
+    assert.equal(t.setups.resume(t.machine(), { all: true }).includes(role), false);
   });
 
   test(`${role}: a by-hand run keeps waiting its 30 minutes while the agent is old, offline or can't be reached, or the role is off (#3172)`, () => {

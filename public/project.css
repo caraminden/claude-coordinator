@@ -1082,7 +1082,7 @@ a.cabal-more { justify-self: start; display: inline-flex; align-items: center; m
 .cabal-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .cabal-note { color: var(--muted); font-size: 0.9em; }
 .cabal-doubled { color: var(--error); font-size: 0.85em; }
-/* A running member's sign of life (#3196): what runs and its last call. Past the usual silence it goes grey and its dot stops, as a quiet chip does (#906). */
+/* A running member's sign of life (#3196): its last call and what runs. Past the usual silence it loses its blue and its dot stops, as a quiet chip does (#906). */
 .cabal-life { color: var(--running); font-variant-numeric: tabular-nums; }
 .cabal-life[hidden] { display: none; }
 .cabal-row[data-quiet] .cabal-life { color: var(--ink); }
@@ -1099,8 +1099,8 @@ a.cabal-more { justify-self: start; display: inline-flex; align-items: center; m
   .cabal-page { margin: var(--space-2); }
   .cabal-note-col { display: none; }
   .cabal-narrow { display: block; }
-  .cabal-narrow > .cabal-said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-  .cabal-row.open .cabal-narrow > .cabal-said { -webkit-line-clamp: none; } /* open, all of it */
+  .cabal-narrow > div:not([hidden]) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .cabal-row.open .cabal-narrow > div:not([hidden]) { -webkit-line-clamp: none; } /* open, all of it */
   .cabal-acts a.small, a.cabal-more { min-height: 40px; }
   .cabal-line > summary .preview { display: none; } /* a phone shows only a few letters of it */
   #chat-cabal .cabal-scroll { max-height: 30vh; } /* the open ledger leaves the chat room above it */

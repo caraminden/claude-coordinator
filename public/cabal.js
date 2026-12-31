@@ -162,7 +162,7 @@ export function noteOf(m) {
   return { text: m.after ? `after ${m.after}` : DONE.has(m.state) && m.risk ? `${m.word} · risk ${m.risk}` : '', at: null };
 }
 
-/** A running member's line in words (#3196): what runs now and how long since its last call; past the usual silence, only the silence comes first. @param {Life} l @param {number} [now] */
+/** A running member's line in words (#3196): how long since its last call, then what runs now. Times lead, so a phone's two lines never cut them. @param {Life} l @param {number} [now] */
 export function lifeText(l, now = Date.now()) {
   if (l.waits) return { text: "Waiting on a person's answer", quiet: true };
   const what = l.grunt ? `Grunt: ${l.grunt}${l.more ? ` +${l.more} more` : ''}` : (l.doing ?? '');
@@ -170,7 +170,7 @@ export function lifeText(l, now = Date.now()) {
   const ms = Math.max(0, now - l.call);
   const since = ms < 60_000 ? `${Math.floor(ms / 1000)}s` : span(ms);
   const quiet = l.quiet_at != null && now >= l.quiet_at;
-  return { text: [...(quiet ? [`No call for ${since}`, what] : [what, `last call ${since} ago`])].filter(Boolean).join(' · '), quiet };
+  return { text: [quiet ? `No call for ${since}` : `Last call ${since} ago`, what].filter(Boolean).join(' · '), quiet };
 }
 
 /** Fill a row's sign of life and note age from the newest pulse, in place: the row keeps its focus and its open details. @param {HTMLElement} root @param {LedgerState} s */
@@ -183,14 +183,14 @@ function paintLife(root, s) {
       el.hidden = !said;
       el.textContent = said?.text ?? '';
     }
-    for (const el of /** @type {NodeListOf<HTMLElement>} */ (row.querySelectorAll('.cabal-age'))) el.textContent = ` · ${ago(Number(el.dataset.at))}`;
+    for (const el of /** @type {NodeListOf<HTMLElement>} */ (row.querySelectorAll('.cabal-age'))) el.textContent = `${ago(Number(el.dataset.at))} · `;
   }
 }
 
 /** A row's sign of life over its note: in the note's column, or on a phone under the piece's name. @param {BoardMember} m @param {string} cls */
 function noteBlock(m, cls) {
   const note = noteOf(m);
-  return h('div', { class: cls }, h('div', { class: 'cabal-life', hidden: true }), note.text ? h('div', { class: 'cabal-said' }, note.text, note.at ? h('span', { class: 'cabal-age', 'data-at': String(note.at) }) : null) : null);
+  return h('div', { class: cls }, h('div', { class: 'cabal-life', hidden: true }), note.text ? h('div', { class: 'cabal-said' }, note.at ? h('span', { class: 'cabal-age', 'data-at': String(note.at) }) : null, note.text) : null);
 }
 
 /**

@@ -50,8 +50,8 @@ const seen = (row: number, what: string) => `([...document.querySelectorAll('.ca
 for (const width of [1440, 390]) {
   test(`at ${width} px a busy, a quiet and an idle member read apart, and the page follows them live`, { skip }, async () => {
     const page = await browser.page(`${app.base}#/p/1/cabal/7`, { width, height: 800 });
-    await waitFor(page, 'the busy row', `${seen(1, '.cabal-life')}.startsWith('Grunt: Draw the maps · last call ')`);
-    assert.equal(await page.eval(seen(1, '.cabal-said')), 'moving to perigee to draw · 33m ago');
+    await waitFor(page, 'the busy row', `${seen(1, '.cabal-life')}.endsWith(' ago · Grunt: Draw the maps')`);
+    assert.equal(await page.eval(seen(1, '.cabal-said')), '33m ago · moving to perigee to draw');
     assert.equal(await page.eval(seen(2, '.cabal-life')), 'No call for 20m · Running tests');
     assert.equal(await page.eval(seen(3, '.cabal-life')), '');
     assert.deepEqual(await page.eval(`[1, 2].map((r) => getComputedStyle(document.querySelector('.cabal-row[data-row="' + r + '"] .cabal-dot')).animationName)`), ['cabal-pulse', 'none'], "a quiet member's dot is still");

@@ -92,6 +92,7 @@ export async function low(cmd: string[], extra: { cwd?: string; env?: NodeJS.Pro
  * Without --one-file-system unless asked (`oneDisk`), as fs.rm had it: rm would leave a btrfs subvolume behind, taking it for another disk.
  * What rm can't empty because its folders are read-only is unlocked, then tried once more (#3179). Folders only, not
  * `chmod -R`: a file can be a hard link to one outside. `find` follows no symlink.
+ * An unreadable folder stays stuck: git calls a worktree holding one clean, so nobody saved what is in it.
  */
 export async function removeTree(dir: string, { oneDisk = false } = {}): Promise<void> {
   const rm = ['rm', '-rf', ...(oneDisk ? ['--one-file-system'] : []), '--', dir];
@@ -99,7 +100,7 @@ export async function removeTree(dir: string, { oneDisk = false } = {}): Promise
     await low(rm);
   } catch (err) {
     if (thrown(err).code !== 1) throw err; // cut short, or never ran: not about modes
-    await low(['find', dir, ...(oneDisk ? ['-xdev'] : []), '-type', 'd', '!', '-perm', '-u+rwx', '-exec', 'chmod', 'u+rwx', '{}', ';']).catch(() => {});
+    await low(['find', dir, ...(oneDisk ? ['-xdev'] : []), '-type', 'd', '-perm', '-u+rx', '!', '-perm', '-u+w', '-exec', 'chmod', 'u+w', '{}', ';']).catch(() => {});
     await low(rm);
   }
 }

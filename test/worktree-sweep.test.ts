@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, truncateSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -184,24 +184,20 @@ test('a removal cut short leaves nothing a reopen trips on: .removing-* folders 
   assert.match(done.removed.join('\n'), new RegExp(`#${listedHalf.number} .*left half-removed earlier`));
   assert.ok(!git(s.repo, 'worktree', 'list').includes(listedHalf.dir), 'git forgets it too');
 
-  // A folder rm can't delete (another user's files; here, a read-only folder and a `chmod` that fails): named once, and the sweep goes on.
+  // A folder rm can't delete (another user's files; here, an unreadable folder, whose files git never saw to save): named once, and the sweep goes on.
   const stuck = join(tickets, '.removing-98');
   mkdirSync(join(stuck, 'ro'), { recursive: true });
   writeFileSync(join(stuck, 'ro', 'f'), 'x');
-  chmodSync(join(stuck, 'ro'), 0o500);
+  chmodSync(join(stuck, 'ro'), 0o000);
   const later = minion(s, 4);
-  const bin = join(data, 'no-unlock');
-  mkdirSync(bin);
-  symlinkSync('/bin/false', join(bin, 'chmod'));
-  const path = process.env.PATH;
-  process.env.PATH = `${bin}:${path}`;
-  const next = (await runner.sweepWorktrees().finally(() => (process.env.PATH = path))).get(s.id)!;
+  const next = (await runner.sweepWorktrees()).get(s.id)!;
   // Root (the cloud sweep's VM) deletes through any mode, so there it goes like the rest and nothing is named.
   if (process.getuid?.() === 0) {
     assert.ok(!existsSync(stuck));
     assert.doesNotMatch(next.kept.join('\n'), /removing-98/);
   } else {
     chmodSync(join(stuck, 'ro'), 0o700);
+    assert.ok(existsSync(join(stuck, 'ro', 'f')), 'its unsaved file is still there');
     assert.match(next.kept.join('\n'), /tickets\/\.removing-98 \(can't delete/);
   }
   assert.ok(!existsSync(later.dir), 'the rest of the sweep still runs');

@@ -56,7 +56,7 @@ test('clearing a folder removes read-only folders in it, and changes nothing out
   linkSync(join(outside, 'keep.txt'), join(kit, 'hard'));
   chmodSync(join(outside, 'keep.txt'), 0o444);
   chmodSync(outside, 0o555);
-  chmodSync(join(kit, 'deep'), 0o000);
+  chmodSync(join(kit, 'deep'), 0o555);
   chmodSync(kit, 0o555);
   try {
     await clearTmpDirLater(tmpRoot, 5);
@@ -109,14 +109,13 @@ test('a folder the sweep cannot delete is logged and left, and the others still 
   const tmpRoot = join(root, 'stuck');
   // The bad one sits in the middle, so whichever way the folder lists, a good one comes after it.
   for (const id of [1, 2, 3]) await makeTmpDir(tmpRoot, id);
-  const locked = join(tmpRoot, '2', 'locked');
-  mkdirSync(locked);
-  for (const f of ['file', 'file2', 'file3']) writeFileSync(join(locked, f), 'x');
-  chmodSync(locked, 0o500);
-  // Unlocking can't help with a folder another account owns; a test can't make one, so here `chmod` fails.
-  const bin = join(root, 'no-unlock');
-  mkdirSync(bin);
-  symlinkSync('/bin/false', join(bin, 'chmod'));
+  // Unreadable, not just read-only: those go (#3179). Two, so rm has two lines to say and the log keeps one.
+  const locked = ['locked', 'locked2'].map((n) => join(tmpRoot, '2', n));
+  for (const d of locked) {
+    mkdirSync(d);
+    writeFileSync(join(d, 'file'), 'x');
+    chmodSync(d, 0o000);
+  }
   const logged = t.mock.method(console, 'error', () => {});
   // Root (the cloud sweep's VM) deletes through any mode, so there nothing is stuck and all three go.
   if (process.getuid?.() === 0) {
@@ -125,17 +124,14 @@ test('a folder the sweep cannot delete is logged and left, and the others still 
     assert.equal(logged.mock.callCount(), 0);
     return;
   }
-  const path = process.env.PATH;
-  process.env.PATH = `${bin}:${path}`;
   try {
     assert.deepEqual((await sweepTmpDirs(tmpRoot, () => false)).sort(), [1, 3]);
-    assert.ok(existsSync(join(locked, 'file')));
+    for (const d of locked) assert.ok(existsSync(d), d);
     for (const id of ['1', '3']) assert.ok(!existsSync(join(tmpRoot, id)), id);
     assert.equal(logged.mock.callCount(), 1);
     assert.match(String(logged.mock.calls[0]!.arguments[0]), /stuck\/2: rm: [^\n]*Permission denied$/);
   } finally {
-    process.env.PATH = path;
-    chmodSync(locked, 0o700);
+    for (const d of locked) chmodSync(d, 0o700);
   }
 });
 

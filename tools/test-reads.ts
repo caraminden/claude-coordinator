@@ -7,6 +7,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import type { Reads } from './reach.ts';
@@ -102,7 +103,7 @@ async function recordOne(test: string): Promise<Reach> {
   const proc = spawn(process.execPath, ['--test-force-exit', '--test-timeout=180000', test], { cwd: ROOT, env, stdio: ['ignore', 'ignore', 'ignore'], timeout: 400_000, killSignal: 'SIGKILL' });
   const code = await new Promise((r) => proc.once('exit', r));
   const secs = Math.round((Date.now() - t0) / 100) / 10;
-  await new Promise((r) => setTimeout(r, 300)); // its server's last coverage file
+  await sleep(300); // its server's last coverage file
   const run = new Map<string, Set<string>>();
   const all = new Map<string, Set<string>>();
   for (const f of readdirSync(cov)) {

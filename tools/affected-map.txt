@@ -215,7 +215,7 @@ tools/heavy-ci.ts: test/heavy-ci.test.ts test/long-jobs.test.ts test/citadel-hea
 tools/who-touches: test/who-touches.test.ts
 tools/who-uses: test/who-uses.test.ts
 tools/affected.ts: test/affected.test.ts
-tools/affected-map.txt: test/affected.test.ts test/land-2.test.ts test/land-4.test.ts
+tools/affected-map.txt: test/affected.test.ts test/land-2.test.ts test/land-4.test.ts test/reach.test.ts
 tools/always-tests.txt: test/citadel-test.test.ts
 src/backup.html: test/backup.test.ts
 src/backup.ts: test/backup.test.ts

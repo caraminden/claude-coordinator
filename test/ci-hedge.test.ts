@@ -2,7 +2,7 @@
 // Cara, 2026-11-28: "just try again in parallel?"). tools/ci-hedge.ts and the copy job in .github/workflows/tests.yml.
 import assert from 'node:assert/strict';
 import { type ChildProcess, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -120,8 +120,12 @@ after(() => {
   api.close();
   rmSync(dir, { recursive: true, force: true }); // timing-ok: own temp dir
 });
+// In CI this file runs under a real shard's hedge, whose CI_HEDGE_LOG holds any red of the shard so far: a stand-in that
+// inherited it ignored its copy's pass and hung (#3201). A red log of our own here makes that leak fail on every run.
+process.env.CI_HEDGE_LOG = join(dir, 'outer.log');
+writeFileSync(process.env.CI_HEDGE_LOG, '✖ another file of the real shard (3ms)\n');
 const env = () => ({
-  ...process.env,
+  ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('CI_HEDGE_'))),
   GITHUB_API_URL: `http://127.0.0.1:${(api.address() as AddressInfo).port}`,
   GITHUB_REPOSITORY: 'o/r',
   GITHUB_RUN_ID: '9',

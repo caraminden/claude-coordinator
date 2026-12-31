@@ -94,7 +94,7 @@ goes on working out what was meant. Eight parts, in this order, cut that down.
 6. **Ruled out or tried**: decisions already made (quoted, dated), what was tried and failed and
    why, what is out of scope. Write "Nothing yet" when that's true, so the minion doesn't go looking.
    Run `search_decisions` for each screen or behaviour the brief changes, and quote the hits here or write "searched, none".
-   Say what existing software was looked at, on a line of its own in your own words: `Existing software: looked at
+   On a feature, design, art or research brief, say what existing software was looked at, on a line of its own in your own words: `Existing software: looked at
    Blender, MPFB; using Blender` (or why each doesn't fit), or `Existing software: none applies, <why>`. When the job could
    grow a tool of its own (a renderer, engine, parser, format), add that the minion stops at that point and looks for
    existing software before building it: that choice is often made mid-turn.

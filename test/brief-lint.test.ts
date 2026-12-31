@@ -86,6 +86,7 @@ test('a feature, design, art or research brief with no look at existing software
     'Existing software: <what was looked at, and why it is used or does not fit>',
     '## Existing software\n\n## Leave alone\nThe queue and the film.',
     'Existing software:\n\nLeave the queue alone.',
+    '## Existing software\n\nLeave alone: the queue and the film.',
     'Cara, 2026-12-31: "Existing software: looked at Blender, MPFB; using Blender"',
     '> Existing software: looked at Blender, MPFB; using Blender',
     'The slot reads `Existing software: none applies, <why>`.',

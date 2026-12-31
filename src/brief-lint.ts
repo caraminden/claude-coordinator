@@ -55,6 +55,9 @@ function searchedDecisions(text: string): boolean {
 /** The labelled line (or heading) that says existing software was looked at (#3200, citadel:briefing part 6). */
 const SOFTWARE = /^\s*(?:(?:[-*]|\d+\.)\s+)?(#+\s*)?\**existing software\**\s*(?::\**(.*))?$/i;
 
+/** A line that starts another part of the brief, so it answers nothing under an empty heading. */
+const NEXT_PART = /^\W*(?:goal|done[\s-]*when|already shipped|leave alone|ruled out|read first|model|expected cost)\b/i;
+
 /** Whether the brief's own words say what existing software was looked at, or why none applies. A bare label or a bare "none" doesn't. */
 function lookedForSoftware(text: string): boolean {
   const lines = text.replace(QUOTED, '').split('\n');
@@ -67,7 +70,7 @@ function lookedForSoftware(text: string): boolean {
       while (heading && lines[from]?.trim() === '') from++;
       // Under a bare label only a list is its answer: the next line may be the brief's next part.
       const belongs = heading ? /^(?!#)\s*\S/ : /^\s*(?:[-*]|\d+\.)\s/;
-      for (let j = from; belongs.test(lines[j] ?? ''); j++) answer += ` ${lines[j]}`;
+      for (let j = from; belongs.test(lines[j] ?? '') && !NEXT_PART.test(lines[j]); j++) answer += ` ${lines[j]}`;
     }
     const why = answer.replace(/<[^>]*>/g, '').replace(/^\W*(?:none|n\/a|nothing)\b(?:\s+appl(?:y|ies))?/i, '');
     return (why.match(/[a-z][\w.'-]*/gi)?.length ?? 0) >= 2;

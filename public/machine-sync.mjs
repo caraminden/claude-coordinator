@@ -1034,9 +1034,7 @@ export class Machine {
     if (!went.length) return 0;
     // As if it were the copy both had: the next start takes the server's, and a file only here goes.
     for (const { rel, st } of went) base[rel] = { l: st, r: [-1, 0] };
-    await mkdir(this.state, { recursive: true });
-    await writeFile(`${this.baseFile(root)}.tmp`, JSON.stringify(base));
-    await rename(`${this.baseFile(root)}.tmp`, this.baseFile(root));
+    await this.saveBase(this.baseFile(root), base);
     return went.length;
   }
 
@@ -1121,9 +1119,8 @@ export class Machine {
     return join(this.state, `refs-${createHash('sha256').update(look.repo).digest('hex').slice(0, 16)}.json`);
   }
 
-  /** @param {GitLook} look @param {Record<string, string>} base */
-  async saveRefs(look, base) {
-    const file = this.refsFile(look);
+  /** @param {string} file @param {object} base */
+  async saveBase(file, base) {
     await mkdir(this.state, { recursive: true });
     await writeFile(`${file}.tmp`, JSON.stringify(base));
     await rename(`${file}.tmp`, file);
@@ -1178,6 +1175,7 @@ export class Machine {
 
   /** @param {GitLook} look @param {number} ticket */
   async seed(look, ticket) {
+    await this.json('worktree', {}); // git says nothing while it works
     const repo = this.at(look.repo);
     const work = this.at(look.cwd);
     const common = join(repo, '.git');
@@ -1274,7 +1272,7 @@ export class Machine {
     const now = await snapshot(work);
     if (now.sha !== look.snap) throw new Error(`the copy here differs from the server's (${now.sha.slice(0, 9)}, not ${look.snap.slice(0, 9)})`);
     await git([...kept, 'update-ref', mark, look.snap]);
-    await this.saveRefs(look, base);
+    await this.saveBase(this.refsFile(look), base);
   }
 
   /** What changed here goes home; why it did not go over the worktree there, if so. @param {GitLook} look @param {number} ticket @returns {Promise<string | null>} */
@@ -1295,7 +1293,7 @@ export class Machine {
     if (cut && !cut.back) {
       const { branch, head } = await snapHead(common, cut.snap);
       if (branch && head) base[branch] = head;
-      await this.saveRefs(look, base);
+      await this.saveBase(this.refsFile(look), base);
       last = cut.snap;
     }
     if (cut) await done(last);
@@ -1324,7 +1322,7 @@ export class Machine {
         throw err;
       }
       if (branch && head) base[branch] = head;
-      await this.saveRefs(look, base);
+      await this.saveBase(this.refsFile(look), base);
       await done(look.snap);
     } else if (now.sha === last && !refs.length && look.last === last) {
       return null;
@@ -1335,7 +1333,7 @@ export class Machine {
         return got.need ? got : this.json('commit', { snap: now.sha, prev: last, refs, nested: now.nested });
       };
       for (const r of refs) if (!r.sent.includes(r.sha)) base[`sent ${r.name}`] = [...r.sent, r.sha].join(' ');
-      await this.saveRefs(look, base);
+      await this.saveBase(this.refsFile(look), base);
       let said = await send([last, ...held()]);
       // It no longer holds what it once had (a branch deleted and cleaned up): everything, then.
       if (said.need) said = await send([]);
@@ -1349,7 +1347,7 @@ export class Machine {
       // Kept aside at home: the next checkpoint offers it again, with whatever is new.
       if (said.applied) await git(['--git-dir', common, 'update-ref', mark, now.sha]);
       why = said.kept ?? null;
-      await this.saveRefs(look, base);
+      await this.saveBase(this.refsFile(look), base);
     }
     return why;
   }
@@ -1366,7 +1364,7 @@ export class Machine {
       await unpack(common, await this.call('pack', { want: [sha], have: Object.values(mine) }));
       if (!(await complete(common, [sha]))) throw new Error('what came from the app is not whole');
       await git(['--git-dir', common, 'update-ref', name, sha, mine[name] ?? ZERO]);
-      await this.saveRefs(look, Object.assign(base, { [name]: sha }));
+      await this.saveBase(this.refsFile(look), Object.assign(base, { [name]: sha }));
     }
   }
 
@@ -1412,8 +1410,11 @@ export class Machine {
     }
     /** @type {string[]} */
     const left = [];
-    for (const batch of batches(plan.pull.map((rel) => ({ rel, size: remote.get(rel)?.[0] ?? 0 })))) {
-      const frames = new Frames(await this.call('get', { files: batch.map((f) => ({ root: root.id, rel: f.rel })) }));
+    const pull = plan.pull.map((rel) => ({ rel, size: remote.get(rel)?.[0] ?? 0 }));
+    let bytes = pull.reduce((n, f) => n + f.size, 0);
+    for (const batch of batches(pull)) {
+      for (const f of batch) bytes -= f.size;
+      const frames = new Frames(await this.call('get', { files: batch.map((f) => ({ root: root.id, rel: f.rel })), left: bytes }));
       /** @type {FileHead[]} */
       const files = (await frames.json()).files.map((/** @type {FileHead} */ f) => ({ ...f, expect: local.get(f.rel) ?? null }));
       const got = await take(
@@ -1423,6 +1424,7 @@ export class Machine {
         (f) => f.mtime,
       );
       for (const [i, g] of got.entries()) if ('ok' in g) base[files[i].rel] = { l: g.ok, r: [files[i].size, files[i].mtime] };
+      await this.saveBase(baseFile, base); // cut off later, what came is no work of this machine's (#3198)
     }
     for (const batch of batches(plan.push.map((rel) => ({ rel, size: local.get(rel)?.[0] ?? 0 }))))
       await this.push(
@@ -1433,10 +1435,7 @@ export class Machine {
         base,
         true,
       ).then((names) => left.push(...names));
-    if (JSON.stringify(base) === before) return left;
-    await mkdir(this.state, { recursive: true });
-    await writeFile(`${baseFile}.tmp`, JSON.stringify(base));
-    await rename(`${baseFile}.tmp`, baseFile);
+    if (JSON.stringify(base) !== before) await this.saveBase(baseFile, base);
     return left;
   }
 

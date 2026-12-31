@@ -38,7 +38,8 @@ import { request } from 'node:http';
 import { projectSharedDir } from '../workspace.ts';
 import { readsDisk, stateCall, syncScript, type StateDeps } from '../machine-sync.ts';
 import { FILES_COMING } from '../mcp-call.ts';
-import { askCheckpoint, AWAY_MS, endAway, forgetMachine, heardAt, liveOn, machineLink, owned, placedNow, sendFolder, syncTurns } from '../machine-turn.ts';
+import { askCheckpoint, AWAY_MS, endAway, forgetMachine, heardAt, liveOn, machineLink, owned, placedNow, sendFolder, syncKey, syncTurns } from '../machine-turn.ts';
+import { syncCall } from '../machine-start.ts';
 import { UNINSTALL } from '../machine-away.ts';
 import { BLOB_BYTES, type WorkerJoin } from '../worker-join.ts';
 import { jobLink } from '../show-parts.ts';
@@ -487,6 +488,7 @@ export const agentRoutes: Route[] = [
     const copy = app.machineCopies && (app.machineCopies.held(machine.id, dir) || !(await owned(machine.id, dir))) ? app.machineCopies.copyAt(machine.id, dir) : null;
     const at = copy ?? ((await owned(machine.id, dir)) ? await placedNow(dir) : null);
     if (!at) throw new HttpError(410, 'Not a turn placed on this machine');
+    syncCall(machine.id, syncKey(dir, at), params.rest, req, res);
     return stateCall(stateDeps(app), params.rest, dir, at, req, res, !!copy);
   }),
   // A worker's own program (Build 7 T5, src/worker-join.ts): how it stands, every 2 s, and what its self-test measures.

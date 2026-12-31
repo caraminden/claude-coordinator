@@ -104,7 +104,7 @@ export const HOLD_MS = 10 * MIN;
 export const REOPEN_MS = 30 * MIN;
 
 /** The entries' order: what stops its owner's own minions first. */
-const ORDER = ['new', 'away', 'signin', 'setup', 'test', 'untested', 'nosetup', 'full', 'twice', 'off', 'noscheme', 'github', 'copies', 'blocks', 'admin', 'pressed', 'daily', 'images', 'cigone', 'low', 'winout', 'missing', 'caches', 'cpp', 'restarts', 'idle', 'claude', 'image', 'cut', 'scheme'];
+const ORDER = ['new', 'away', 'signin', 'setup', 'test', 'stuck', 'untested', 'nosetup', 'full', 'twice', 'off', 'noscheme', 'github', 'copies', 'blocks', 'admin', 'pressed', 'daily', 'images', 'cigone', 'low', 'winout', 'missing', 'caches', 'cpp', 'restarts', 'idle', 'claude', 'image', 'cut', 'scheme'];
 
 const WORK: Record<Role, { off: (pc: string) => string; again: (pc: string) => string; still: string }> = {
   turns: { off: (pc) => `No minion of yours starts on ${pc}`, again: (pc) => `Minions start on ${pc} again.`, still: 'Minions still wait there for' },
@@ -255,7 +255,23 @@ function turnsProblems({ row: m, notice, spells, ci, expired }: PcFacts): Found[
     }
   }
   const testFailed = !!w.test?.done && !w.test.ok;
-  if (running && (failure || testFailed || !w.passed)) {
+  // Since its last test, or being tested for it.
+  const stuck = w.stuck && !(testFailed && w.test!.at >= w.stuck.at) ? w.stuck : null;
+  if (stuck)
+    out.push({
+      ...base,
+      id: 'selftest',
+      kind: 'stuck',
+      since: stuck.at,
+      what: `No new minion starts on ${pc}`,
+      why: `It took a minion’s turn and got stuck ${stuck.on}, so the turn went elsewhere. Citadel tests it by itself, and minions start there again once it passes.`,
+      act: { kind: 'test', label: 'Test it now' },
+      short: 'Didn’t start a turn',
+      fixed: 'Passed.',
+      clears: 'the self-test',
+      ...(running ? { busy: waitsToTest(run) ? 'Waiting to test' : 'Testing, about a minute' } : {}),
+    });
+  else if (running && (failure || testFailed || !w.passed)) {
     // The entry it had before the press shows on, saying so (MachineProblems keeps it).
     out.push({ ...base, id: 'selftest', kind: 'running', what: '', why: '', act: null, short: '', fixed: '', clears: null, busy: waitsToTest(run) ? 'Waiting to test' : 'Testing, about a minute' });
   } else if (failure && run) {

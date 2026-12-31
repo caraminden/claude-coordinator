@@ -36,6 +36,7 @@ const rows: [string, TurnEnd, Partial<ReturnType<typeof outcome>>][] = [
   ['killed by a signal', end({ turn: {}, exit: { code: null, signal: 'SIGKILL' } }), { kind: 'killed', retry: { via: 'kill', retries: { kill: 1 } } }],
   ['killed with no record of how', end({ turn: {}, exit: null }), { kind: 'killed', retry: { via: 'kill', retries: { kill: 1 } } }],
   ['its computer had no room for it: back in line, counted towards no cap', end({ turn: { retries: { kill: 1 } }, exit: { code: null, signal: null, full: true } }), { kind: 'full', reason: null, killed: null, retry: { via: 'restart', retries: { kill: 1 } } }],
+  ['its computer took it and never got it started: back in line, counted towards no cap', end({ turn: { retries: { kill: 1 } }, exit: { code: null, signal: null, stuck: 'files' } }), { kind: 'stuck', retry: { via: 'restart', retries: { kill: 1 } } }],
   [
     'its computer never took it: says so, not that a container was killed',
     end({ turn: {}, exit: null, ran: { unit: true, container: true, unheard: 'desk' } }),

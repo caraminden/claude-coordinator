@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { WORKER_CHECKS } from '../public/machine-setup.js';
 import { imageHashAsync } from './claude-link.ts';
+import { stuckOn } from './machine-start.ts';
 import type { Machine, Store } from './db.ts';
 import { gitOut } from './git.ts';
 import { cleanFolders, type HostFolder } from './host-reach.ts';
@@ -24,6 +25,9 @@ import { type SignInView, WorkerSignIns } from './worker-signin.ts';
 export const HERE_MS = 10_000;
 /** A self-test that has said nothing new for this long has failed: an image build is its longest step. */
 const QUIET_TEST_MS = 20 * 60_000;
+/** After a turn it could not start (#3198), its self-test runs by itself this long after the 1st, 2nd, 3rd... failure in a row; failures further apart than STUCK_ROW_MS start over. */
+const STUCK_WAITS = [0, 10, 30, 60].map((m) => m * 60_000);
+const STUCK_ROW_MS = 6 * 60 * 60_000;
 const CLAUDE_MS = 60_000;
 /** The most bytes of one link test, each way. */
 export const BLOB_BYTES = 16 * 1024 * 1024;
@@ -74,6 +78,8 @@ type Facts = {
 };
 /** Kept over a restart: how the worker was last set up (its newest install, by when that ran) and what its tests said. */
 type Kept = { installed?: number; installs?: Record<string, number>; legacyUntil?: number; host: string; wsl: boolean; caps: WorkerCaps | null; seen: number; test: SelfTest | null; passed: number | null };
+/** The last turn it took and could not start, on which step (src/machine-start.ts): `ok` once it has proved it can again. `at`: that, or its newest failed self-test since. */
+type Stuck = { at: number; step: string; tries: number; ok: boolean };
 /** A machine's worker as its row shows it. */
 export type WorkerView = {
   on: boolean;
@@ -113,6 +119,8 @@ export type WorkerView = {
   test: SelfTest | null;
   /** The last self-test that passed whole. */
   passed: number | null;
+  /** It took a turn and could not start it: since when, and what it was doing ("copying its files"). No turn goes there until a self-test passes. */
+  stuck: { at: number; on: string } | null;
   /** The PC's agent has a worker block too, and its syncs are refused. */
   twice: boolean;
 };
@@ -222,6 +230,31 @@ export class WorkerJoin {
     this.scratch.delete(machineId);
     this.signIns.forget(machineId);
     if (this.kept(machineId)) this.d.store.setSetting(`worker-join:${machineId}`, null);
+    if (this.stuckAt(machineId)) this.d.store.setSetting(`worker-stuck:${machineId}`, null);
+  }
+
+  private stuckAt(machineId: number): Stuck | null {
+    return this.d.store.getSetting<Stuck>(`worker-stuck:${machineId}`) ?? null;
+  }
+
+  /** It took a turn and never started it: it gets no more until it proves it can (tick). */
+  startFailed(machineId: number, step: string) {
+    const was = this.stuckAt(machineId);
+    const at = this.d.now();
+    // Turns that got stuck together are one failure.
+    const tries = !was || at - was.at > STUCK_ROW_MS ? 1 : was.ok ? was.tries + 1 : was.tries;
+    this.d.store.setSetting(`worker-stuck:${machineId}`, { at, step, tries, ok: false } satisfies Stuck);
+    this.tick();
+  }
+
+  /** Test a machine that could not start a turn, when its time has come. One set up by hand has no self-test: it is tried again after the wait. */
+  private proveStart(machine: Machine, now: number) {
+    const s = this.stuckAt(machine.id);
+    if (!s || s.ok || this.tests.has(machine.id)) return;
+    const wait = STUCK_WAITS[Math.min(s.tries, STUCK_WAITS.length) - 1];
+    if (!this.kept(machine.id)) {
+      if (now - s.at >= Math.max(wait, STUCK_WAITS[1])) this.d.store.setSetting(`worker-stuck:${machine.id}`, { ...s, ok: true });
+    } else if (now - s.at >= wait && this.here(machine.id) && !this.d.ships(machine.id)) this.startTest(machine);
   }
 
   /** One worker a machine: while this program is here, a sync from anything else with its token (an agent's worker block) is refused, so one start is never offered to two. `from` is the program's X-Citadel-Worker header. */
@@ -282,6 +315,8 @@ export class WorkerJoin {
   hold(machineId: number): string | null {
     const facts = this.facts.get(machineId);
     const kept = this.kept(machineId);
+    const stuck = this.stuckAt(machineId);
+    if (stuck && !stuck.ok) return `it took a turn and got stuck ${stuckOn(stuck.step)}, and has not proved since that it can start one`;
     if (!kept) return null;
     if (facts?.full) return `it is at its disk cap (${facts.disk_gb} of ${(facts.held ?? facts.caps)?.disk_gb} GB)`;
     if (facts?.image?.state === 'failed') return 'its image could not be built';
@@ -294,7 +329,7 @@ export class WorkerJoin {
   renews(machineId: number): boolean {
     const facts = this.facts.get(machineId);
     const kept = this.kept(machineId);
-    return !!kept?.passed && kept.test?.ok !== false && !facts?.full && (facts?.image?.state === 'building' || facts?.image?.state === 'ready');
+    return !!kept?.passed && kept.test?.ok !== false && this.stuckAt(machineId)?.ok !== false && !facts?.full && (facts?.image?.state === 'building' || facts?.image?.state === 'ready');
   }
 
   view(machine: Machine): WorkerView {
@@ -306,6 +341,7 @@ export class WorkerJoin {
     const home = this.claudeHere.version;
     const seen = Math.max(info?.at ?? 0, kept?.seen ?? 0);
     const { heard: _, ...running } = this.tests.get(id) ?? { heard: 0, id: '' };
+    const stuck = this.stuckAt(id);
     return {
       on: this.d.lends(machine),
       here,
@@ -332,6 +368,7 @@ export class WorkerJoin {
       folder_problems: facts?.folder_problems ?? [],
       test: running.id ? (running as SelfTest) : (kept?.test ?? null),
       passed: kept?.passed ?? null,
+      stuck: stuck && !stuck.ok ? { at: stuck.at, on: stuckOn(stuck.step) } : null,
       twice: this.d.now() - (this.twice.get(machine.id) ?? 0) < 60_000,
     };
   }
@@ -463,6 +500,9 @@ export class WorkerJoin {
     const ok = why === null && test.lines.every((l) => l.state === 'ok');
     const at = this.d.now();
     this.keep(machineId, { test: { ...rest, done: at, ok, why }, ...(ok ? { passed: at } : {}) });
+    const stuck = this.stuckAt(machineId);
+    // A test begun before the failure says nothing of it.
+    if (stuck && !stuck.ok && test.at >= stuck.at) this.d.store.setSetting(`worker-stuck:${machineId}`, ok ? { ...stuck, ok } : { ...stuck, at, tries: stuck.tries + 1 });
   }
 
   /** The scratch repo of this machine's running test, as a git bundle: a nonce to answer and the host tools check. */
@@ -516,6 +556,7 @@ export class WorkerJoin {
       if (now - Math.max(at, test.at) > 60_000) this.endTest(id, 'The worker went away during the test.');
       else if (now - test.heard > QUIET_TEST_MS) this.endTest(id, 'The worker stopped reporting on the test.');
     }
+    for (const m of this.d.store.listMachines()) if (this.d.lends(m)) this.proveStart(m, now);
     this.signIns.tick((id) => this.facts.get(id)?.at ?? 0);
     const views = JSON.stringify(
       this.d.store

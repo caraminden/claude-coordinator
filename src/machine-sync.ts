@@ -17,6 +17,7 @@ import { Changed, Frames, ZERO, beenOn, branchOf, configEntries, cutOff, place, 
 import type { Project, Store, Ticket } from './db.ts';
 import { HttpError, json, readJson } from './http.ts';
 import { ZONE } from './pacific.ts';
+import { filesSent } from './machine-start.ts';
 import type { Placed } from './machine-turn.ts';
 import type { FileHead } from '../public/machine-sync.mjs';
 import { projectSlug, sessionFiles, validSessionId } from './sessions.ts';
@@ -399,6 +400,8 @@ export async function stateCall(d: StateDeps, op: string, dir: string, at: Place
   if (copy) return copyCall(d, op, at, s, t, p, req, res);
   // Ended here (killed while its machine was away): nothing more of it is taken in.
   if (await there(join(dir, 'exit.json'))) throw new HttpError(410, 'This turn has ended');
+  // Its git is next, which makes no calls for as long as a checkout takes (src/machine-start.ts).
+  if (op === 'worktree') return json(res, 200, {});
   const work = async () => {
     const w = await worktree(t, p);
     if (!w) throw new HttpError(409, 'This minion has no worktree');
@@ -431,7 +434,7 @@ export async function stateCall(d: StateDeps, op: string, dir: string, at: Place
     return json(res, 200, await alone(t.id, () => commit(d, dir, at.name, t, w, body)));
   }
   if (op === 'get') {
-    const { files } = await readJson(req);
+    const { files, left } = await readJson(req);
     const out: { file: string; root: string; rel: string; size: number; mtime: number; x: boolean }[] = [];
     for (const f of Array.isArray(files) ? files.slice(0, 1000) : []) {
       const root = rootAt(f?.root);
@@ -439,6 +442,11 @@ export async function stateCall(d: StateDeps, op: string, dir: string, at: Place
       const st = file ? await statOf(file) : null;
       if (file && st) out.push({ file, root: f.root, rel: f.rel, size: st[0], mtime: st[1], x: await runs(file) });
     }
+    filesSent(
+      dir,
+      out.reduce((n, f) => n + f.size, 0),
+      left,
+    );
     res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
     return pipeline(Readable.from(frame({ files: out.map(({ file: _, ...f }) => f) }, out)), res);
   }

@@ -67,6 +67,7 @@ import type { ServerTool } from './server-tools.ts';
 import { fallbacks } from './fallbacks.ts';
 import { ensureSupervisor, handTurn, supervisorSpec, type SupervisorSpec } from './supervisor-client.ts';
 import { awayLine, awayResume, nextMark } from './machine-away.ts';
+import { stuckOn } from './machine-start.ts';
 import { type AwayEnd, machineFollows, MachineTurn, placedAt } from './machine-turn.ts';
 import { lackedNote, type Met, metWhere, ownNeeds, perigeeLack, type RunnerNeeds, setOwnNeeds, setWaivedNeeds, waivedNeeds } from './machine-needs.ts';
 import { hostReach, writesLine } from './host-reach.ts';
@@ -3626,7 +3627,7 @@ export class Runner {
     void track('turn ends', read);
   }
 
-  private wrapUp(ticketId: number, live: LiveTurn, exit: { code: number | null; signal: string | null; error?: string; away?: AwayEnd; needs?: unknown } | null, files: EndFiles) {
+  private wrapUp(ticketId: number, live: LiveTurn, exit: { code: number | null; signal: string | null; error?: string; away?: AwayEnd; needs?: unknown; stuck?: string } | null, files: EndFiles) {
     this.unfollow(live);
     // A host turn's one line on what it wrote to its machine's folders (T8).
     const reach = live.machine;
@@ -3686,11 +3687,13 @@ export class Runner {
     }
     const cleared = out.followUps.includes('cleared');
     const unreached = out.kind === 'no-session' && !turn?.restoreFailed && this.sessionUnreached(ticketId, out.noSession!);
-    const status: 'idle' | 'error' = cleared || unreached || out.kind === 'stopped' || out.kind === 'paused' || out.kind === 'away' || out.kind === 'needs' || out.kind === 'full' || out.kind === 'card' || out.kind === 'refused' ? 'idle' : 'error';
+    const status: 'idle' | 'error' = cleared || unreached || out.kind === 'stopped' || out.kind === 'paused' || out.kind === 'away' || out.kind === 'needs' || out.kind === 'full' || out.kind === 'stuck' || out.kind === 'card' || out.kind === 'refused' ? 'idle' : 'error';
     if (out.kind === 'refused') this.refusedTurn(ticketId, out.reason!);
     if (out.kind === 'needs') this.lackedAtStart(ticketId, live, missedNeeds(exit));
     if (out.kind === 'full') this.emit(ticketId, 'note', { text: `${live.machine?.name ?? 'Its computer'} had no room for this turn after all, so it is back in line. No Claude ran.` });
-    if (out.kind === 'paused' || out.kind === 'away' || out.kind === 'needs' || out.kind === 'full') this.waitOutPause(ticketId, turn!, out.retry!, out.kind === 'away' ? exit!.away : undefined, out.kind === 'needs' || out.kind === 'full');
+    if (out.kind === 'stuck') this.emit(ticketId, 'note', { text: `${live.machine?.name ?? 'Its computer'} didn't start this turn: it got stuck ${stuckOn(exit!.stuck)}. No Claude ran, so the turn starts again elsewhere.` });
+    const unbegun = out.kind === 'needs' || out.kind === 'full' || out.kind === 'stuck';
+    if (out.kind === 'paused' || out.kind === 'away' || unbegun) this.waitOutPause(ticketId, turn!, out.retry!, out.kind === 'away' ? exit!.away : undefined, unbegun);
     if (status === 'error') {
       out = this.endFailed(ticketId, live, turn, end, out, hideSecrets(stderr.slice(-10).join('\n'), secrets), code);
       const said = out.killed && !exit ? this.store.eventsOfKinds(ticketId, ['note', 'error']).findLast((e) => JSON.parse(e.data).text?.startsWith(out.killed)) : undefined;

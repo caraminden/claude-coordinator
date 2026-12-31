@@ -22,7 +22,7 @@ export function isNetworkFailure(text: string): boolean {
   return NETWORK_ERROR.test(text) && !isAuthFailure(text) && !/\b(status|API Error:) [1-5]\d\d\b/i.test(text);
 }
 
-export type Kind = 'ok' | 'stopped' | 'paused' | 'away' | 'needs' | 'full' | 'card' | 'closing' | 'limit' | 'net' | 'switch-account' | 'account-error' | 'killed' | 'no-session' | 'refused' | 'failed';
+export type Kind = 'ok' | 'stopped' | 'paused' | 'away' | 'needs' | 'full' | 'stuck' | 'card' | 'closing' | 'limit' | 'net' | 'switch-account' | 'account-error' | 'killed' | 'no-session' | 'refused' | 'failed';
 
 /**
  * What an ending sets off besides its kind. A turn that ended well: `cleared` (its failure note, the limits it proved
@@ -109,7 +109,7 @@ export function retriesOf(turn: EndedTurn | null | undefined): Retries {
 export interface TurnEnd {
   turn: EndedTurn | null;
   /** How its process exited; null when it was killed with no record of how. */
-  exit: { code: number | null; signal: string | null; error?: string; away?: AwayEnd; needs?: unknown; full?: true } | null;
+  exit: { code: number | null; signal: string | null; error?: string; away?: AwayEnd; needs?: unknown; full?: true; stuck?: string } | null;
   /** Its stderr, line by line. */
   stderr: string[];
   /** It asked to close after this turn (close_self). */
@@ -179,6 +179,8 @@ export function outcome(end: TurnEnd): Outcome {
   if (missedNeeds(exit).length && !turn?.result) return { kind: 'needs', followUps: [], ...base, retry: { via: 'restart', retries: r } };
   // The machine it was given to had no slot for it after all (#3112): it never began, so back in line too.
   if (exit?.full && !turn?.result) return { kind: 'full', followUps: [], ...base, retry: { via: 'restart', retries: r } };
+  // Or took it and never got it started (#3198): the same.
+  if (exit?.stuck && !turn?.result) return { kind: 'stuck', followUps: [], ...base, retry: { via: 'restart', retries: r } };
   const code = exit?.code ?? null;
   // Citadel never sends SIGABRT: claude raises it on itself when it can't go on (#1848: five turns whose container was refused threads).
   const abort = exit?.signal === 'SIGABRT';

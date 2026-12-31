@@ -609,6 +609,30 @@ test('a machine whose minion went on without it sends everything it holds home a
   assert.ok(existsSync(join(s.prefix + s.repo, '.git')), "the scheme's copy stays for its other minions");
 });
 
+test('a first copy cut off midway: what had come is not taken for work made there, and the next start brings the rest (#3198)', async () => {
+  const s = await scheme();
+  const shared = join(s.server, 'shared', 'project');
+  for (let i = 0; i < 450; i++) put(join(shared, 'many', `${i}.txt`), 'x');
+  const call = s.machine.call.bind(s.machine);
+  /** What the starts said was still to come, by batch. */
+  const left: number[] = [];
+  s.machine.call = async (op, body) => {
+    if (op === 'get' && left.push((body as { left: number }).left) === 3) throw new Error('cut off');
+    return call(op, body);
+  };
+  await assert.rejects(s.machine.sync({ start: true }), /cut off/);
+  assert.deepEqual(left, [250, 50, 0]);
+  assert.equal(readdirSync(join(s.prefix + shared, 'many')).length, 400);
+  // Written again since, as git does to an object it has: neither side's copy is the other's by its time.
+  for (let i = 0; i < 450; i++) utimesSync(join(shared, 'many', `${i}.txt`), new Date(), new Date());
+  s.mode.copy = true;
+  await s.machine.rescue();
+  assert.equal(existsSync(join(s.server, 'shared', '7', 'away')), false, 'none of it was made there');
+  s.mode.copy = false;
+  await s.machine.sync({ start: true });
+  assert.equal(readdirSync(join(s.prefix + shared, 'many')).length, 450);
+});
+
 test('a copy holding a repo of its own or a key the server never gets is not deleted', async () => {
   const s = await scheme();
   await s.machine.sync({ start: true });

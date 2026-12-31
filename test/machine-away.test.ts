@@ -84,7 +84,7 @@ test('back within 10 minutes it is running, and a turn there is not ended; a res
   const t0 = Date.now() + 60 * 60_000;
   await awayTick(t0);
   const dir = await placed(13);
-  await syncTurns(13, { turns: [{ dir, alive: true }] });
+  await syncTurns(13, { turns: [{ dir, alive: true, put: { 'pid.json': '{"claude":1}' } }] });
   offline(13);
   const turn = new MachineTurn(dir, placedAt(dir)!);
   assert.deepEqual({ ...turn.away(), since: 0 }, { name: 'box-13', since: 0 });

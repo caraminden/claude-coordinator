@@ -14,6 +14,7 @@ import { appendFile, readFile, rename, stat, utimes, writeFile } from 'node:fs/p
 import type { ServerResponse } from 'node:http';
 import { basename, dirname, isAbsolute, join, normalize } from 'node:path';
 import type { Clear } from './machine-away.ts';
+import { machineStarts, startOver, startPlaced, startSaid, stepOf, stuckStart } from './machine-start.ts';
 import { type Has, needKind } from './machine-needs.ts';
 import { syncDir, syncScript, type TurnState } from './machine-sync.ts';
 import type { ProcCheck } from './quiet.ts';
@@ -190,6 +191,18 @@ async function takenBack(machineId: number, dir: string, now: number): Promise<b
   return true;
 }
 
+/** Its worker gave the turn's start up as asked (#3198): nothing of it can run there now, so it is ended here for the runner to start it elsewhere, and the machine gets no more until it proves it can start one. */
+async function startGivenUp(machineId: number, dir: string, said: unknown) {
+  const step = stepOf(said) ?? 'launch';
+  const ended = await inLine(endLine, dir, async () => {
+    if (!(await placedNow(dir)) || (await exists(join(dir, 'exit.json')))) return false;
+    await put(dir, 'exit.json', JSON.stringify({ code: null, signal: null, stuck: step }));
+    return true;
+  });
+  startOver(dir);
+  if (ended) machineStarts.failed(machineId, step);
+}
+
 /** The turns the runner follows on each machine, by folder: filled as the runner asks about them (MachineTurn), so a restart rebuilds it. */
 const placed = new Map<number, Set<string>>();
 /** Each noted turn's machine, by folder: what a running minion's status line asks (Runner.view), with no file read on the server's thread. */
@@ -238,6 +251,9 @@ export async function neverTaken(dir: string): Promise<string | null> {
   return at && beat && given && beat.mtimeMs <= given.mtimeMs ? at.name : null;
 }
 
+/** Whose syncs run one after another with this turn's on its machine: its scheme's, by the folder its worktrees are in. */
+export const syncKey = (dir: string, at: Pick<MachineLaunch, 'cwd'>): string => (at.cwd ? dirname(at.cwd) : dir);
+
 /** Mark the turn in `dir` as `machine`'s, before it is told: the file is what every later call goes by. Its first beat counts it as running while the agent fetches it. `still` is asked last: false (this server has handed over) and nobody is told. */
 export async function placeTurn(dir: string, machine: { id: number; name: string }, launch: MachineLaunch, still = () => true) {
   await writeFile(join(dir, 'signals'), '');
@@ -245,6 +261,7 @@ export async function placeTurn(dir: string, machine: { id: number; name: string
   await writeFile(join(dir, 'machine'), JSON.stringify({ id: machine.id, name: machine.name, ...launch } satisfies Placed), { mode: 0o600 });
   if (!still()) return;
   note(machine.id, dir, machine.name);
+  startPlaced(machine.id, machine.name, dir, syncKey(dir, launch));
   machineAway.placed(machine.id, dir, { id: machine.id, name: machine.name, ...launch });
   machineLink.poke(machine.id);
 }
@@ -275,6 +292,7 @@ export function forgetMachine(machineId: number) {
   lines.delete(machineId);
   for (const dir of placed.get(machineId) ?? []) {
     slotWaits.delete(dir);
+    startOver(dir);
     if (placedOn.get(dir)?.id === machineId) placedOn.delete(dir);
   }
   placed.delete(machineId);
@@ -416,6 +434,10 @@ interface SyncTurn {
   signals?: number;
   /** Its wrapper runs there, or it is still being started. */
   alive?: boolean;
+  /** While it is being started: the step it is on (src/machine-start.ts). */
+  start?: string;
+  /** Its start was given up when asked, on this step: it can't run there any more. */
+  gaveUp?: string;
   /** The last checkpoint asked for here (askCheckpoint) that it finished, or why it couldn't. */
   home?: number;
   homeFailed?: string;
@@ -428,8 +450,8 @@ interface SyncTurn {
   rescueFailed?: string;
 }
 
-/** `script`: the sync program's id, of a turn whose state is synced; `checkpoint`: one asked for here. */
-type SyncReply = { gone: true } | { rescue: true } | { sizes: Record<string, number>; steer?: string; signals: string[]; script?: string; checkpoint?: number };
+/** `script`: the sync program's id, of a turn whose state is synced; `checkpoint`: one asked for here; `giveUp`: its start is stuck, so drop it unless its process is already on its way. */
+type SyncReply = { gone: true } | { rescue: true } | { sizes: Record<string, number>; steer?: string; signals: string[]; script?: string; checkpoint?: number; giveUp?: true };
 
 /** A checkpoint waited for; `moved`: when a sync last ran, or waited its turn, in this turn's line there. */
 interface Ask {
@@ -585,6 +607,7 @@ async function syncNow(machineId: number, body: SyncBody): Promise<Sync> {
     if (!at || at.id !== machineId) {
       placed.get(machineId)?.delete(dir);
       slotWaits.delete(dir);
+      startOver(dir);
       if (placedOn.get(dir)?.id === machineId) placedOn.delete(dir);
     }
     // Not one that has ended here (a stop before it started): there is nothing to run.
@@ -594,7 +617,7 @@ async function syncNow(machineId: number, body: SyncBody): Promise<Sync> {
         const wait = slotWaits.get(dir);
         if (wait) wait.since = now;
       } else if (await takenBack(machineId, dir, now)) continue;
-      start.push({ dir, launch: { wrapper: at.wrapper, cwd: at.cwd, home: at.home, roots: at.roots, ...(at.account ? { account: at.account } : {}), ...(at.host ? { host: true } : {}), ...(at.state ? { sync: { at: syncDir(dir), key: at.cwd ? dirname(at.cwd) : dir } } : {}) } });
+      start.push({ dir, launch: { wrapper: at.wrapper, cwd: at.cwd, home: at.home, roots: at.roots, ...(at.account ? { account: at.account } : {}), ...(at.host ? { host: true } : {}), ...(at.state ? { sync: { at: syncDir(dir), key: syncKey(dir, at) } } : {}) } });
     }
   }
   return { turns, start, ...(clear.length ? { clear } : {}), needs: machineAsks.needs(machineId) };
@@ -607,6 +630,7 @@ async function syncTurn(machineId: number, t: SyncTurn): Promise<SyncReply> {
     if (typeof t.home === 'number' && t.home >= w.id) w.done(typeof t.homeFailed === 'string' ? { problem: `the sync there ended with "${t.homeFailed.slice(0, 300)}". Try once more; if it says the same, that has to be fixed first` } : null);
   }
   if (t.lost) await endAway(dir, (await stat(join(dir, 'beat')).catch(() => null))?.mtimeMs ?? Date.now(), false);
+  if (t.gaveUp) await startGivenUp(machineId, dir, t.gaveUp);
   return inLine(endLine, dir, () => syncFiles(machineId, t));
 }
 
@@ -644,8 +668,11 @@ async function syncFiles(machineId: number, t: SyncTurn): Promise<SyncReply> {
     .filter((s) => SIGNALS.test(s))
     .slice(Math.max(0, Number(t.signals) || 0));
   const at = await placedNow(dir);
+  if (over || !at || t.put?.['pid.json'] !== undefined) startOver(dir);
+  else startSaid(machineId, at.name, dir, syncKey(dir, at), t.start);
+  const stuck = stuckStart(dir, contact.get(machineId)?.since ?? 0) !== null;
   const checkpoint = Math.max(0, ...(asked.get(dir) ?? []).map((w) => w.id));
-  return { sizes, ...(steer ? { steer } : {}), signals, ...(at?.state ? { script: (await syncScript()).hash } : {}), ...(checkpoint ? { checkpoint } : {}) };
+  return { sizes, ...(steer ? { steer } : {}), signals, ...(at?.state ? { script: (await syncScript()).hash } : {}), ...(checkpoint ? { checkpoint } : {}), ...(stuck ? { giveUp: true as const } : {}) };
 }
 
 /** The turn's folder as a tar stream, for the agent that is to start it. shortcut: `pin/` (4 MB) goes every time; cache it by version on the machine if that shows on a slow link. */

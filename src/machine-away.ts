@@ -8,6 +8,7 @@
 //   - a closed minion's copy is cleared once it is GRACE_MS old (as its worktree here is), or at once while that machine
 //     is short of disk (#2924), after the same rescue, unless
 //     something only there can't come home (a repo of its own, a key): then it stays, and the chat says why.
+import { startLine } from './machine-start.ts';
 import { dirname } from 'node:path';
 import type { Store } from './db.ts';
 import { syncDir, type TurnState } from './machine-sync.ts';
@@ -215,10 +216,10 @@ export function awayNote(a: AwayEnd): string {
 /** A resume owed for a turn that ended away: its chat line and its prompt. */
 export const awayResume = (a: AwayEnd | undefined, otherwise: { note: string; prompt: string }) => (a ? { note: `Carried on from ${a.name}'s last checkpoint`, prompt: awayPrompt(a) } : otherwise);
 
-/** A running minion's "Machine away" status line, from the turn's folder: memory only, as Runner.view runs on every status change (test/off-thread-fs.test.ts). */
+/** A running minion's status line while its machine is away or has yet to start it, from the turn's folder: memory only, as Runner.view runs on every status change (test/off-thread-fs.test.ts). */
 export function awayLine(dir: string): string | null {
   const a = awayAt(dir);
-  return a && `Machine away: ${a.name}${a.since ? `, since ${pacificStamp(a.since)}` : ''}`;
+  return a ? `Machine away: ${a.name}${a.since ? `, since ${pacificStamp(a.since)}` : ''}` : startLine(dir);
 }
 
 /**

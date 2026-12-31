@@ -208,10 +208,33 @@ git ls-files -z -- ':(glob)**/package-lock.json' ':(glob)**/npm-shrinkwrap.json'
 done`;
 
 /** A turn as this agent takes it up. @param {{ dir: string, local: string, launch: Launch } & Partial<Turn>} t @returns {Turn} */
-const newTurn = (t) => ({ applied: 0, acked: null, sentWhole: {}, starting: false, dropped: false, seeded: false, script: null, home: 0, homeFailed: null, asked: 0, steering: false, checking: false, checked: Date.now(), nextTry: 0, failures: 0, ref: -1, final: false, counting: false, ...t });
+const newTurn = (t) => ({
+  applied: 0,
+  acked: null,
+  sentWhole: {},
+  starting: false,
+  dropped: false,
+  step: 'folder',
+  gaveUp: null,
+  stop: new AbortController(),
+  seeded: false,
+  script: null,
+  home: 0,
+  homeFailed: null,
+  asked: 0,
+  steering: false,
+  checking: false,
+  checked: Date.now(),
+  nextTry: 0,
+  failures: 0,
+  ref: -1,
+  final: false,
+  counting: false,
+  ...t,
+});
 
-/** @param {string} cmd @param {string[]} args @param {number} [timeout] @returns {Promise<{ code: number, out: string, err: string }>} */
-const run = (cmd, args, timeout = 60_000) => new Promise((done) => execFile(cmd, args, { timeout, maxBuffer: 4 << 20 }, (err, out, stderr) => done({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, out: String(out), err: String(stderr || err?.message || '') })));
+/** @param {string} cmd @param {string[]} args @param {number} [timeout] @param {AbortSignal} [signal] @returns {Promise<{ code: number, out: string, err: string }>} */
+const run = (cmd, args, timeout = 60_000, signal = undefined) => new Promise((done) => execFile(cmd, args, { timeout, maxBuffer: 4 << 20, signal }, (err, out, stderr) => done({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, out: String(out), err: String(stderr || err?.message || '') })));
 
 /** How pressed this computer is: "some avg60" of its CPU and memory as whole percents (no kernel pressure files: null), and free memory in GB. */
 export function hostLoad(read = (/** @type {string} */ file) => readFileSync(file, 'utf8')) {
@@ -246,7 +269,7 @@ const read = (/** @type {string} */ file) => {
 /**
  * @typedef {{ wrapper: string[], cwd: string | null, home: string, roots: string[], sync?: { at: string, key: string }, host?: boolean, account?: number }} Launch sync: its state comes from the server and goes back (public/machine-sync.mjs); `at` is that program's folder, `key` what one of it at a time runs for
  * @typedef {{ start?: boolean, git?: boolean, roots?: string[], final?: boolean, mode?: 'rescue' | 'clear', all?: boolean }} SyncAsk
- * @typedef {{ dir: string, local: string, launch: Launch, applied: number, acked: Record<string, number> | null, sentWhole: Record<string, string>, starting: boolean, dropped: boolean, seeded: boolean, script: string | null, home: number, homeFailed: string | null, asked: number, steering: boolean, checking: boolean, checked: number, nextTry: number, failures: number, ref: number, final: boolean, boxed?: boolean, boot?: string | null, rescuing?: boolean, rescued?: true | string, counting: boolean }} Turn
+ * @typedef {{ dir: string, local: string, launch: Launch, applied: number, acked: Record<string, number> | null, sentWhole: Record<string, string>, starting: boolean, dropped: boolean, step: string, gaveUp: string | null, stop: AbortController, seeded: boolean, script: string | null, home: number, homeFailed: string | null, asked: number, steering: boolean, checking: boolean, checked: number, nextTry: number, failures: number, ref: number, final: boolean, boxed?: boolean, boot?: string | null, rescuing?: boolean, rescued?: true | string, counting: boolean }} Turn
  */
 
 /** src/needs-probe.mjs NEEDS_SH, the same (test/machine-needs.test.ts holds them equal): this file is one its agent downloads, with no imports of ours. */
@@ -475,6 +498,9 @@ export class Worker {
       steer: size(join(t.local, 'steer.jsonl')),
       signals: t.applied,
       alive,
+      // How its start goes (src/machine-start.ts).
+      ...(t.starting ? { start: t.step } : {}),
+      ...(t.gaveUp ? { gaveUp: t.gaveUp } : {}),
       ...(lost ? { lost } : {}),
       ...rescued,
       ...(t.home ? { home: t.home } : {}),
@@ -495,6 +521,22 @@ export class Worker {
     if (Number(r.checkpoint) > t.asked) t.asked = Number(r.checkpoint);
     if (typeof r.steer === 'string' && !t.steering) void this.steer(t, Buffer.from(r.steer, 'base64'));
     if (Array.isArray(r.signals) && r.signals.length) await this.signal(t, r.signals);
+    if (r.giveUp) this.giveUp(t);
+  }
+
+  /** Nothing of its start has moved for minutes, so the app runs it elsewhere, once it can't run here: before its launch nothing launches it, and after that only if its wrapper has not taken its spec (src/turn-run.mjs, takeSpec). @param {Turn} t */
+  giveUp(t) {
+    if (!t.starting || t.gaveUp) return;
+    try {
+      renameSync(join(t.local, 'spec.json'), join(t.local, 'spec.dropped'));
+    } catch {
+      if (t.step === 'launch') return;
+    }
+    t.dropped = true;
+    t.gaveUp = t.step;
+    this.log(`Turn ${t.dir.split('/').pop()} was stuck starting (${t.step}): given back to the app.`);
+    t.stop.abort();
+    this.poke();
   }
 
   /**
@@ -616,12 +658,14 @@ export class Worker {
     const { at, key } = /** @type {{ at: string, key: string }} */ (t.launch.sync);
     const now = async () => {
       try {
+        if (ask.start && t.dropped) return { gone: true };
+        if (ask.start) t.step = 'files';
         await first();
         const program = await this.syncProgram(t);
         // Its container may have stopped with the machine since the turn began.
         if (!ask.start) await this.ensureBox(t.launch, t);
         const arg = Buffer.from(JSON.stringify({ app: `http://127.0.0.1:${this.port}`, dir: t.dir, state: at, ...ask })).toString('base64');
-        const r = await this.exec(this.cfg.podman, [...this.inBox(boxOf(this.cfg, t.launch)), this.cfg.node ?? t.launch.wrapper[0], program, arg], ask.start ? 60 * 60_000 : 15 * 60_000);
+        const r = await this.exec(this.cfg.podman, [...this.inBox(boxOf(this.cfg, t.launch)), this.cfg.node ?? t.launch.wrapper[0], program, arg], ask.start ? 60 * 60_000 : 15 * 60_000, ask.start ? t.stop.signal : undefined);
         const last = r.out.trim().split('\n').pop() ?? '';
         return r.code || !last.startsWith('{') ? { error: (r.err.trim() || last || `exit ${r.code}`).slice(-300) } : JSON.parse(last);
       } catch (err) {
@@ -733,18 +777,24 @@ export class Worker {
       if (launch.cwd && this.mine(launch.cwd)) mkdirSync(this.local(launch.cwd), { recursive: true });
       // A host turn's start (T8): the folders' files written after it are the ones its end counts.
       if (launch.host === true) writeFileSync(join(t.local, 'host-began'), '');
+      t.step = 'box';
       await this.ensureBox(launch, t);
       t.boxed = true;
       // After the container: whether systemd runs in it decides the turn's XDG_RUNTIME_DIR.
       this.fitSpec(t);
       if (launch.sync && !t.dropped) await this.bring(t);
-      if (launch.sync && !t.dropped && launch.cwd && this.mine(launch.cwd)) await this.deps(launch);
+      if (launch.sync && !t.dropped && launch.cwd && this.mine(launch.cwd)) {
+        t.step = 'packages';
+        await this.deps(launch);
+      }
       if (t.dropped || !existsSync(join(t.local, 'spec.json'))) return;
       const wrapper = [this.cfg.node ?? launch.wrapper[0], ...launch.wrapper.slice(1)];
-      const r = await this.exec(this.cfg.podman, [...this.inBox(boxOf(this.cfg, launch), '-d'), ...wrapper]);
+      t.step = 'launch';
+      const r = await this.exec(this.cfg.podman, [...this.inBox(boxOf(this.cfg, launch), '-d'), ...wrapper], undefined, t.stop.signal);
       if (r.code) throw new Error(`the turn's wrapper did not start: ${r.err.trim()}`);
       this.log(`Turn ${dir.split('/').pop()} started.`);
     } catch (err) {
+      if (t.gaveUp) return; // the app has it, and says so itself
       this.log(`Turn ${dir.split('/').pop()} could not start: ${err.message}`);
       // Told as the turn's end, the way a container that won't start is at home.
       if (existsSync(t.local) && !existsSync(join(t.local, 'exit.json'))) writeFileSync(join(t.local, 'exit.json'), JSON.stringify({ code: null, signal: null, error: `${boxOf(this.cfg, launch)}: ${err.message}` }));
@@ -759,8 +809,9 @@ export class Worker {
   /** Bring the minion's worktree, session and folders here, before its turn starts. @param {Turn} t */
   async bring(t) {
     for (let tries = 1; ; tries++) {
+      t.step = 'line';
       const r = await this.stateSync(t, { start: true });
-      if (r.gone) return void (t.dropped = true);
+      if (r.gone || t.dropped) return void (t.dropped = true);
       if (r.ok) break;
       if (tries >= 3) throw new Error(`this minion's files could not be brought here: ${r.error}`);
       await sleep(2000);
@@ -773,7 +824,7 @@ export class Worker {
 
   /** The turn's folder from the server, unpacked here. @param {Turn} t */
   async fetchFolder(t) {
-    const res = await this.call(`/api/machines/turn-folder?dir=${encodeURIComponent(t.dir)}`, { signal: AbortSignal.timeout(120_000) });
+    const res = await this.call(`/api/machines/turn-folder?dir=${encodeURIComponent(t.dir)}`, { signal: AbortSignal.any([t.stop.signal, AbortSignal.timeout(5 * 60_000)]) });
     if (!res.ok) throw new Error(`the app answered ${res.status} for the turn's folder`);
     mkdirSync(t.local, { recursive: true, mode: 0o700 });
     const tar = spawn('tar', ['-C', t.local, '-xf', '-'], { stdio: ['pipe', 'ignore', 'pipe'] });

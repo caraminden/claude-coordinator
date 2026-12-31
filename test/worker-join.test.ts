@@ -705,3 +705,62 @@ test('what needs signing in there: an expired sign-in even beside one that works
   assert.deepEqual(signInTrouble({ signed_in: false, accounts: null }), { expired: [], works: [] });
   assert.equal(signInTrouble({ signed_in: null, accounts: null }), null);
 });
+
+test('a worker that took a turn and never started it gets no more until a self-test it is given by itself passes; one that fails is given again, later and later (#3198)', async () => {
+  const { join, machine, at, say, settings } = joined();
+  const MIN = 60_000;
+  /** The clock moves on, the worker still here. */
+  const later = async (min: number) => {
+    at.now += min * MIN;
+    at.sync = at.now;
+    await say();
+    join.tick();
+  };
+  const testNow = async (over: Record<string, string> = {}) => say({ test: all(String(Reflect.get(await say(), 'test')), over) });
+  await say();
+  join.startTest(machine);
+  await testNow();
+  assert.equal(join.hold(7), null);
+
+  at.now += 1;
+  at.ships = true;
+  join.startFailed(7, 'files');
+  assert.match(join.hold(7)!, /took a turn and got stuck copying its files/);
+  assert.equal(join.renews(7), false, 'waiting there is not for something that ends by itself');
+  assert.equal(join.view(machine).stuck?.on, 'copying its files');
+  assert.equal(join.testing(7), false, "not over a ship's tests");
+  at.ships = false;
+  join.tick();
+  assert.equal(join.testing(7), true, 'tested at once');
+  await testNow({ link: 'fail' });
+  assert.ok(join.hold(7));
+  await later(9);
+  assert.equal(join.testing(7), false);
+  await later(1);
+  assert.equal(join.testing(7), true, 'again after 10 minutes');
+  await testNow();
+  assert.equal(join.hold(7), null, 'it takes turns again');
+  assert.equal(join.view(machine).stuck, null);
+
+  // Passing its test and still not starting turns: the waits grow.
+  await later(1);
+  join.startFailed(7, 'files');
+  assert.equal(join.testing(7), false);
+  await later(30);
+  assert.equal(join.testing(7), true);
+  // A turn stuck while it is being tested: that test proves nothing of it.
+  at.now += 1;
+  join.startFailed(7, 'launch');
+  await testNow();
+  assert.match(join.hold(7)!, /starting Claude/);
+  join.forget(7);
+  assert.equal(join.hold(7), null);
+  assert.equal(settings.size, 0);
+
+  // Set up by hand, with no self-test: tried again after a while.
+  join.startFailed(7, 'box');
+  assert.ok(join.hold(7));
+  at.now += 10 * MIN;
+  join.tick();
+  assert.equal(join.hold(7), null);
+});

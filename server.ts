@@ -70,6 +70,7 @@ import { MachinePools } from './src/machine-pools.ts';
 import { MachineNeeds, needKind, newer, ownNeeds, PerigeeNeeds, RepoNeedsCache, type Has } from './src/machine-needs.ts';
 import { MachineCopies, wireCopies } from './src/machine-away.ts';
 import { awayTick, machineAsks, machineLink, workerInfo } from './src/machine-turn.ts';
+import { machineStarts } from './src/machine-start.ts';
 import { imageFile, WorkerJoin } from './src/worker-join.ts';
 import { RoleSetups, shippedImages } from './src/role-setup.ts';
 import { shipsOn, ShipWatch } from './src/ci-ships.ts';
@@ -1099,6 +1100,7 @@ const workers = new WorkerJoin({
   expiredAt: (id) => runner.pools?.expiredAt(id) ?? [],
   now: Date.now,
 });
+machineStarts.failed = (id, step) => workers.startFailed(id, step);
 machines.workers = workers;
 if (!BOOT_CHECK)
   every('worker rows', 1000, () => {

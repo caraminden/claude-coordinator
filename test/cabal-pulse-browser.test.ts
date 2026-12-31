@@ -59,7 +59,7 @@ for (const width of [1440, 390]) {
 
     // Another Grunt calls: the same row element says so, still focused.
     await page.eval(`(() => { window.row = document.querySelector('.cabal-row[data-row="1"]'); row.focus(); pulse.live[1].grunt = 'Check the text'; })()`);
-    await waitFor(page, 'the new Grunt', `${seen(1, '.cabal-life')}.startsWith('Grunt: Check the text')`);
+    await waitFor(page, 'the new Grunt', `${seen(1, '.cabal-life')}.endsWith('Grunt: Check the text')`);
     assert.equal(await page.eval(`row.isConnected && document.activeElement === row`), true);
 
     // A read that fails says nothing new, so it never ages a member into a quiet one.

@@ -30,6 +30,8 @@ export interface ProgressTask {
   /** The status the minion set on this step itself (the plan tool's `status`), which wins over the server's guess. */
   own?: 'todo' | 'doing' | 'done' | 'dropped';
   seen?: boolean;
+  /** A review the plan is on by a reviewer started or the minion's word, not only by its skill opened (#3171). */
+  judged?: boolean;
   stage?: string;
 }
 

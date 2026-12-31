@@ -484,6 +484,44 @@ test('a review before the build is not gone back to by the one after it; the rev
   assert.deepEqual([c.bar(), stepName(c.p, true)], ['cccip', 'Self-review']);
 });
 
+test('only a reviewer, never the review skill alone, ends the builds before a review; a named build alone comes back (#3171)', () => {
+  const skill = (c) => c.call('Skill', { skill: 'citadel:self-review' });
+  const c = chat([['build', 'A'], ['review'], ['test'], ['build', 'B'], ['ship']]);
+  c.edit();
+  skill(c);
+  c.test();
+  assert.equal(c.bar(), 'iiipp', 'checks run before the reviewer');
+  c.plan([{ n: 4, status: 'doing' }]);
+  assert.equal(c.bar(), 'iiiip');
+  const d = chat([['test'], ['build', 'A'], ['review'], ['build', 'B']]);
+  d.test();
+  d.edit();
+  skill(d);
+  assert.equal(d.bar(), 'ciip', 'the test step keeps its tick');
+  const e = chat([['build', 'A'], ['build', 'B'], ['review'], ['build', 'C']]);
+  e.edit();
+  e.review();
+  assert.equal(e.bar(), 'ccip');
+  e.plan([{ n: 2, status: 'doing' }]);
+  assert.equal(e.bar(), 'ciip', 'A was not named');
+});
+
+test('builds a reviewer ends split their time by the guesses (#3171)', () => {
+  const c = chat([
+    ['build', 'A', 10],
+    ['build', 'B', 20],
+    ['review', 'R', 5],
+    ['build', 'C', 5],
+  ]);
+  c.edit();
+  c.at(30);
+  c.review();
+  assert.deepEqual(
+    c.p.tasks.map((t) => Math.round((t.work ?? 0) / 60_000)),
+    [10, 20, 0, 0],
+  );
+});
+
 test('Grunts out on steps show beside the step underway until they hand back, and a background one until the turn ends (#2201)', () => {
   const c = chat([['read', 'Look'], ['build', 'Parser'], ['build', 'Page'], ['test', 'Test'], ['read', 'Again'], ['ship']]);
   c.read();

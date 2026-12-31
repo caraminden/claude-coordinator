@@ -758,6 +758,7 @@ function applyPlan(p, callId, input, at) {
     updateTask(p, idx, update, at);
     // The minion's own word wins for its step (#1923): done stays done, doing is where the plan is, todo takes it back.
     if (s.status) Object.assign(task, { own: s.status, seen: s.status !== 'todo' });
+    if (s.status && task.kind === 'review') task.judged = s.status !== 'todo';
     if (s.status === 'doing') {
       for (const t of p.tasks) if (t !== task && t.own === 'doing') t.own = undefined;
       p.side = task.kind ? null : task.id;
@@ -881,10 +882,9 @@ function sawWork(p, work, at) {
   // Newer work than the minion's own word: a step it took back is worked on again.
   if (to !== cur) for (const t of p.tasks) if (t.own === 'doing') t.own = undefined;
   if (to !== cur || stages[to].every((t) => t.own === 'todo' || t.own === 'done')) for (const t of stages[to]) if (t.own === 'todo') t.own = undefined;
-  const loose = p.prep;
   if (!prep || to !== cur) p.prep = prep;
   p.planMoved = true;
-  goTo(p, stages, to, at, kind, { prep, loose });
+  goTo(p, stages, to, at, kind, prep);
 }
 
 /**
@@ -895,10 +895,10 @@ function sawWork(p, work, at) {
  * move, never a wrong one.
  * A reviewer started once something is built (#3171) is the first review after the last build reached, the builds
  * between passed as they are between stages; fixing and re-testing what it found is still that review.
- * `prep`: only the review skill was opened; `loose`: that is all that put the plan on its review.
- * @param {Prog} p @param {ProgressTask[][]} stages @param {number} to @param {number | null | undefined} at @param {string} [kind] @param {{ prep?: boolean, loose?: boolean }} [opts]
+ * `prep`: only the review skill was opened, which is no reviewer yet.
+ * @param {Prog} p @param {ProgressTask[][]} stages @param {number} to @param {number | null | undefined} at @param {string} [kind] @param {boolean} [prep]
  */
-function goTo(p, stages, to, at, kind, { prep = false, loose = false } = {}) {
+function goTo(p, stages, to, at, kind, prep = false) {
   const st = stages[to];
   p.at = st[0].id;
   for (const t of st) if (t.own !== 'todo') t.seen = true;
@@ -906,14 +906,14 @@ function goTo(p, stages, to, at, kind, { prep = false, loose = false } = {}) {
   const here = st.some((t) => t.id === p.front);
   const moves = !!kind && (kind !== 'read' || !here);
   const built = st.findLastIndex((t) => t.kind === 'build' && !!p.reached?.includes(t.id));
-  const judged = here && !loose && built >= 0 && st.findIndex((t) => t.id === p.front && t.kind === 'review') > built;
+  const judging = here && built >= 0 ? st.find((t, i) => i > built && t.id === p.front && t.judged) : undefined;
   const last = moves && kind !== 'read' ? st.slice(0, r + 1).findLast((t) => isOpen(t) && t.kind === kind) : undefined;
   const after = kind === 'review' && built >= 0 && st.some((t, i) => i > built && isOpen(t) && t.kind === kind);
-  const back = last && judged ? st.find((t) => t.id === p.front) : after && last && st.indexOf(last) < built ? undefined : last;
+  const back = last && judging ? judging : after && last && st.indexOf(last) < built ? undefined : last;
   const next = moves ? st.findIndex((t, i) => i > r && isOpen(t) && t.kind === kind) : -1;
   const jumps = here && kind !== 'build' && !(after && !prep) && st.slice(r + 1, next).some((t) => isOpen(t) && (t.kind === 'build' || t.kind === 'review'));
   const front = back ?? (next >= 0 && !jumps ? st[next] : undefined) ?? (here ? undefined : (st.slice(0, r + 1).findLast(isOpen) ?? st.find(isOpen)));
-  if (prep && front?.kind === 'review' && front.id !== p.front) p.prep = true;
+  if (front && front.kind === kind && kind === 'review' && !prep) front.judged = true;
   if (front) p.front = front.id;
   const ids = new Set(p.tasks.map((t) => t.id));
   p.reached = [...new Set([...(p.reached ?? []).filter((id) => ids.has(id)), ...(front ? [front.id] : [])])];
@@ -943,25 +943,24 @@ function arrange(p, stages, at) {
     if (!open.length) continue;
     const lead = /** @type {ProgressTask} */ (leadOf(st));
     if (i < cur && !held(i) && lead.seen) {
-      for (const t of open) settle(t, at);
-      // A shared stage's time, split by the guesses: the steps' own can't be told apart.
-      const work = open.reduce((sum, t) => sum + (t.work ?? 0), 0);
-      const guess = open.reduce((sum, t) => sum + (t.estimate ?? 0), 0);
-      if (open.some((t) => t.status !== 'completed')) for (const t of open) t.work = work * (guess ? (t.estimate ?? 0) / guess : 1 / open.length);
+      splitWork(open, at);
       for (const t of open) setStatus(p, t, 'completed', at);
     } else if (i === cur) {
       // Only the step its work reached is underway (#2201): those before it are held open, as the server can't say
       // they're finished, unless a Grunt started for one is still out; those after it haven't started.
       const front = /** @type {ProgressTask} */ (frontOf(p, st));
       const r = reachIn(p, st);
-      // A reviewer at work, or one the plan has moved on from, ends the builds before it and what else was reached, as
-      // between stages (#3171); the review skill opened ahead of it doesn't.
+      // A review a reviewer was started for ends the builds before it and what else was reached, as between stages (#3171).
       const isReached = (/** @type {ProgressTask} */ t) => !!p.reached?.includes(t.id);
-      const review = st.findLastIndex((t, i) => i <= st.indexOf(front) && t.kind === 'review' && isReached(t) && !(p.prep && t === front));
-      const reviewed = st.slice(0, review + 1).some((t) => t.kind === 'build' && isReached(t));
-      const passed = reviewed ? st.slice(0, review + 1).filter((t) => t !== front && (t.kind === 'build' || isReached(t))) : [];
+      const review = st.findLastIndex((t) => t.judged && isReached(t));
+      const before = st.slice(0, review < st.indexOf(front) ? review + 1 : Math.max(0, review));
+      const passed = before.some((t) => t.kind === 'build' && isReached(t)) ? before.filter((t) => t !== front && isOpen(t) && !gruntOn(p, t) && (t.kind === 'build' || isReached(t))) : [];
+      splitWork(
+        passed.filter((t) => t.kind === 'build'),
+        at,
+      );
       for (const t of open) {
-        if (passed.includes(t) && !gruntOn(p, t)) {
+        if (passed.includes(t)) {
           setStatus(p, t, 'completed', at);
           continue;
         }
@@ -987,6 +986,15 @@ function arrange(p, stages, at) {
       for (const t of open) if (!(t.kind === 'review' && t.status === 'completed')) setStatus(p, t, 'pending', at);
     }
   }
+}
+
+/** The time of steps ending together, split by their guesses: their own can't be told apart. */
+/** @param {ProgressTask[]} steps @param {number | null | undefined} at */
+function splitWork(steps, at) {
+  for (const t of steps) settle(t, at);
+  const work = steps.reduce((sum, t) => sum + (t.work ?? 0), 0);
+  const guess = steps.reduce((sum, t) => sum + (t.estimate ?? 0), 0);
+  if (steps.some((t) => t.status !== 'completed')) for (const t of steps) t.work = work * (guess ? (t.estimate ?? 0) / guess : 1 / steps.length);
 }
 
 /** A step's status, with the times that go with it (#571). One that is back underway keeps its start and the work before. */

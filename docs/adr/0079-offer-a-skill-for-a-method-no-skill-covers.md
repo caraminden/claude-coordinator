@@ -10,7 +10,7 @@ outline", "A fresh agent repeats it", and shared-folder history "Yes, as its own
 
 - The test, the offer and its answers live in `kit/skills/retro/MISSING-SKILLS.md`. Every retro reads it (step 3), and so
   does each scheme's weekly ship lessons run (step 9), which now also starts when 5 minions worked since its last run,
-  shipping or not, or when a put-off offer is due. New schemes get that run as they are made.
+  shipping or not (one is enough once that run is 4 weeks old), or when a put-off offer is due. Every scheme gets that run.
 - An offer is a handoff named `skill-<name>.md`, so the ideas ledger already tracks it. Not yet is `later` and comes back
   after two weeks; No is `declined`. The Taskmaster's weekly note leaves these out, so nobody is asked twice.
 - A skill that captures a method ships after a fresh Grunt repeats a finished piece from it (`citadel:writing-for-agents`).

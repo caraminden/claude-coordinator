@@ -138,7 +138,7 @@ Guidance is a fix for a failure you have watched happen. Before writing it, run 
 
 **A skill that captures a method worked out here** gets a repeat in place of steps 1 and 2 (Cara, 2026-12-30, picked "A fresh agent repeats it"): a fresh Grunt redoes one small piece that is already finished, from the skill and the files it names alone, without seeing the finished one. Compare the two. Wherever it got stuck, guessed or drifted, fix the skill and give the next fresh Grunt the same piece, until one gets through and its result would have been accepted.
 
-*Done when* the baseline failed (or a repeat got through), the reps with the guidance pass and agree, and every description you touched has a trigger eval whose misfires are fixed or named.
+*Done when* the baseline failed and the reps with the guidance pass and agree (a captured method: a repeat got through), and every description you touched has a trigger eval whose misfires are fixed or named.
 
 ## Importing a third-party skill
 

@@ -138,7 +138,7 @@ export const addAppTurnsCheck = (store: Store, dataDir: string, projectId: numbe
 /** The weekly memory curator (kit/schedules/memory-curator.md, #1111) for a scheme: every scheme gets one (Josh, 2026-11-19, "Every scheme, quiet skip"). */
 export const addMemoryCurator = (store: Store, dataDir: string, projectId: number, templates: Map<string, ScheduleTemplate> = loadTemplates(), now = Date.now()) => addOnce(store, dataDir, projectId, 'memory-curator', `memory_curator:${projectId}`, templates, now);
 
-/** The weekly ship lessons pass (kit/schedules/ship-lessons.md, #1119), added as a scheme is made (#3180: it also looks for missing skills, so a scheme that ships nothing needs it) or on its first ship lines. */
+/** The weekly ship lessons pass (kit/schedules/ship-lessons.md, #1119), for a scheme: every scheme gets one, since it also looks for a missing skill where nothing ships (#3180). */
 export const addShipLessons = (store: Store, dataDir: string, projectId: number, templates: Map<string, ScheduleTemplate> = loadTemplates(), now = Date.now()) => addOnce(store, dataDir, projectId, 'ship-lessons', `ship_lessons_check:${projectId}`, templates, now);
 
 /** The monthly glossary drift check (kit/schedules/glossary-drift.md, #1774) for a scheme: every scheme gets one, as the memory curator does; the run skips at no cost when the scheme is quiet and says so in one line when it has no glossary. */
@@ -215,6 +215,15 @@ export function addMemoryCurators(store: Store, dataDir: string): string[] {
   return store
     .listProjects()
     .map((p) => addMemoryCurator(store, dataDir, p.id, templates))
+    .filter((l): l is string => !!l);
+}
+
+/** At boot: every scheme gets its ship lessons pass (once each, as above). */
+export function addShipLessonsPasses(store: Store, dataDir: string): string[] {
+  const templates = loadTemplates();
+  return store
+    .listProjects()
+    .map((p) => addShipLessons(store, dataDir, p.id, templates))
     .filter((l): l is string => !!l);
 }
 

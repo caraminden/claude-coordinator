@@ -864,8 +864,12 @@ export class Schedules {
   }
 }
 
-/** This many minions at work since its last run start the weekly ship lessons run, for its look for a missing skill (#3180). */
+/**
+ * This many minions at work since its last run start the weekly ship lessons run, for its look for a missing skill
+ * (#3180). Once that run is SKILL_LOOK_MS old one is enough, so a small scheme's long work is looked at too.
+ */
 export const SKILL_LOOK_MINIONS = 5;
+export const SKILL_LOOK_MS = 28 * 24 * 60 * 60_000;
 
 /** The minion a run starts: its title, type, model and effort (runsOn, with its template `t`), assigned to the schedule's maker while they're around. */
 export function runMinion(s: Schedule, maker: Pick<User, 'name' | 'disabled_at'> | undefined, t?: ScheduleTemplate) {
@@ -1002,7 +1006,8 @@ export class ScheduledRuns {
     }
     // Ship lessons (#1119) skips, as free, a stretch with no new lines or too few open ones to repeat, and no ship that left a fault (#2926).
     // It also looks for a missing skill (#3180), so enough minions at work, shipping or not, or a put-off offer that is due starts it too.
-    if (s.template === 'ship-lessons' && store.schedules.minionsWorkedSince(s, by) < SKILL_LOOK_MINIONS && !store.ideas.skillOffersDue(s.project_id, now).length) {
+    const looks = now - store.schedules.since(s) > SKILL_LOOK_MS ? 1 : SKILL_LOOK_MINIONS;
+    if (s.template === 'ship-lessons' && store.schedules.minionsWorkedSince(s, by) < looks && !store.ideas.skillOffersDue(s.project_id, now).length) {
       const newest = store.lessons.newestOpen(s.project_id);
       const open = store.lessons.list(s.project_id, { limit: 2 }, now).length;
       if ((!newest || newest <= store.schedules.since(s) || open < 2) && !(await shipUnfixed(store, s.project_id, { since: store.schedules.since(s) }, now)).total) {

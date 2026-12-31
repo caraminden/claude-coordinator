@@ -7,9 +7,8 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
-import { ScheduledRuns } from '../src/schedules.ts';
 import { LATER_STALE_MS } from '../src/ideas.ts';
-import { SKILL_LOOK_MINIONS } from '../src/schedules.ts';
+import { ScheduledRuns, SKILL_LOOK_MINIONS, SKILL_LOOK_MS } from '../src/schedules.ts';
 import { isFiller, parseLearned, queueLesson } from '../src/ship-lessons.ts';
 import { shipUnfixed, unfixedOf } from '../src/ship-unfixed.ts';
 import { addReview, agentToken, bootServer, until } from './helpers.ts';
@@ -163,17 +162,29 @@ test('the weekly run skips free with fewer than two open lines or none new since
   await runs.runDue();
   assert.equal(made.length, 3, 'enough minions at work');
 
-  // A skill offer put off over two weeks ago starts it in a quiet week.
+  // One minion is enough once the last run is four weeks old.
   store.updateTicket(made[2], { status: 'closed' });
+  db.prepare('UPDATE turns SET ended_at = 1').run();
+  works('Cara');
+  due();
+  await runs.runDue();
+  assert.equal(made.length, 3, 'one minion in a week is too few');
+  db.prepare('UPDATE schedules SET last_run_at = ? WHERE id = ?').run(Date.now() - SKILL_LOOK_MS - 1000, s.id);
+  due();
+  await runs.runDue();
+  assert.equal(made.length, 4, 'one minion in four weeks');
+
+  // A skill offer put off over two weeks ago starts it in a quiet week.
+  store.updateTicket(made[3], { status: 'closed' });
   db.prepare('UPDATE turns SET ended_at = 1').run();
   due();
   await runs.runDue();
-  assert.equal(made.length, 3, 'quiet');
+  assert.equal(made.length, 4, 'quiet');
   const offer = store.ideas.upsert(p.id, '', 'handoffs/skill-film.md', { handoff: 'handoffs/skill-film.md', title: 'Film' });
   await store.ideas.edit(offer.id, '#9', { status: 'later' }, Date.now() - LATER_STALE_MS - 1000);
   due();
   await runs.runDue();
-  assert.equal(made.length, 4, 'the offer is due');
+  assert.equal(made.length, 5, 'the offer is due');
 });
 
 // #2926. The wordings are from real ship notes.

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
-import { addAreaReview, addAreaReviews, addArchitectureCheck, addArchitectureChecks, addGlossaryDrift, addGlossaryDrifts, addMemoryCurator, addMemoryCurators } from '../src/standard-audits.ts';
+import { addAreaReview, addAreaReviews, addArchitectureCheck, addArchitectureChecks, addGlossaryDrift, addGlossaryDrifts, addMemoryCurator, addMemoryCurators, addShipLessons, addShipLessonsPasses } from '../src/standard-audits.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'standard-audits-'));
 after(() => rmSync(root, { recursive: true, force: true })); // timing-ok: own temp dir
@@ -16,6 +16,7 @@ const audits = [
   { template: 'glossary-drift', all: addGlossaryDrifts, one: addGlossaryDrift, paused: false },
   { template: 'architecture', all: addArchitectureChecks, one: addArchitectureCheck, paused: false },
   { template: 'memory-curator', all: addMemoryCurators, one: addMemoryCurator, paused: false },
+  { template: 'ship-lessons', all: addShipLessonsPasses, one: addShipLessons, paused: false },
 ];
 
 for (const a of audits)

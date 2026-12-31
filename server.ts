@@ -109,7 +109,7 @@ import { endPauses, kitSyncSchemes, schemePause } from './src/scheme-pause.ts';
 import { EffortRetros, TroubleRetros } from './src/effort-retros.ts';
 import { HeldStarts } from './src/held-starts.ts';
 import { curatorTarget } from './src/memory-curator.ts';
-import { addAppTurnsChecks, addAreaReviews, addArchitectureChecks, addGlossaryDrifts, addMemoryCurators, addShipLessons, backfillStandardAudits } from './src/standard-audits.ts';
+import { addAppTurnsChecks, addAreaReviews, addArchitectureChecks, addGlossaryDrifts, addMemoryCurators, addShipLessons, addShipLessonsPasses, backfillStandardAudits } from './src/standard-audits.ts';
 import { queueLesson } from './src/ship-lessons.ts';
 import { prMerged, settlePrs } from './src/ship-words.ts';
 import { GoneLiveWatch } from './src/gone-live-watch.ts';
@@ -1615,6 +1615,7 @@ try {
   for (const line of backfillStandardAudits(store, DATA_DIR)) console.log(`Standard audits (#799): ${line}`);
   for (const line of addAppTurnsChecks(store, DATA_DIR)) console.log(`App turns check (#844): ${line}`);
   for (const line of addMemoryCurators(store, DATA_DIR)) console.log(`Memory curator (#1111): ${line}`);
+  for (const line of addShipLessonsPasses(store, DATA_DIR)) console.log(`Ship lessons (#3180): ${line}`);
   for (const line of addGlossaryDrifts(store, DATA_DIR)) console.log(`Glossary drift check (#1774): ${line}`);
   for (const line of addAreaReviews(store, DATA_DIR)) console.log(`Area review (#1784): ${line}`);
   for (const line of addArchitectureChecks(store, DATA_DIR)) console.log(`Architecture check (#1797): ${line}`);

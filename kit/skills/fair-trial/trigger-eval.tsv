@@ -1,0 +1,21 @@
+id	expected	prompt
+1	fair-trial	[Josh]: Is Haiku 5.5 good enough for sorting the inbox in Mandate, or do we need Sonnet? Try both on last month's mails and tell me which gets more right.
+2	fair-trial	[Cara]: would one Opus review catch more real bugs than the two Sonnet ones we pay for now? find out properly, not a gut call
+3	fair-trial	[Josh]: I rewrote the referee's system prompt. Before we switch, check on past claims with known answers whether it really makes fewer mistakes than the live one.
+4	fair-trial	[Cara]: put together 30 past ships with a known bug in them so we can score a new version of our reviewer against today's
+5	fair-trial	[Taskmaster]: VoiceAnalyzer: does measuring resonance on steady vowels only agree with Cara's ratings better than the whole clip? Run both numbers over the rated set.
+6	fair-trial	[Josh]: Does high effort actually buy us anything over medium on the quest writer? Budget is about $60, I want a number.
+7	fair-trial	[Cara]: yesterday's A/B on the summariser came out 8 vs 7 wins of 15. is that real? run whatever more it takes to know
+8	fair-trial	[Josh]: Compare tesseract and Claude vision at reading our 40 scanned character sheets, we have the typed originals. Which one do we keep?
+9	fair-trial	[Taskmaster]: Plan the test of whether giving minions the lessons file lowers how often their ships need a later fix. It must be able to say no.
+10	research	[Josh]: Compare Deepgram, AssemblyAI and Azure for speech to text: price, languages, streaming. Short report please.
+11	research	[Cara]: is Opus 5.6 supposed to be better than Fable 5.2 at long code reviews? see what people and Anthropic's docs say
+12	writing-for-agents	[Cara]: minions keep skipping the screenshot step in our UI checks rule. fix the wording and make sure the new one works
+13	writing-for-agents	[Josh]: the research skill's description fires on bug reports. Rewrite it and test that it stops.
+14	replay	[Josh]: Big rewrite of Peek's agent prompt is done. Rerun a few real player chats on the old and the new one before I ship it.
+15	docs-and-mocks	[Cara]: show me three takes on the plot card so I can pick which one looks better
+16	none	[Cara]: generate the innkeeper's line with 4 different voices and link them so I can listen and choose
+17	critique	[Josh]: Have a blind critic judge the new item icons against our art rubric and keep going till they pass.
+18	test-quality	[Josh]: are the tests in this branch any good or do they just pass?
+19	diagnosing-bugs	[Cara]: the minions list got slower since Tuesday, went from 80 ms to 400. find which change did it
+20	skill-stocktake	[Josh]: Which of the kit's skills are worth keeping? Go through them and tell me what to merge or retire.

@@ -2,6 +2,8 @@
 
 The disclosed half of two sections in [`SKILL.md`](SKILL.md): "Testing a skill" and "Importing a third-party skill". Ideas from obra/superpowers, anthropics/skills, getsentry/skills and vercel-labs/skills, in our own words ([`../THIRD_PARTY.md`](../THIRD_PARTY.md), "Mined, not copied").
 
+This file tests one document's wording. To score two versions against each other for a verdict, use `citadel:fair-trial`.
+
 ## The baseline run
 
 - **Brief** a fresh Grunt with the context the guidance will live in (the whole skill or prompt, minus the new part) and a task that tempts the failure. Real paths, a concrete choice, and "do it" rather than "what should you do": a quiz gets the rule recited back.
@@ -34,7 +36,7 @@ A description is tested by what it fires on, among the other descriptions it com
 2. Write the prompts from the work, before rereading the description: prompts that echo its trigger words only prove it matches itself.
 3. **Run** 3 Grunts, each given the whole skill listing (every description a session sees) and the prompts shuffled, without labels: which skills would it invoke before starting? Read every answer. A prompt that splits across reps is the ambiguous one.
 4. This routing check is a proxy: it finds overlaps between descriptions, not the live fire rate. For prompts on a seam, add a live check: a fresh Grunt gets the prompt as its task and reports its first three tool calls.
-5. **Rewriting** a description from the results: set aside about 8 prompts before tuning and check the rewrite on them only at the end, so the description isn't fitted to the prompts it was tuned on.
+5. **Rewriting** a description from the results: set aside about 8 prompts before tuning and check the rewrite on them only at the end.
 6. Keep the set as `trigger-eval.tsv` in the skill's folder (`id`, expected skill or `none`, `a|b` when either is right, prompt) so the next edit re-runs it. One set can cover two neighbours: `diagnosing-bugs/trigger-eval.tsv` covers `bug-fixing` too.
 
 7. **A kit skill's description** also gets the live rerun before it ships: `tools/skill-trigger-eval --base main --runs 3` in the Citadel repo. It runs the real asks in `tools/skill-evals/cases.json` (about 70, from every scheme), each as a Sonnet turn with the kit loaded, against the kit on main and on your branch, and lists the cases that flipped. A flip on a skill you didn't touch is a seam you moved: fix it or name it. A real ask that misfired in a turn goes into `tools/skill-evals/cases.json`.

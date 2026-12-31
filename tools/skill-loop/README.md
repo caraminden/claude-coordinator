@@ -20,11 +20,12 @@ except from a `citadel-job`, which prints `Not booked`: book that yourself with 
 
 ## A loop on another skill
 
-0. **Is the wording the problem?** Take 20 or more real failures of the skill and sort each by cause: unclear wording, no
-   rule, a clear rule missed anyway, a fact nobody had. Loop only when wording or a missing rule leads. Two loops skipped
-   this (bug-fixing, the change reviewer), cost about $290 with the pilot's tool, and neither rewrite was adopted. The sort came after,
-   for $6: none of 40 failures was unclear wording. Start later loops only once this and "Room" (3) say yes, not when
-   the first loop's tool ships.
+A loop is a fair trial: `citadel:fair-trial` holds the general rules, and these steps add what is special to a skill.
+
+0. **Is the wording the problem?** Its gate 1. The causes here: unclear wording, no rule, a clear rule missed anyway, a
+   fact nobody had. Loop only when wording or a missing rule leads: in the first two loops (bug-fixing, the change reviewer)
+   none of 40 failures was unclear wording. Start later loops only once this and "Room" (3) say yes, not when the first
+   loop's tool ships.
 1. **Cases**: `cases/<skill>.json`, and `cases/<skill>/<id>.test.txt` for each case's hidden checks. `skill`, `model`
    and `effort` are what real minions get. A case has the commit its bug was fixed from (`base`), the fix (`fix`), the
    test file the fix changed (`test`), the report the run is given, and `held`: true keeps it out of the rewriting.
@@ -36,21 +37,20 @@ except from a `citadel-job`, which prints `Not booked`: book that yourself with 
    case, suspect the check. Read the held-out checks for the same fault before any rewrite runs on them. An old test that
    feeds the code something the app never makes, or pins how a thing is done that people see only the result of, goes in
    the case's `unfair` list. A red counts only when it is red twice, as a busy box makes boots time out. After a change, `rescore` every version.
-3. **Room**: run the unchanged skill once per case (`--version screen=<kit> --runs 1`). A skill that passes everything
+3. **Room** (its gate 3): run the unchanged skill once per case (`--version screen=<kit> --runs 1`). A skill that passes everything
    has nothing to gain here, so swap in harder bugs until a good part fail, and keep a few easy ones to catch a
    rewrite that breaks what worked.
    Then run `orig-a` and `orig-b` alone and read the last line of `report --orig orig-a,orig-b`: the smallest gain the set
    can show, beside all there is to win. When the first is most of the second, add cases with room before paying for a
-   rewrite's runs. The pilot didn't: only 5 of its 12 held-out cases had room, so it could show a gain of 6.5 points where
-   7.2 were left, and ended in "can't tell". By its spread, 12 cases with room at 3 runs show about 13 points of about 18,
-   and 20 cases about 9. Few cases can only tell a big gain.
-4. **Rules**: `RULES.md` holds the versions, the verdict and its limits. Commit any change to it before a rewrite
-   exists.
+   rewrite's runs. In the pilot only 5 of its 12 held-out cases had room, so it could show a gain of 6.5 points where
+   7.2 were left. By its spread, 12 cases with room at 3 runs show about 13 points of about 18,
+   and 20 cases about 9.
+4. **Rules** (its gate 2): commit `RULES.md` before a rewrite exists, not only before its first scored run.
 5. **Rewrite** a copy of the kit folder (`cp -r kit "$TMPDIR/kit-looped"`), from `waste` and the training runs only.
    `waste` refuses held-out cases. Keep examples in the text unlike any case: the pilot's second draft had one that
    gave a training case's answer away. The kit itself changes only when a person ships the winner.
 6. **Report**: `report` prints the tables, the verdict, and the smallest gain this many cases and runs could have
-   shown. Read that line before calling a "can't tell" a no.
+   shown.
    Two sets of the unchanged skill would call a third one "better" under 1 time in 100, and "worse" about 1 in 5: "worse" asks no
    p, so read it as "not shown to be as good". Either way the original stays.
 

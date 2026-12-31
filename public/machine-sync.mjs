@@ -1493,9 +1493,10 @@ export class Machine {
         base,
         true,
       ).then((names) => left.push(...names));
-    // Deletes last, and not one of a file that is still to arrive: a moved one goes from its old place once it is in its new one.
+    // Deletes last, and not one of a file that is still to arrive: a moved one goes from its old place once it is in its new
+    // one, unless its old place is what is in the way (its copy there is kept).
     const stuck = left.map((rel) => local.get(rel));
-    const drops = plan.dropThere.filter((p) => !stuck.some((st) => same(st, base[p].l))).map((rel) => ({ rel, size: 0 }));
+    const drops = plan.dropThere.filter((p) => !stuck.some((st) => same(st, base[p].l)) || left.some((rel) => rel.startsWith(p + sep))).map((rel) => ({ rel, size: 0 }));
     for (const batch of batches(drops)) for (const p of (await this.json('drop', { root: root.id, all: drops.length, files: batch.map(({ rel }) => ({ rel, expect: remote.get(rel) })) })).dropped) delete base[p];
     // A file deleted there may have been in the way of a folder.
     if (left.length && drops.length) left = await this.push(root, at, left, remote, base, true);

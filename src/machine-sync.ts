@@ -207,10 +207,15 @@ async function lookGit(d: StateDeps, dir: string, at: string, t: Ticket, w: Work
     config: await gitConfig(w.common, await beenOn(w.gitDir, branch, t.branch, ...(onBranch ? [onBranch] : []))),
     exclude: await readFile(join(w.common, 'info', 'exclude'), 'utf8').catch(() => ''),
     main: head ? { head, branch: onBranch } : null,
-    refs: await refsOf(w.common, ['refs/heads', 'refs/remotes', 'refs/tags', `refs/citadel/kept/${t.id}`]),
+    refs: Object.fromEntries(Object.entries(await refsOf(w.common, ['refs/heads', 'refs/remotes', 'refs/tags', `refs/citadel/kept/${t.id}`])).filter(([r]) => !GONE.test(r))),
     snap,
   };
 }
+
+/** A ref keepLost made. */
+const GONE = /\/gone-[0-9a-f]+$/;
+/** Files deleted at once that the chat hears of: what a turn does by itself is no news, a whole folder may be a mistake. */
+const MANY = 50;
 
 /** The last notes said, by turn: a machine offers the same again at every checkpoint. */
 const told = new Set<string>();
@@ -227,6 +232,22 @@ interface Commit {
   prev?: unknown;
   refs?: unknown;
   nested?: unknown;
+}
+
+/** What the turn deleted, or replaced for the first time, that neither a commit nor its new files hold: the worktree as it was is the last that has it, and is kept. */
+async function keepLost(d: StateDeps, dir: string, at: string, t: Ticket, w: Work, cur: { sha: string; head: string }, snap: string) {
+  const g = async (...args: string[]) => (await git(['--git-dir', w.common, ...args])).split('\0').filter(Boolean);
+  // `:<mode> <mode> <old blob> <new blob> <D or M>`, then the path.
+  const diff = await g('diff-tree', '-r', '-z', '--no-renames', '--diff-filter=DM', cur.sha, snap, '--', 'work');
+  const was = diff.filter((_, i) => i % 2 === 0).map((l) => l.split(' '));
+  if (!was.length) return;
+  const held = new Set((await Promise.all([...(cur.head ? [cur.head] : []), `${snap}:work`].map((tree) => g('ls-tree', '-r', '-z', tree)))).flat().map((l) => l.split(/[ \t]/)[2]));
+  const lost = was.filter((l) => !held.has(l[2]));
+  const deleted = lost.filter((l) => l[4] === 'D').length;
+  if (!deleted && (!lost.length || Object.keys(await refsOf(w.common, [`refs/citadel/kept/${t.id}/${basename(dir)}`])).some((r) => GONE.test(r)))) return;
+  const ref = await keep(w, t.id, dir, `gone-${cur.sha.slice(0, 12)}`, cur.sha);
+  console.log(`machine sync: ${pacificStampYear(Date.now())} #${t.number ?? t.id} from ${at}, worktree: ${deleted} deleted, ${lost.length - deleted} replaced, kept in ${ref}`);
+  if (deleted >= MANY) once(d, dir, t.id, `dropped work ${deleted}`, `${deleted} files in the worktree that no commit holds were deleted on ${at}, so they are deleted here too. If that was a mistake: they are kept in ${ref} (its work/ folder).`);
 }
 
 async function commit(d: StateDeps, dir: string, at: string, t: Ticket, w: Work, body: Commit) {
@@ -277,12 +298,7 @@ async function commit(d: StateDeps, dir: string, at: string, t: Ticket, w: Work,
       const ref = await keep(w, t.id, dir, `before-${cur.sha.slice(0, 12)}`, cur.sha);
       once(d, dir, t.id, 'nested-files', `The files of ${nested.join(', ')} that were here are kept in ${ref} (its work/ folder).`);
     }
-    // A file no commit holds, which the turn deleted: this is the last that has it.
-    const gone = (await git(['--git-dir', w.common, 'diff-tree', '-r', '-z', '--name-only', '--no-renames', '--diff-filter=D', cur.sha, snap, '--', 'work'])).split('\0').filter(Boolean);
-    if (gone.length) {
-      const held = new Set(cur.head ? (await git(['--git-dir', w.common, 'ls-tree', '-r', '-z', '--name-only', cur.head])).split('\0') : []);
-      if (gone.some((f) => !held.has(f.slice('work/'.length)))) await keep(w, t.id, dir, `before-${cur.sha.slice(0, 12)}`, cur.sha);
-    }
+    await keepLost(d, dir, at, t, w, cur, snap);
     const own: string[] = [];
     const moves: string[] = [];
     for (const r of refs) {
@@ -345,7 +361,8 @@ function putBy(dir: string, file: string, st: [number, number]) {
 
 /**
  * What a machine's copy deletes or replaces in a folder here, kept beside that folder, on its disk and in no listing:
- * .citadel-sync/kept/<time>-<minion>-<x>/<folder>/, and log.txt there says what came when. Nothing clears it.
+ * .citadel-sync/kept/<time>-<minion>-<x>/<folder>/, and log.txt there says what came when. Nothing clears it: that would
+ * be a delete for good that nobody asked for.
  */
 function keeper(root: StateRoot, t: Ticket, at: string) {
   const under = join(dirname(root.home), STAGING, 'kept');
@@ -534,9 +551,8 @@ export async function stateCall(d: StateDeps, op: string, dir: string, at: Place
     } finally {
       await kept.log('deleted');
     }
-    // What a turn does by itself is no news; a whole folder may be a mistake.
     const all = typeof body.all === 'number' ? body.all : files.length;
-    if (dropped.length && all >= 50) once(d, dir, t.id, `dropped ${root.id} ${all}`, `${all} files in ${root.home} were deleted on ${at.name}, so they are deleted here too. If that was a mistake: they are kept in ${kept.under}/ (its log.txt says which folder).`);
+    if (dropped.length && all >= MANY) once(d, dir, t.id, `dropped ${root.id} ${all}`, `${all} files in ${root.home} were deleted on ${at.name}, so they are deleted here too. If that was a mistake: they are kept in ${kept.under}/ (its log.txt says which folder).`);
     return json(res, 200, { dropped });
   }
   if (op === 'done') {

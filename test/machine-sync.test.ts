@@ -1015,6 +1015,13 @@ test('a file in the way of a folder goes before what is in that folder comes, in
   assert.equal(readFileSync(join(shared, 'notes', 'deep.txt'), 'utf8'), 'in a folder now');
   assert.equal(keptAt(shared).files['shared/notes'], 'a file');
   assert.deepEqual(s.notes, []);
+  // The file itself moves into the folder that takes its name.
+  renameSync(join(s.prefix + shared, 'other'), join(s.prefix + shared, 'was'));
+  mkdirSync(join(s.prefix + shared, 'other'));
+  renameSync(join(s.prefix + shared, 'was'), join(s.prefix + shared, 'other', 'index.md'));
+  await s.machine.sync({ final: true });
+  assert.equal(readFileSync(join(shared, 'other', 'index.md'), 'utf8'), 'x');
+  assert.deepEqual(s.notes, []);
 });
 
 test('a folder that cannot be listed, here or there, says nothing about what it holds', async () => {
@@ -1071,21 +1078,35 @@ test("a file replaced from a machine is kept as it was before the turn; the turn
   assert.match(keptAt(shared).log, /#7 from Desk, shared: 1 replaced, kept in /);
 });
 
-test('a file no commit holds that a turn deletes from its worktree there can be had back here', async () => {
+test('work no commit holds that a turn deletes or replaces in its worktree there can be had back here', async () => {
   const s = await scheme();
   put(join(s.cwd, 'loose', 'notes.txt'), 'never committed');
+  put(join(s.cwd, 'loose', 'moves.txt'), 'only moved');
+  put(join(s.cwd, 'loose', 'draft.txt'), 'draft one');
+  put(join(s.cwd, 'b.txt'), 'edited, not committed');
   await s.machine.sync({ start: true });
-  rmSync(join(s.there, 'loose'), { recursive: true }); // timing-ok: a folder the test made
+  const refs = () => sh(s.repo, 'for-each-ref', '--format=%(refname)', 'refs/citadel/kept/7').split('\n').filter(Boolean);
+  // Git holds the one, and the other is only elsewhere now.
+  unlinkSync(join(s.there, 'dir', 'gone.txt'));
+  renameSync(join(s.there, 'loose', 'moves.txt'), join(s.there, 'moved.txt'));
+  await s.machine.sync({});
+  assert.deepEqual(refs(), []);
+  put(join(s.there, 'loose', 'draft.txt'), 'draft two');
+  await s.machine.sync({});
+  assert.equal(refs().length, 1);
+  assert.equal(sh(s.repo, 'show', `${refs()[0]}:work/loose/draft.txt`), 'draft one');
+  put(join(s.there, 'loose', 'draft.txt'), 'draft three');
+  await s.machine.sync({});
+  assert.equal(refs().length, 1, "the turn's own versions are not kept");
+  unlinkSync(join(s.there, 'loose', 'notes.txt'));
   unlinkSync(join(s.there, 'b.txt'));
   await s.machine.sync({});
   assert.ok(!existsSync(join(s.cwd, 'loose', 'notes.txt')) && !existsSync(join(s.cwd, 'b.txt')), 'the delete goes home');
-  const refs = sh(s.repo, 'for-each-ref', '--format=%(refname)', 'refs/citadel/kept/7').split('\n').filter(Boolean);
-  assert.equal(refs.length, 1);
-  assert.equal(sh(s.repo, 'show', `${refs[0]}:work/loose/notes.txt`), 'never committed');
-  // A committed file is in git already.
-  unlinkSync(join(s.there, 'dir', 'gone.txt'));
-  await s.machine.sync({});
-  assert.equal(sh(s.repo, 'for-each-ref', '--format=%(refname)', 'refs/citadel/kept/7').split('\n').length, 1);
+  const last = refs().find((r) => sh(s.repo, 'show', `${r}:work/loose/draft.txt`) === 'draft three')!;
+  assert.equal(sh(s.repo, 'show', `${last}:work/loose/notes.txt`), 'never committed');
+  assert.equal(sh(s.repo, 'show', `${last}:work/b.txt`), 'edited, not committed');
+  await s.machine.sync({ start: true });
+  assert.equal(sh(s.prefix + s.repo, 'for-each-ref', 'refs/citadel/kept'), '', 'kept here, not sent there');
 });
 
 test('a transcript’s end that never got home is kept when the server’s goes over it, and sent home aside', async () => {

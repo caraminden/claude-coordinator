@@ -60,6 +60,7 @@ test('a question finds its part', () => {
     ['fast-mode'],
   );
   assert.equal(findParts('where can I change the model')[0].name, 'model-picker');
+  for (const q of ['runs on', 'where it runs', 'which computer']) assert.equal(findParts(q)[0]?.name, 'runs-on', q);
   assert.deepEqual(findParts('flux capacitor'), []);
   assert.deepEqual(findParts('fast mode dark mode'), [], 'a word no part has: no link rather than the wrong one');
   assert.equal(findParts('where can I move them')[0].name, 'list-groups');

@@ -32,6 +32,7 @@ export const PARTS: Part[] = [
   { name: 'effort-picker', label: "A minion's effort", page: MINION, where: "beside Send in the minion's chat (the gear on a phone)", words: 'effort thinking low medium high picker' },
   { name: 'ask-on-the-side', label: 'Ask on the side', page: MINION, where: "beside Send in a minion's chat", words: 'aside btw side question' },
   { name: 'minion-menu', label: "A minion's More menu", page: MINION, where: "the line of buttons under a minion's title (the ⋯ on a phone)", words: 'more menu stop dismiss reopen close leave' },
+  { name: 'runs-on', label: 'Where a minion runs', page: MINION, where: "the line under a minion's title (behind ⋯ on a phone)", words: 'runs on where it run which computer machine pc perigee turns set' },
   { name: 'minion-note', label: "A minion's note", page: MINION, where: "the top of a minion's chat", words: 'note people only' },
   { name: 'pin-minion', label: 'Pin a minion', page: MINION, where: "the top of a minion's chat", words: 'pin top list' },
   // Orders → Minion rules

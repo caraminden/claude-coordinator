@@ -22,6 +22,7 @@ import { replyChips } from './replies.js';
 import { releaseChip } from './releases.js';
 import { ultraButton } from './ultrareview.js';
 import { payerLine } from './payer.js';
+import { openRunsOn } from './runs-on.js';
 import { waitingStrip } from './waiting.js';
 import { renderCabalPanel } from './cabal.js';
 import { canBack, canForward, goBack, goForward } from './navstack.js';
@@ -267,6 +268,7 @@ export function renderTicketHead() {
     coord ? '' : personNoteButton(t),
     coord ? '' : pinButton(t),
     coord ? '' : urgentButton(t),
+    coord || t.status === 'closed' ? '' : runsOnButton(t),
     coord ? '' : propertyChip(t),
     coord ? '' : chainLink(t, renderTicketHead),
     budgetChip(t),
@@ -594,6 +596,13 @@ function pinButton(t) {
     icon('pin'),
     h('span', { class: 'wide-only' }, pinned ? 'Pinned' : 'Pin'),
   );
+}
+
+/** Where its turns run, opening the same dialog as the right-click menu's entry. */
+/** @param {Ticket} t */
+function runsOnButton(t) {
+  const on = t.runs_on?.on;
+  return h('button', { type: 'button', class: `note-btn runs-on-btn${on ? ' on' : ''}`, 'data-part': 'runs-on', title: 'Where its turns run: pick a computer', onclick: () => openRunsOn(t) }, `⌂ Runs on: ${on ?? 'anywhere'}`);
 }
 
 /** "$14 of about $6.50" (#1114): what the minion has cost against what its kind of work usually does; amber once past the ask. */

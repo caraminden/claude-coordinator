@@ -41,6 +41,7 @@
 .ticket-head .note-btn { flex: none; display: inline-flex; align-items: center; gap: 0.3rem; height: var(--head-btn); padding: 0 0.45rem; border: 0; border-radius: 6px; background: none; color: var(--muted); }
 .ticket-head .note-btn:is(:hover, :focus-visible) { background: var(--line); color: var(--ink); }
 .ticket-head .pin-btn.on { color: var(--accent); }
+.ticket-head .runs-on-btn.on { color: var(--ink); }
 .ticket-head .pin-btn.on .icon { fill: currentColor; }
 .ticket-head .urgent-btn.on { color: var(--error); background: color-mix(in srgb, var(--error) 10%, transparent); font-weight: 600; }
 .ticket-head .urgent-btn.on:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--error) 18%, transparent); color: var(--error); }
@@ -102,10 +103,10 @@ button.secondary:is(.act-reopen, .act-unpark) { --act: var(--done); }
 @media (min-width: 801px) {
   .ticket-head .head-sub[data-tight] > .head-fit-more { display: inline-flex; flex: none; align-items: center; justify-content: center; width: var(--head-btn); height: var(--head-btn); padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 1.3rem; line-height: 1; }
   .ticket-head .head-sub > .head-fit-more:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--line); color: var(--ink); }
-  .ticket-head .head-sub[data-tight]:not([data-open]) > :not(.ship.f-broken, .spacer, .act-stop, .act-dismiss, .act-reopen, .head-fit-more, .find-box, .head-nav) { display: none; }
+  .ticket-head .head-sub[data-tight]:not([data-open]) > :not(.ship.f-broken, .runs-on-btn, .spacer, .act-stop, .act-dismiss, .act-reopen, .head-fit-more, .find-box, .head-nav) { display: none; }
   .ticket-head .head-sub[data-tight][data-open] { flex-wrap: wrap; }
   .ticket-head .head-sub[data-tight][data-open]::after { content: ''; order: 1; flex-basis: 100%; }
-  .ticket-head .head-sub[data-tight][data-open] > :not(.ship.f-broken, .spacer, .act-stop, .act-dismiss, .act-reopen, .head-fit-more, .find-box, .head-nav) { order: 2; }
+  .ticket-head .head-sub[data-tight][data-open] > :not(.ship.f-broken, .runs-on-btn, .spacer, .act-stop, .act-dismiss, .act-reopen, .head-fit-more, .find-box, .head-nav) { order: 2; }
 }
 /* Beside two open sidebars the line is full: the words Pin, Note and Ultra can spare make room for Urgent's (#1889). */
 @media (min-width: 801px) and (max-width: 1700px) {
@@ -145,7 +146,7 @@ button.secondary:is(.act-reopen, .act-unpark) { --act: var(--done); }
   .ticket-head .head-sub[hidden] { display: none; }
   /* A minion's ✎ for a new person note (#146): just the pen on phones. */
   .ticket-head .note-btn { width: var(--head-btn); height: var(--head-btn); justify-content: center; padding: 0; }
-  .ticket-head .note-btn.urgent-btn { width: auto; padding: 0 0.45rem; } /* it says who, on a phone too */
+  .ticket-head .note-btn:is(.urgent-btn, .runs-on-btn) { width: auto; padding: 0 0.45rem; } /* they say who or where, on a phone too */
   /* In the ⋯ menu: ↻ ‹ › end the line. */
   .ticket-head .head-sub .head-nav { margin-left: auto; }
   .ticket-head .head-sub .head-nav > .refresh-btn { width: var(--head-btn); height: var(--head-btn); }

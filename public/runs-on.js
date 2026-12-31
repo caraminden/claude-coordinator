@@ -1,9 +1,10 @@
 // Where a minion's turns run (Build 7 T4; src/runs-on.ts): anywhere, at perigee only, or on one computer of the
-// person's own. Opened from the minion's right-click menu.
+// person's own. Opened from the minion's page and its right-click menu.
 /** @import { RunsOnChoice, Ticket } from './types.js' */
 import { ago, api, h, view } from './base.js';
 import { renderSidebar } from './sidebar.js';
 import { renderTyping } from './thread.js';
+import { renderTicketHead } from './thread-head.js';
 import { openDialog } from './ui/dialog.js';
 import { optimistic } from './ui/optimistic.js';
 
@@ -17,7 +18,7 @@ function setRunsOn(t, on) {
   const show = (of) => {
     for (const o of objects(t.id)) o.runs_on = of(o);
     renderSidebar();
-    if (view?.id === t.id) renderTyping();
+    if (view?.id === t.id) renderTicketHead(); // the typing line too
   };
   optimistic({
     key: `runs-on:${t.id}`,

@@ -219,7 +219,7 @@ const SIGNALS = /^SIG(INT|TERM|KILL)$/;
 
 /** What the chat says when a machine had no room for the turn it took, or (`stuck`) never got it started. */
 export const unbegunNote = (name = 'Its computer', stuck?: string) =>
-  stuck ? `${name} didn't start this turn: it got stuck ${stuckOn(stuck)}. No Claude ran, so it is back in line, and ${name} gets no turns until it passes a test.` : `${name} had no room for this turn after all, so it is back in line. No Claude ran.`;
+  stuck ? `${name} didn't start this turn: it got stuck ${stuckOn(stuck)}. No Claude ran, so it is back in line, and ${name} gets no turns until it passes a test (set up by hand: for up to an hour).` : `${name} had no room for this turn after all, so it is back in line. No Claude ran.`;
 
 /** The folder's `machine` file, or null: not a machine turn (or its folder is gone). */
 export function placedAt(dir: string): Placed | null {

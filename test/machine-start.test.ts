@@ -315,7 +315,7 @@ test('taken back, its message runs again as a plain turn, with the reason in the
     assert.equal(store.getSetting<{ retries?: unknown }>(`turn:${t.id}`)?.retries, undefined, 'counted towards no cap');
     const said = store.eventsOfKinds(t.id, ['note', 'error']).map((e) => String(JSON.parse(e.data).text));
     assert.ok(
-      said.some((s) => s === "laptop didn't start this turn: it got stuck copying its files. No Claude ran, so it is back in line, and laptop gets no turns until it passes a test."),
+      said.some((s) => s === "laptop didn't start this turn: it got stuck copying its files. No Claude ran, so it is back in line, and laptop gets no turns until it passes a test (set up by hand: for up to an hour)."),
       said.join('\n'),
     );
   } finally {

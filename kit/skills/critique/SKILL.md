@@ -121,6 +121,8 @@ running every rubric at once:
 
 A **stubborn fail** is an item that failed on its score alone (no blocker, under the mark), or failed
 its second round. A plain blocker on a first fail is yours to fix.
+A minion of type `art` on Opus medium whose item fails its second round also asks its Taskmaster for high
+(`message_coordinator`, need: ask), the model table's step for art (ADR 0081), and carries on meanwhile.
 When the turn's "Kit reviewers:" line says the professor is off, skip the call to `professor` in this step and go to the hand-off's next step; a teacher entry of the scheme's own still runs.
 
 1. **Group by cause.** Stubborn fails whose findings name the same cause (the same rule broken the

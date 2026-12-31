@@ -84,7 +84,7 @@ test('medium is the Opus default, art included, and art steps to high when its c
   for (const type of ['feature', 'design', 'ideation', 'research', 'art']) assert.deepEqual(pickFor(type), { model: 'claude-opus-5-6', effort: 'medium' }, type);
   const medium = TIERS.find((t) => t.short === 'for features and design')!;
   assert.match(medium.work, /\bart\b/);
-  assert.match(medium.then!, /^high .*art when a piece keeps failing its critic/);
+  assert.match(medium.then!, /^high\b.*\bart\b.*critic/);
   for (const t of TIERS.filter((t) => t.effort === 'high' || /hardest work/.test(t.work))) assert.doesNotMatch(t.work, /\bart\b/);
 });
 

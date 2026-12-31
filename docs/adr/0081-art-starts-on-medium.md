@@ -18,7 +18,8 @@ medium clearly ahead on the other, in the same time. Not tested: game sprites, 3
 ## Decision
 
 - Art is in the model table's Opus 5.6 medium row, and a new `art` minion defaults to it (`public/model-table.js`). Its
-  step is high, when a piece keeps failing its critic.
+  step is high, when a piece keeps failing its critic. The art minion asks its Taskmaster for it after a piece fails its
+  second critic round (`citadel:critique`, step 5): the table alone reaches only the Taskmaster.
 - Running minions, schedules and saved scheme defaults are left alone, as in ADR 0055. No new trial.
 
 ## Switching back

@@ -831,7 +831,7 @@ export class Worker {
     const tar = spawn('tar', ['-C', t.local, '-xf', '-'], { stdio: ['pipe', 'ignore', 'pipe'] });
     let err = '';
     tar.stderr.on('data', (d) => (err += d));
-    const done = new Promise((ok, fail) => tar.on('error', fail).on('exit', (code) => (code ? fail(new Error(`tar: ${err.trim() || `exit ${code}`}`)) : ok(null))));
+    const done = new Promise((ok, fail) => tar.on('error', fail).on('exit', (code, signal) => (code === 0 ? ok(null) : fail(new Error(`tar: ${err.trim() || (signal ?? `exit ${code}`)}`)))));
     done.catch(() => {}); // it may fail while the download goes on
     try {
       await pipeline(res.body, tar.stdin, { signal: t.stop.signal });

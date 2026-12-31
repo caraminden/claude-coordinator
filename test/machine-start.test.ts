@@ -220,11 +220,11 @@ test('a command its worker gives up ends there', async () => {
   assert.equal((await ran).code, 1);
 });
 
-/** Whether a tar of this process unpacks into `local`. */
+/** The tar of this process that unpacks into `local`. */
 const unpacks = (local: string) =>
   readFileSync(`/proc/${process.pid}/task/${process.pid}/children`, 'utf8')
     .split(' ')
-    .some((p) => p.trim() && existsSync(`/proc/${p}/cmdline`) && readFileSync(`/proc/${p}/cmdline`, 'utf8').includes(local));
+    .find((p) => p.trim() && existsSync(`/proc/${p}/cmdline`) && readFileSync(`/proc/${p}/cmdline`, 'utf8').includes(local));
 /** A turn's folder on its way to a worker, as `body` sends it. */
 function fetched(body: (signal: AbortSignal) => ReadableStream) {
   const w = new Worker({ config: { root: tmp.path(`worker-${++n}`), image: 'img', max: 1 }, appUrl: 'http://127.0.0.1:9', token: 't' });
@@ -254,6 +254,14 @@ test('a folder whose download ends a moment after its last file is whole; one cu
   end();
   await f.got;
   await assert.rejects(fetched(() => new ReadableStream({ start: (c) => (c.enqueue(new Uint8Array(all.subarray(0, 9_000))), c.close()) })).got, /tar: /);
+  let more = () => {};
+  const killed = fetched(() => new ReadableStream({ start: (c) => (c.enqueue(new Uint8Array(all.subarray(0, 9_000))), (more = () => (c.enqueue(new Uint8Array(all.subarray(9_000))), c.close()))) }));
+  const half = assert.rejects(killed.got, /tar: SIGKILL/);
+  await until('it unpacks', () => unpacks(killed.local));
+  process.kill(Number(unpacks(killed.local)), 'SIGKILL');
+  await until('its tar is gone', () => !unpacks(killed.local));
+  more();
+  await half;
 });
 
 test('at its launch a start is given up only by taking its spec, which is what the wrapper runs from', async () => {

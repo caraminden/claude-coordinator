@@ -359,11 +359,12 @@ async function containerImage(kind: keyof typeof DRIVERS, at: CodexAt, dir: stri
 
 /**
  * One --image-gen run of a plan's driver in the person's container, in a folder of its own under their turns folder:
- * `refs` are files to copy in, or bytes a turn on another computer sent (#3213). Gives the PNG it made.
+ * `refs` are files to copy in, or bytes a turn on another computer sent (#3213). Gives the PNG it made; `signal` stops it.
  */
-export async function containerPng(kind: keyof typeof DRIVERS, at: CodexAt, prompt: string, refs: (string | { ext: string; bytes: Buffer })[], extra: string[], offered?: string[]): Promise<{ png: Buffer; usage: string | null }> {
+export async function containerPng(kind: keyof typeof DRIVERS, at: CodexAt, prompt: string, refs: (string | { ext: string; bytes: Buffer })[], extra: string[], offered?: string[], signal?: AbortSignal): Promise<{ png: Buffer; usage: string | null }> {
   const d = DRIVERS[kind];
   await at.ensure();
+  signal?.throwIfAborted();
   await mkdir(at.turnsDir, { recursive: true });
   const job = await mkdtemp(join(at.turnsDir, `media-${kind}-`));
   try {
@@ -387,11 +388,11 @@ export async function containerPng(kind: keyof typeof DRIVERS, at: CodexAt, prom
       const child = spawn(at.podman, argv, { stdio: ['pipe', 'ignore', 'pipe'] });
       let err = '';
       // The driver's own limit is 600 s, but Codex's wait for the person's lock isn't: past 15 minutes, stop it in the container too.
-      // shortcut: a canceled turn doesn't stop a run already going; pass the turn's end down if runs pile up.
-      const timer = setTimeout(() => {
-        // The container's driver first, then the exec.
-        execFile(at.podman, ['exec', at.container, 'pkill', '-f', '--', driver], { timeout: 10_000 }, () => child.kill('SIGTERM'));
-      }, 900_000);
+      // shortcut: a canceled app turn doesn't stop a run already going (it passes no signal); pass its end down if runs pile up.
+      // The container's driver first, then the exec.
+      const stop = () => void execFile(at.podman, ['exec', at.container, 'pkill', '-f', '--', driver], { timeout: 10_000 }, () => child.kill('SIGTERM'));
+      const timer = setTimeout(stop, 900_000);
+      signal?.addEventListener('abort', stop, { once: true });
       child.stderr!.on('data', (b) => (err = (err + b).slice(-4000)));
       child.on('error', (e) => {
         clearTimeout(timer);
@@ -399,6 +400,7 @@ export async function containerPng(kind: keyof typeof DRIVERS, at: CodexAt, prom
       });
       child.on('close', (code) => {
         clearTimeout(timer);
+        signal?.removeEventListener('abort', stop);
         done({ code, err });
       });
       child.stdin!.on('error', () => {});

@@ -327,25 +327,25 @@ export const ticketCallRoutes: Route[] = [
         throw refusal(
           503,
           'codex_not_ready',
-          `No picture was made: Codex can't run for ${person.name} on either computer checked, ${machine} (this turn's) or perigee. ${person.name} signs in to Codex once under Settings → Your account, and pictures then work from any computer. Until then use generate_image_gemini, or generate_image (OpenRouter) when that refuses.`,
+          `No picture was made: Codex can't run for ${person.name} on either computer checked, ${machine} (this turn's) or perigee. On perigee, for ${person.name}: ${why ?? 'your own Claude container is not there yet, so link your Claude in Settings first'}. Once that is done, pictures work from any computer. Until then use generate_image (OpenRouter), if they connected it.`,
         );
       }
       // The ceiling they set, by their last known usage; the driver reads the live limits before it draws (overPace).
       const past = app.runner.planUsage.altPast('codex', person.id);
-      if (past) throw refusal(429, 'codex_over_pace', `${past}. Use generate_image_gemini for this one, or generate_image (OpenRouter) when that refuses.`);
-      // A picture takes minutes and a caller gives up on silence after five: the answer starts now, with a space now and
-      // then (JSON allows them in front), so a failure from here on is an `error` in a 200.
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.write(' ');
-      const beat = setInterval(() => res.write(' '), 15_000);
-      try {
-        const made = await containerPng('codex', { ...at, tripwire: tripwireConfig(0, at.configDir, false), use: aiUse(app.store, person.id), podman: 'podman' }, prompt, refs, body.transparent === true ? ['--transparent'] : []);
-        res.end(JSON.stringify({ png: made.png.toString('base64'), usage: made.usage }));
-      } catch (err) {
-        res.end(JSON.stringify({ error: thrown(err).message }));
-      } finally {
-        clearInterval(beat);
-      }
+      if (past) throw refusal(429, 'codex_over_pace', `${past}. Use generate_image (OpenRouter) for this one, if they connected it.`);
+      // The caller hung up (its turn was stopped): stop drawing, so it doesn't go on spending their plan.
+      const gone = new AbortController();
+      res.once('close', () => gone.abort());
+      const where = { ...at, tripwire: tripwireConfig(0, at.configDir, false), use: aiUse(app.store, person.id), podman: 'podman' };
+      const made = containerPng('codex', where, prompt, refs, body.transparent === true ? ['--transparent'] : [], undefined, gone.signal);
+      // A picture takes minutes, past which the status can't change (slowJson): a failure is an `error` in a 200.
+      return slowJson(
+        res,
+        made.then(
+          ({ png, usage }) => ({ png: png.toString('base64'), usage }),
+          (err) => ({ error: thrown(err).message }),
+        ),
+      );
     },
   },
   {

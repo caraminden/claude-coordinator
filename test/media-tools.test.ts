@@ -11,6 +11,7 @@ import { ticketCallRoutes } from '../src/routes/ticket-calls.ts';
 import { pinTurnFiles } from '../src/turn-launch.ts';
 import { tempRoot } from './helpers.ts';
 import { fake } from './typed.ts';
+import { until } from './wait.ts';
 import { mcpOnce } from './mcp-agent.ts';
 
 const tmp = tempRoot('media-tools-');
@@ -24,7 +25,7 @@ const fakeReview = (name: string, answers: string) => {
     join(root, name),
     `#!${process.execPath}
 const { writeFileSync, readFileSync } = require('node:fs');
-const stdin = readFileSync(0, 'utf8');
+const stdin = process.argv.includes('pkill') ? '' : readFileSync(0, 'utf8'); // the server gives a pkill no stdin to end
 writeFileSync(${JSON.stringify(fakeLog)}, JSON.stringify({ argv: process.argv.slice(2), stdin }));
 const mode = process.env.FAKE_REVIEW;
 ${answers}`,
@@ -144,9 +145,11 @@ fakeReview(
   `const fs = require('node:fs');
 const path = require('node:path');
 const argv = process.argv.slice(2);
+if (argv.includes('pkill')) { fs.writeFileSync(${JSON.stringify(podmanLog)}, JSON.stringify({ argv })); process.exit(0); }
 const job = argv[argv.indexOf('-w') + 1];
 const cfg = JSON.parse(fs.readFileSync(path.join(job, 'codex-tripwire.json'), 'utf8'));
 fs.writeFileSync(${JSON.stringify(podmanLog)}, JSON.stringify({ argv, prompt: stdin, use: cfg.use, refs: fs.readdirSync(job).filter((f) => f.startsWith('ref-')).map((f) => [f, fs.readFileSync(path.join(job, f), 'utf8')]) }));
+if (stdin.startsWith('hang')) return setInterval(() => {}, 1000);
 if (stdin.startsWith('pace')) { process.stderr.write('Skipped to save your Codex plan: the 5-hour Codex limit is 85% used.\\n'); process.exit(4); }
 fs.writeFileSync(path.join(job, argv[argv.indexOf('--out') + 1]), Buffer.from(${JSON.stringify(PNG.toString('base64'))}, 'base64'));
 process.stderr.write('Codex usage: 5-hour 12%, weekly 30%\\n');
@@ -212,19 +215,29 @@ test("on a lent computer with no Codex sign-in, generate_image_codex is made in 
   // Their plan's limits hold here too: the driver's live reading, and a ceiling already known to be passed.
   const pace = await call({ prompt: 'pace', out: join(files, 'p.png') });
   assert.ok(pace.isError);
-  assert.match(pace.content[0].text, /Skipped to save your Codex plan: the 5-hour Codex limit is 85% used\..*generate_image_gemini/);
+  assert.match(pace.content[0].text, /Skipped to save your Codex plan: the 5-hour Codex limit is 85% used\..*else generate_image/);
   assert.ok(!existsSync(join(files, 'p.png')));
   rmSync(podmanLog);
   state.past = 'their 5-hour Codex use is 61%, past the 60% they set';
   assert.match((await call({ prompt: 'a cat', out: join(files, 'p.png') })).content[0].text, /past the 60% they set/);
   state.past = null;
 
+  // The turn stopped mid-picture: the run in the container is stopped too.
+  const hung = new AbortController();
+  const ask = fetch(`${env.COORDINATOR_API}/`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: 'hang', refs: [] }), signal: hung.signal }).catch(() => null);
+  const logged = (what: string) => until(`podman ran ${what}`, () => existsSync(podmanLog) && readFileSync(podmanLog, 'utf8').includes(what));
+  await logged('"hang"');
+  hung.abort();
+  await ask;
+  await logged('"pkill"');
+  rmSync(podmanLog);
+
   // Signed in nowhere: both computers named, and what to do; also when the turn started without the flag.
   state.why = 'you are not signed in to Codex (Settings → Your account)';
   for (const flag of ['1', '']) {
     const none = await call({ prompt: 'a cat', out: join(files, 'n.png') }, { COORDINATOR_CODEX_IMAGES: flag });
     assert.ok(none.isError);
-    assert.match(none.content[0].text, /Codex can't run for Cara on either computer checked, cara-desktop \(this turn's\) or perigee\. Cara signs in to Codex once under Settings → Your account/);
+    assert.match(none.content[0].text, /Codex can't run for Cara on either computer checked, cara-desktop \(this turn's\) or perigee\. On perigee, for Cara: you are not signed in to Codex \(Settings → Your account\)/);
   }
   state.why = null;
   state.person = null;

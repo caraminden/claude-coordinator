@@ -1038,7 +1038,7 @@ dialog.viewer #chat-cabal { display: none; }
 .cabal-meter i { flex: 1; position: relative; }
 .cabal-meter i[data-ask]::after { content: ""; position: absolute; inset: 0; margin: auto; width: 4px; height: 4px; border-radius: 50%; background: var(--panel); } /* an open question to the Overseer */
 :is(.cabal-meter i, .cabal-dot):is([data-s="merged"], [data-s="shipped"], [data-s="done"]) { background: var(--done); }
-:is(.cabal-meter i, .cabal-dot)[data-s="closed"] { background: repeating-linear-gradient(135deg, var(--muted) 0 1.5px, var(--panel) 1.5px 4px); } /* dropped, replaced or unsaid: striped, neither done nor to come (#3193) */
+:is(.cabal-meter i, .cabal-dot)[data-s="closed"] { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--muted) 60%, var(--panel)) 0 1.5px, var(--panel) 1.5px 4px); } /* dropped, replaced or unsaid: striped, neither done nor to come (#3193) */
 :is(.cabal-meter i, .cabal-dot)[data-s="running"] { background: var(--running); animation: cabal-pulse 1.6s ease-in-out infinite; }
 :is(.cabal-meter i, .cabal-dot)[data-s="blocked"] { background: var(--error); }
 :is(.cabal-meter i, .cabal-dot)[data-s="idle"] { background: var(--waiting-tint); } /* the fill amber: --waiting reads brown-red at 8px (Cara, 2026-11-29: "too close to red") */

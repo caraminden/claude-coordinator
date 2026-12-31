@@ -308,28 +308,28 @@ const counting = (store: Store) => {
   return seen;
 };
 
-test("a sync reads the scheme's Send messages once, however many untitled pages it has", async () => {
+test("a sync reads the scheme's Send messages once, however many untitled pages it has", async (t) => {
   const store = new Store(':memory:'); // no file for a worker to open, so the read runs here and can be watched
   const p = store.createProject('Mandate', null);
   const shared = join(root, 'once-shared');
   mkdirSync(shared, { recursive: true });
-  const t = store.createTicket({ project_id: p.id, title: 'ideas', permission_mode: 'default', created_by: 'Josh' });
+  const chat = store.createTicket({ project_id: p.id, title: 'ideas', permission_mode: 'default', created_by: 'Josh' });
   for (const page of ['a.html', 'b.html', 'c.html']) {
-    store.addEvent(t.id, 'user_message', { author: 'Josh', text: 'Picks on "X":\n- A1 One: Go', comment: { path: join(shared, 'mockups', page), about: 'X' } });
+    store.addEvent(chat.id, 'user_message', { author: 'Josh', text: 'Picks on "X":\n- A1 One: Go', comment: { path: join(shared, 'mockups', page), about: 'X' } });
     store.writeArtifactData(p.id, join(shared, 'mockups', page), [{ key: 'db/ideas', value: '{}' }], 'Josh');
   }
-  const real = store.db.prepare.bind(store.db); // the ledger's own connection
   const from: unknown[] = []; // the event id each read of the messages starts after
-  store.db.prepare = (sql: string) => {
-    const st = real(sql);
+  const prepare = store.db.prepare.bind(store.db); // the ledger's own connection
+  t.mock.method(store.db, 'prepare', (sql: string) => {
+    const st = prepare(sql);
     if (!sql.includes('Picks on')) return st;
     const all = st.all.bind(st);
-    st.all = (...a: Parameters<typeof all>) => {
-      from.push(a[0]);
-      return all(...a);
-    };
+    t.mock.method(st, 'all', (after: number, ...rest: number[]) => {
+      from.push(after);
+      return all(after, ...rest);
+    });
     return st;
-  };
+  });
   await store.ideas.sync(p.id, shared);
   assert.deepEqual(from, [0], 'one read of the messages a pass, not one per page');
 });

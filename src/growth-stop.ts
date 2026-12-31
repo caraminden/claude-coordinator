@@ -5,7 +5,7 @@
 // being swapped out grows with its RAM flat.
 //
 // When citadel.slice itself is at its MemoryHigh (#3199) that isn't enough: over that line the kernel throttles every process in the
-// slice, the server too, and a turn held at its size goes on swapping until the slice's swap is full. So the turn is held low enough to
+// slice (the server too, until deploy/citadelserver.slice gave it its own), and a turn held at its size goes on swapping until the slice's swap is full. So the turn is held low enough to
 // bring the slice 3 GB back under its line (as far as the swap left can take it), and never under 2 GB; one that no longer grows is held as well, and a held one again, lower, if
 // the slice fills back up. In a small copy of Dec 30, 2026's squeeze a neighbour stalled 23.0 s of 45 unheld, 17.8 s held at its size, 0 s held so.
 //

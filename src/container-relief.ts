@@ -206,7 +206,8 @@ export class ContainerRelief {
       for (const name of [...this.seen.keys()]) if (!names.includes(name)) this.seen.delete(name);
       for (const name of names) await this.look(name);
     } catch (err) {
-      console.error(`Container relief reading failed: ${err instanceof Error ? err.message : err}`);
+      // After a reboot citadel.slice isn't there until the first turn or container makes it (#3199).
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') console.error(`Container relief reading failed: ${err instanceof Error ? err.message : err}`);
     } finally {
       this.busy = false;
     }

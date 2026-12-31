@@ -65,6 +65,12 @@ function relief(f: ReturnType<typeof fake>, kill?: (pid: number) => void) {
   };
 }
 
+test('citadel.slice not there yet after a reboot is no error (#3199)', async (t) => {
+  const err = t.mock.method(console, 'error', () => {});
+  await new ContainerRelief({ dir: join(root, 'not-yet', 'citadel.slice'), prefix: 'citadel-claude-', report: () => {} }).tick();
+  assert.equal(err.mock.callCount(), 0);
+});
+
 test('stuck for a minute: the process with the most anon plus swap dies, then the next one a minute later, and calm stops it', async () => {
   const f = fake();
   f.add(1, { name: 'podman-init', anon: 9000 }); // infrastructure: never, whatever its size

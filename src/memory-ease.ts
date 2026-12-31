@@ -149,7 +149,7 @@ export async function readSliceRoom(dir: string, swapFree: number): Promise<Slic
     const bytes = async (name: string) => ((v) => (v === 'max' ? Infinity : Number(v)))(await read(name));
     const [current, high, floor, stat, swap, swapMax] = await Promise.all([bytes('memory.current'), bytes('memory.high'), bytes('memory.min'), read('memory.stat'), bytes('memory.swap.current'), bytes('memory.swap.max')]);
     if (high === Infinity) return null;
-    // Cached files are given back first, except under the server's floor (MemoryMin). Its heap uses part of that floor, so this reads up to about 1.5 GB low: the safe side.
+    // Cached files are given back first, except under the slice's floor (MemoryMin): the server's 3 GB while it still runs in here, none once it has its own slice (#3199).
     const cache = (counter(stat, 'active_file') ?? 0) + (counter(stat, 'inactive_file') ?? 0);
     return { ram: high - current + Math.max(0, cache - floor), swap: Math.max(0, Math.min(swapMax - swap, swapFree)) };
   } catch {

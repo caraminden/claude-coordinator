@@ -31,7 +31,7 @@ test('a file changed on two days reads as it was on each, and a second run the s
   w.put(1, 'notes/a "plan".md', 'monday');
   w.put(1, 'same.txt', 'same');
   w.put(2, 'b.py', 'print(1)');
-  assert.deepEqual(saveAll(w.data, MON), { schemes: 2, files: 3, bytes: 18, changed: 3, problems: [] });
+  assert.deepEqual(saveAll(w.data, MON), { schemes: 2, files: 3, bytes: 18, changed: 3, problems: [], notes: [] });
   assert.equal(saveAll(w.data, MON + 60_000).changed, 0, 'nothing changed: nothing written');
   w.put(1, 'notes/a "plan".md', 'tuesday');
   assert.equal(saveAll(w.data, TUE).changed, 1);
@@ -51,8 +51,11 @@ test('a deleted file comes back, and a scheme added later is covered by itself',
   const w = world();
   w.put(1, 'gone.md', 'keep me');
   w.put(1, 'thing', 'a file, then a folder');
+  w.put(1, 'plan.md', 'line\n'.repeat(50));
   saveAll(w.data, MON);
   rmSync(join(w.folder(1), 'gone.md'));
+  rmSync(join(w.folder(1), 'plan.md')); // and a near copy the same night, which git would call a rename
+  w.put(1, 'plan-v2.md', `${'line\n'.repeat(50)}more\n`);
   rmSync(join(w.folder(1), 'thing'));
   w.put(1, 'thing/inside.md', 'in');
   w.put(7, 'first.md', 'new scheme');
@@ -60,26 +63,39 @@ test('a deleted file comes back, and a scheme added later is covered by itself',
   assert.equal(w.get('gone.md'), 'keep me');
   assert.equal(w.get('thing/inside.md'), 'in');
   assert.equal(w.get('first.md', undefined, 7), 'new scheme');
-  assert.deepEqual(deleted(w.data, '1').sort(), ['2026-12-29  gone.md', '2026-12-29  thing']);
+  assert.deepEqual(deleted(w.data, '1').sort(), ['2026-12-29  gone.md', '2026-12-29  plan.md', '2026-12-29  thing']);
 });
 
-test('pictures, big files, caches, links and what Citadel promises to delete are left out', () => {
+test('pictures, big files, caches, links and kept app chats are left out, and a big text file is named', () => {
   const w = world();
   w.put(1, 'kept.jsonl', '{}');
-  w.put(1, 'notes/jobs/kept.md', 'only the top jobs/ expires');
+  w.put(1, 'jobs/12/out.txt', 'a result');
   w.put(1, 'picture.png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0]));
   w.put(1, 'late-nul.bin', Buffer.concat([Buffer.alloc(9000, 'x'), Buffer.from([0])]));
   w.put(1, 'latin.bin', Buffer.from([0xff, 0xfe, 0x41]));
   w.put(1, 'big.json', 'x'.repeat(1024 * 1024 + 1));
-  for (const p of ['tool/node_modules/m/index.js', 'tool/__pycache__/x.txt', 'clone/.git/config', 'jobs/12/out.txt', '.replay/app/chat.jsonl']) w.put(1, p, 'x');
+  for (const p of ['tool/node_modules/m/index.js', 'tool/__pycache__/x.txt', 'clone/.git/config', '.replay/app/chat.jsonl']) w.put(1, p, 'x');
   symlinkSync(join(w.folder(1), 'kept.jsonl'), join(w.folder(1), 'link.jsonl'));
-  assert.equal(saveAll(w.data, MON).files, 2);
+  w.put(1, 'film.mp4', Buffer.alloc(1024 * 1024 + 1));
+  const n = saveAll(w.data, MON);
+  assert.equal(n.files, 2);
+  assert.deepEqual([n.problems, n.notes], [[], ["scheme 1: big.json is over 1 MB, so it isn't saved"]]);
   assert.deepEqual(
     execFileSync('git', ['--git-dir', w.repo(1), 'ls-tree', '-r', '--name-only', 'main'], { encoding: 'utf8' })
       .trim()
       .split('\n'),
-    ['kept.jsonl', 'notes/jobs/kept.md'],
+    ['jobs/12/out.txt', 'kept.jsonl'],
   );
+});
+
+test('a file that grows past the limit keeps its last version and is not called deleted', () => {
+  const w = world();
+  w.put(1, 'log.jsonl', 'small');
+  saveAll(w.data, MON);
+  w.put(1, 'log.jsonl', 'é'.repeat(1024 * 1024));
+  assert.deepEqual(saveAll(w.data, TUE).notes, ["scheme 1: log.jsonl is over 1 MB, so it isn't saved"]);
+  assert.deepEqual(deleted(w.data, '1'), []);
+  assert.equal(w.get('log.jsonl'), 'small');
 });
 
 test("what can't be read is named, keeps its last version, and doesn't stop the rest", { skip: process.getuid?.() === 0 && 'root reads everything' }, () => {
@@ -95,7 +111,8 @@ test("what can't be read is named, keeps its last version, and doesn't stop the 
   chmodSync(w.folder(2), 0);
   try {
     const n = saveAll(w.data, TUE);
-    assert.deepEqual(n.problems, ["scheme 1: can't read shut (EACCES)", "scheme 2: can't read its shared folder (EACCES)"]);
+    assert.deepEqual(n.problems, ["scheme 1: 1 of its files or folders can't be read", "scheme 2: 1 of its files or folders can't be read"], 'no file names: everyone signed in reads these');
+    assert.deepEqual(n.notes, ["scheme 1: can't read shut (EACCES)", "scheme 2: can't read its shared folder (EACCES)"]);
     assert.equal(n.changed, 2);
   } finally {
     chmodSync(join(w.folder(1), 'shut'), 0o700);

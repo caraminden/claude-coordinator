@@ -287,9 +287,7 @@ test("light check: a busy side runner or another ship's light check is waited fo
       );
       await until('the check lock is held', () => lockHeld(l.state));
       if (hold) await until('the light check lock is held', () => spawnSync('flock', ['-n', join(l.state, 'light-check.lock'), 'true']).status === 1);
-      const t0 = Date.now();
       const done = await l.go();
-      const took = Math.ceil((Date.now() - t0) / 1000);
       done.forEach((d, i) => assert.equal(d.status, 0, `ship ${i + 1}: ${d.stderr}`));
       assert.match(done[1].stderr, said);
       const got = retro(l.r.dir, 'light check · ');
@@ -299,9 +297,9 @@ test("light check: a busy side runner or another ship's light check is waited fo
       else {
         assert.match(heavyCalls(l.r.dir), /^ship 1$/m);
         // The CI queue leaves the run 150 s of the limit: 360 s by default, 250 s of a 400 s limit.
-        // Whole seconds spent getting the lock come off the limit too, so off the 250 (never more than the ships took).
+        // Whole seconds spent getting the lock come off the limit too, so off the 250: never more than the check's own time, which ends its retro line.
         const queue = Number(heavyCalls(l.r.dir).match(/^queue (\d+)$/m)?.[1]);
-        if (extra.LAND_LIGHT_CHECK_LIMIT) assert.ok(queue <= 250 && queue >= 250 - took, `queue ${queue}, ships took ${took} s`);
+        if (extra.LAND_LIGHT_CHECK_LIMIT) assert.ok(queue <= 250 && queue >= 250 - Number(/ (\d+)s$/.exec(got[0])![1]), `queue ${queue}: ${got[0]}`);
         else assert.equal(queue, 360);
       }
       assert.deepEqual(l.subjects(), ['base', 'f1.txt: 1', 'f2.txt: 2']);

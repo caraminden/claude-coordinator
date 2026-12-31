@@ -23,7 +23,7 @@ const inbox = { projectId: null, items: [], timer: 0, countsTimer: 0 };
 const answered = new Map(); // item key -> item
 // Each scheme's items as last fetched, so a scheme you switch to draws its strip (or none) in its first paint instead of popping it in after.
 /** @type {Map<number, InboxItem[]>} */
-const inboxSeen = new Map();
+let inboxSeen = new Map();
 
 // Another Taskmaster session of a split scheme (#919) included: the Overlord's cards count for everyone (#1400).
 /** @param {number} id */
@@ -146,9 +146,18 @@ export const stripWaits = (projectId) => !inboxSeen.has(projectId) && stripOpen(
  * @returns {Promise<InboxItem[] | null>}
  */
 export async function fetchInbox(projectId) {
+  const mine = inboxSeen;
   const { items } = await api(`api/projects/${projectId}/inbox`).catch(() => ({ items: null }));
-  if (items) inboxSeen.set(projectId, items);
+  if (mine !== inboxSeen) return null; // asked for before a sign-out: another person's
+  if (items) mine.set(projectId, items);
   return items;
+}
+
+/** Signing out: what waits on this person isn't the next one's (#3202). */
+export function forgetInbox() {
+  inboxSeen = new Map();
+  Object.assign(inbox, { projectId: null, items: [] });
+  mentions.clear();
 }
 
 /** A burst of changes (a card answered, then the turn starting) fetches once. */

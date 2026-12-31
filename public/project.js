@@ -25,7 +25,7 @@ import { preparePropFilter, renderSettingsCount } from './properties.js';
 import { renderCost } from './cost.js';
 import * as where from './where.js';
 import * as skills from './skills.js';
-import { fetchInbox, forgetOtherSchemes, inboxStrip, refreshInbox, stripWaits, takeItems } from './inbox.js';
+import { fetchInbox, forgetInbox, forgetOtherSchemes, inboxStrip, refreshInbox, stripWaits, takeItems } from './inbox.js';
 import { refreshSchemes, renderHiddenNote, renderSchemesShelf } from './hidden.js';
 import { openSchedule, schedulesPage, schedulesPane } from './schedules.js';
 import { chainsPage } from './chains.js';
@@ -530,6 +530,7 @@ function rememberScheme() {
 /** Signing out: the next person mustn't see this one's schemes drawn, even for a moment. */
 export function forgetSchemes() {
   schemeCache.clear();
+  forgetInbox();
   forgetProblems();
 }
 

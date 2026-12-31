@@ -8,8 +8,8 @@
 # events-<day>.db and events-weekly-<week>.db, kept like the main ones. Hand-made copies
 # there (coordinator-before-<what>.db, taken before a risky change) go once they are 7 days old, when
 # the dailies cover the same days. deploy.sh keeps its own pre-deploy-*.db copies.
-# Then offbox.sh refreshes $DATA_DIR/offbox, which Cara's desktop pulls each night (#252), and
-# tools/shared-history.ts saves each scheme's shared folder (#3189).
+# Then tools/shared-history.ts saves each scheme's shared folder (#3189), and offbox.sh refreshes $DATA_DIR/offbox, which
+# Cara's desktop pulls each night (#252).
 # A weekly is a hard link to that Sunday's daily (or the first daily of a week with no weekly yet),
 # so it costs no extra space until the daily ages out.
 set -euo pipefail
@@ -114,12 +114,11 @@ fi
 
 echo "Backed up to $out ($(du -h "$out" | cut -f1); projects ${lines[1]}, minions ${lines[2]}), weekly $(basename "$weekly")$events_note$state_note"
 
-# The copy set Cara's desktop pulls, with people's linked-account secrets stripped (#252).
-offbox=0
-"$(dirname "$0")/offbox.sh" || offbox=$?
-
-# Every scheme's shared folder, its text files' versions (#3189). Last, and never this run's result: a failure there is
-# told by its record, which says "did not finish" until the run writes its own (src/backup-freshness.ts reads it).
+# Every scheme's shared folder, its text files' versions (#3189), and a copy of each history for the set below (#3191).
+# Never this run's result: a failure there is told by its record, which says "did not finish" until the run writes its own
+# (src/backup-freshness.ts reads it).
 echo '{"problems":["the last run did not finish"]}' >"$DIR/shared-history.json" || true
 timeout 15m node "$(dirname "$0")/../tools/shared-history.ts" run || echo "The shared folder history had problems (above); the database backup is fine" >&2
-exit "$offbox"
+
+# The copy set Cara's desktop pulls, with people's linked-account secrets stripped (#252). Last, so tonight's histories are in it.
+exec "$(dirname "$0")/offbox.sh"

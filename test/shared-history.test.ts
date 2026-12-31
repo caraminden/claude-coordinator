@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { backupProblems, readBackups } from '../src/backup-freshness.ts';
 import { Store } from '../src/db.ts';
-import { deleted, getFile, remove, saveAll, versions } from '../tools/shared-history.ts';
+import { bundleAll, deleted, getFile, remove, restore, saveAll, versions } from '../tools/shared-history.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'shared-history-'));
 after(() => rmSync(root, { recursive: true, force: true })); // timing-ok: own temp dir
@@ -185,6 +185,64 @@ test('a removed file leaves no trace in any night, and the others keep theirs', 
   assert.equal(saveAll(w.data, WED + 60_000).changed, 1, 'and the next night saves on top');
 });
 
+test('a history comes back whole from its off-box copy, never over one that is there', () => {
+  const w = world();
+  w.put(1, 'gone.md', 'monday');
+  w.put(1, 'a/git~1 "x".md', 'odd');
+  w.put(2, 'other.md', 'two');
+  saveAll(w.data, MON);
+  rmSync(join(w.folder(1), 'gone.md'));
+  saveAll(w.data, TUE);
+  assert.deepEqual(bundleAll(w.data, TUE), []);
+  const copy = join(w.data, 'backups', 'shared-history', '2026-12-29', '1.bundle');
+
+  const lost = world(); // a new disk: nothing there but the copy
+  restore(lost.data, '1', copy);
+  assert.equal(lost.get('gone.md', '2026-12-28'), 'monday');
+  assert.equal(lost.get('a/git~1 "x".md'), 'odd');
+  assert.deepEqual(deleted(lost.data, '1'), ['2026-12-29  gone.md']);
+  assert.equal(statSync(lost.repo(1)).mode & 0o777, 0o700);
+  lost.put(1, 'new.md', 'after');
+  assert.deepEqual(saveAll(lost.data, WED).problems, [], 'the next night saves on top');
+  assert.equal(lost.get('gone.md'), 'monday');
+
+  assert.throws(() => restore(lost.data, '1', copy), /already has a history/);
+  assert.equal(lost.get('new.md'), 'after');
+  writeFileSync(join(lost.data, 'cut.bundle'), readFileSync(copy).subarray(0, -30));
+  assert.throws(() => restore(lost.data, '3', join(lost.data, 'cut.bundle')));
+  assert.deepEqual(readdirSync(dirname(lost.repo(3))), [], 'a damaged copy leaves nothing half made');
+});
+
+test('the off-box copies are of the last night only: a removed file, a deleted scheme and one with no history leave or stay out', () => {
+  const w = world();
+  w.put(1, 'token.txt', 'hunter2-secret');
+  w.put(1, 'note.md', 'one');
+  w.put(2, 'b.md', 'b');
+  w.put(3, 'c.md', 'c');
+  mkdirSync(w.folder(4), { recursive: true }); // a shared folder with nothing in it yet
+  mkdirSync(join(w.data, 'projects', '5'), { recursive: true });
+  saveAll(w.data, MON);
+  assert.deepEqual(bundleAll(w.data, MON), []);
+  const dir = join(w.data, 'backups', 'shared-history');
+  assert.deepEqual(readdirSync(join(dir, '2026-12-28')).sort(), ['1.bundle', '2.bundle', '3.bundle']);
+
+  rmSync(join(w.folder(1), 'token.txt'));
+  remove(w.data, '1', 'token.txt');
+  assert.deepEqual(readdirSync(join(dir, '2026-12-28')).sort(), ['2.bundle', '3.bundle'], 'gone at once, so not in the next set even if the next save fails');
+  rmSync(join(w.data, 'projects', '2'), { recursive: true }); // timing-ok: own temp dir
+  rmSync(join(w.repo(3), 'HEAD')); // damaged
+  assert.deepEqual(bundleAll(w.data, TUE), ["scheme 3's history couldn't be copied for the desktop"]);
+  assert.deepEqual(readdirSync(dir), ['2026-12-29']);
+  assert.deepEqual(readdirSync(join(dir, '2026-12-29')), ['1.bundle']);
+  const back = world();
+  restore(back.data, '1', join(dir, '2026-12-29', '1.bundle'));
+  assert.equal(back.get('note.md'), 'one');
+  assert.throws(() => back.get('token.txt'), /no token\.txt/);
+  rmSync(w.repo(1), { recursive: true }); // timing-ok: own temp dir
+  bundleAll(w.data, WED);
+  assert.ok(!existsSync(dir), 'with nothing to copy there is no empty day for the set to name');
+});
+
 test('the nightly backup saves it, and a night that failed, stopped part-way or never came is a backup problem', async () => {
   const w = world();
   w.put(1, 'a.md', 'a');
@@ -200,6 +258,8 @@ test('the nightly backup saves it, and a night that failed, stopped part-way or 
   assert.equal(good.status, 0, good.stderr);
   assert.match(good.stdout, /Shared folder history: 1 files, 0\.0 MB across 1 schemes, 1 changed/);
   assert.deepEqual(await problems(), []);
+  const set = () => readFileSync(join(w.data, 'offbox', 'SHA256SUMS'), 'utf8');
+  assert.match(set(), /  apps\/shared-history\/\d{4}-\d\d-\d\d\/1\.bundle$/m, "tonight's history is in tonight's set");
   assert.deepEqual(await problems(Date.now() + 30 * 3_600_000), ['the shared folder history was last saved 30 h ago']);
 
   // Node told to load a file that isn't there dies before the tool runs, as a killed run would: the database backup still passes.
@@ -210,7 +270,7 @@ test('the nightly backup saves it, and a night that failed, stopped part-way or 
   rmSync(w.repo(1), { recursive: true }); // timing-ok: own temp dir
   writeFileSync(w.repo(1), 'not a repo');
   assert.equal(backup().status, 0, "a failed history never fails the night's database backup");
-  assert.match((await problems()).join(), /had a problem: scheme 1 couldn't be saved$/);
-  assert.ok(existsSync(join(w.data, 'offbox', 'SHA256SUMS')));
-  assert.ok(!readFileSync(join(w.data, 'offbox', 'SHA256SUMS'), 'utf8').includes('shared-history'), 'it stays on this box');
+  assert.match((await problems()).join(), /had a problem: scheme 1 couldn't be saved \(and 1 more\)$/);
+  assert.match(set(), /  coordinator-/);
+  assert.doesNotMatch(set(), /shared-history/, 'a history that could not be copied is left out');
 });

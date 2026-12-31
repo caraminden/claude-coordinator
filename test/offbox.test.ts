@@ -318,6 +318,34 @@ test("every Android app's release key and its password go off-box under keys/ as
   run('offbox.sh');
 });
 
+// The shared folders' histories (#3191): the desktop pull test below then fetches this one like every other file.
+test("every scheme's shared folder history joins the set, and a deleted scheme's leaves it", () => {
+  const note = (id: number) => {
+    const folder = join(root, 'projects', String(id), 'shared', 'project');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'note.md'), `scheme ${id}`);
+  };
+  note(1);
+  note(2);
+  const inSet = () => [...readFileSync(join(offbox, 'SHA256SUMS'), 'utf8').matchAll(/^(\w{64}) {2}(apps\/shared-history\/[\d-]{10}\/\d+\.bundle)$/gm)].map((m) => ({ hash: m[1], name: m[2] }));
+  run('backup.sh');
+  assert.deepEqual(
+    inSet().map((f) => f.name.split('/').at(-1)),
+    ['1.bundle', '2.bundle'],
+  );
+  for (const f of inSet()) {
+    const got = serve(`get ${f.name}`);
+    assert.equal(got.status, 0, f.name);
+    assert.equal(createHash('sha256').update(got.stdout).digest('hex'), f.hash);
+  }
+  rmSync(join(root, 'projects', '2'), { recursive: true }); // timing-ok: own temp dir
+  run('backup.sh');
+  assert.deepEqual(
+    inSet().map((f) => f.name.split('/').at(-1)),
+    ['1.bundle'],
+  );
+});
+
 // The desktop's pull script, run here in pwsh against the real serve script through a stand-in ssh.
 const pwsh = spawnSync('pwsh', ['-NoProfile', '-Command', 'exit 0']);
 test('the desktop pull fetches app backups into apps\\<app>\\<day>\\ and prunes each app to its days', { skip: pwsh.error ? 'no pwsh on PATH' : false, timeout: 120_000 }, () => {

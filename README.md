@@ -287,7 +287,7 @@ uses the built-in `node:sqlite`. Nothing in `src/` imports a package: the devDep
 | `deploy/host-tools.json`, `tools/host-tools.ts` | The tools minions asked for and a Citadel member approved (#1147, ADR 0019); `node tools/host-tools.ts install` puts them on a fresh box, `check` names what it lacks |
 | `tools/move-databases.sh` | Moves the live databases to another drive, or back, inside one restart (#3186); a person runs it |
 | `deploy/backup.sh`, `deploy/prune.sh` | Nightly database backup; pruning of long-closed minions (each with a `.service` and `.timer`) |
-| `tools/shared-history.ts` | The nightly history of every scheme's shared folder, run last by backup.sh, and the commands that get a file back or take one out (#3189) |
+| `tools/shared-history.ts` | The nightly history of every scheme's shared folder, run by backup.sh, its off-box copies, and the commands that get a file back, take one out or restore a history (#3189, #3191) |
 | `deploy/offbox.sh`, `deploy/offbox-serve.sh`, `deploy/desktop/` | The off-box copy set backup.sh refreshes, the forced command the desktop's key runs, and the desktop's pull script and setup |
 | `tools/land.sh` | Lands a minion's branch: rebase onto main, test, fast-forward main, deploy, under the deploy lock; `--into build/<n>` and `--build` for build branches |
 | `tools/land/` | land.sh's parts, sourced up front (definitions only); land.sh keeps the arguments, locks, traps, re-execs and the order of the phases: `common.sh` (retro log, phase times, gh calls), `prepare.sh` (before the line: base, number merges, conflicts, smoke), `build.sh` (build branches), `guards.sh` (guard tests, boot check), `ci.sh` (waiting on CI, reruns, flakes), `train.sh` (the ship train and its verdict), `early.sh` (early runs), `blame.sh` (whose ship a red is: suspects, pin, bisect), `main-red.sh` (main's own red, known flakes), `rebase.sh` (the rebase phase and the rewrites after it), `gate.sh` (the checks before CI, the gate and its verdict switch), `settings.sh` (the gate's settings), `ship.sh` (main moving, the deploy, main going back), `quick.sh` (the gap train: a quick train right after a full one, off by default) |
@@ -434,8 +434,8 @@ beside it (#1169), attached as `chat`; it gets `events-<day>.db` and
 boot check only open minions' chats, and the pre-deploy copy only `coordinator.db`.
 Then `deploy/offbox.sh` refreshes `$DATA_DIR/offbox/`, the copy
 set Cara's Windows desktop pulls each morning over SSH (dailies and weeklies with
-linked-account secrets stripped, the newest `state-*`, and each contraption's
-newest 7 days of `~/.local/share/<app>/backups/<day>/`); setup is in
+linked-account secrets stripped, the newest `state-*`, each contraption's
+newest 7 days of `~/.local/share/<app>/backups/<day>/`, and every scheme's shared folder history); setup is in
 `deploy/desktop/README.md`. To restore, stop `claude-coordinator.socket` and the service
 (the socket starts it again at the next request) and copy a backup over
 `coordinator.db` (and a `state-*` one over `state.db`, an `events-*` one over
@@ -455,7 +455,7 @@ files, live files and that backup all whole, with the same tables and most of th
 `tools/move-databases.sh --back`, which copies the current files. With that drive
 missing the server refuses to start and says so in its journal.
 
-**Shared folder history.** Last in that run, `tools/shared-history.ts` saves every scheme's shared folder into a git repo
+**Shared folder history.** In that run, before the off-box set, `tools/shared-history.ts` saves every scheme's shared folder into a git repo
 of its own, `$DATA_DIR/projects/<id>/shared-history.git` (mode 700, every night kept, deleted with the scheme). It takes
 text files up to 1 MB (the backup's log names each bigger one); pictures, video, archives, caches and `.replay/` (people's
 kept app chats, which Citadel promises to delete) stay out. A job's text results stay in the history after
@@ -467,7 +467,9 @@ node tools/shared-history.ts get 2 reports/plan.md 2026-12-30 > plan.md
 
 `deleted 2` lists what is gone from the folder, `versions 2 <path>` the days a file changed, and `remove 2 <path>` takes
 a secret out of every night (delete it from the folder first). A failed or missed night joins the backup problems on the
-Status page and in the down alerts. It is on the same disk as the files, so it covers an overwrite, not a lost disk.
+Status page and in the down alerts. Each night every history also goes to Cara's desktop whole, as
+`apps\shared-history\<day>\<id>.bundle`, 14 days of them, and `restore 2 2.bundle` makes scheme 2's history again from one:
+steps, and what to delete there after a `remove`, in `deploy/desktop/README.md`. Secrets in these files are not stripped.
 
 **Pruning.** `deploy/prune.sh` lists, and with `--apply` deletes, the session
 state (`claude_state`) of minions closed over 14 days ago. Worktrees are the

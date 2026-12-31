@@ -13,6 +13,7 @@
 #   always went off-box inside the coordinator copies, unstripped, and holds no logins.
 # - SHA256SUMS, the list the desktop reads and checks each download against.
 # - every registered contraption's newest nightly backups, as hard links under apps/ (#828, below).
+# - every scheme's shared-folder history, one git bundle each, as hard links under apps/shared-history/ (#3191, below).
 # - every Android app's release key and its password file, as hard links under keys/ (#837, below).
 # Safe to run again: copies already made are kept unless their backup is newer, files gone from backups go here too.
 set -euo pipefail
@@ -101,6 +102,10 @@ done
 # disk on perigee. Only plain files with plain names: never a SQLite -wal, -shm or -journal, a dotfile or a
 # half-written .tmp or .part (src/backup-freshness.ts keeps the same rule). An app with no dated folders is
 # skipped and named in the run's output; one whose folders give nothing to copy is named apart (#3119).
+# The shared folders' history (#3191; Cara, 2026-12-30, "Yes, copy it") goes the same way as an app named shared-history,
+# a name no app can take (RESERVED in src/contraptions.ts): backups/shared-history/<day>/<scheme>.bundle, written by
+# tools/shared-history.ts just before this. So the desktop's script and key take it as they are, and keep its days apart: a
+# history damaged here never replaces a good copy there. Its files are not stripped of secrets.
 APPS_DATA=${APPS_DATA:-$HOME/.local/share}
 APP_DAYS=${APP_DAYS:-7}
 app_name='^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$' # CONTRAPTION_NAME in src/contraptions.ts
@@ -110,10 +115,12 @@ apps_with=() apps_without=() apps_stale=() apps_empty=() apps_newest_empty=()
 today=$(date +%F)
 apps=$(sqlite3 -readonly "$DATA_DIR/coordinator.db" ".timeout 30000" "SELECT name FROM contraptions ORDER BY name" 2>/dev/null) ||
   { echo "Off-box set: couldn't read the contraptions registry, so no app backups this run" >&2; apps=""; }
+[[ -d $SRC/shared-history ]] && apps="shared-history $apps"
 for app in $apps; do
   [[ $app =~ $app_name ]] || continue
-  days=()
-  for d in "$APPS_DATA/$app/backups"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]; do
+  days=() from=$APPS_DATA/$app/backups
+  [[ $app != shared-history ]] || from=$SRC/shared-history
+  for d in "$from"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]; do
     [[ -d $d && ! -L $d ]] && days+=("$(basename "$d")")
   done
   if ((${#days[@]} == 0)); then apps_without+=("$app"); continue; fi
@@ -121,7 +128,7 @@ for app in $apps; do
   [[ ${days[0]} == "$today" ]] || apps_stale+=("$app (newest ${days[0]})")
   files=0 newest_files=0
   for day_ in "${days[@]}"; do
-    for f in "$APPS_DATA/$app/backups/$day_"/*; do
+    for f in "$from/$day_"/*; do
       name=$(basename "$f")
       [[ -f $f && ! -L $f && $name =~ $file_name && $name != *..* ]] || continue
       [[ $name == *-wal || $name == *-shm || $name == *-journal || $name == *.tmp || $name == *.part ]] && continue

@@ -1,20 +1,23 @@
 // Every scheme's shared folder, its text files saved each night (#3189): one bare git repo per scheme at
 // projects/<id>/shared-history.git, beside the shared folder and never in it. deploy/backup.sh runs `run`.
 //
-//   node tools/shared-history.ts run                                  save tonight's versions, every scheme
+//   node tools/shared-history.ts run                                  save tonight's versions, every scheme, and bundle each for off-box
 //   node tools/shared-history.ts versions <scheme> <path>             the days a file changed
 //   node tools/shared-history.ts get <scheme> <path> [YYYY-MM-DD]     print it as it was that night (or last), deleted or not
 //   node tools/shared-history.ts deleted <scheme>                     files an earlier night has and the last one doesn't
 //   node tools/shared-history.ts remove <scheme> <path>               take a file or folder out of every night (a secret)
+//   node tools/shared-history.ts restore <scheme> <file>.bundle       make a scheme's history again from its off-box copy
 //
 // <scheme> is the number in its address (/p/<id>), <path> is from the shared folder's top, days are Pacific.
-// Every night is kept, and nothing serves these repos.
+// Every night is kept, and nothing serves these repos. `run` also writes each one whole to one file,
+// backups/shared-history/<day>/<scheme>.bundle (today's only), which deploy/offbox.sh puts in the desktop's set (#3191).
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { isUtf8 } from 'node:buffer';
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { pacificDay } from '../src/pacific.ts';
 import { thrown } from '../src/thrown.ts';
 
 const MAX_FILE = 1024 * 1024;
@@ -40,6 +43,11 @@ const schemeDir = (dataDir: string, id: string) => {
   if (!/^\d+$/.test(id)) throw new Error(`"${id}" is not a scheme's number`);
   return join(dataDir, 'projects', id);
 };
+const schemeIds = (dataDir: string): string[] => {
+  const projects = join(dataDir, 'projects');
+  return existsSync(projects) ? readdirSync(projects).filter((n) => /^\d+$/.test(n)) : [];
+};
+const bundlesDir = (dataDir: string) => join(dataDir, 'backups', 'shared-history');
 const repoOf = (dataDir: string, id: string) => join(schemeDir(dataDir, id), 'shared-history.git');
 const git = (repo: string, args: string[], input?: Buffer): Buffer => execFileSync('git', ['--git-dir', repo, ...args], { input, maxBuffer: 2 ** 30, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, TZ: 'America/Los_Angeles', GIT_LITERAL_PATHSPECS: '1' } });
 
@@ -49,6 +57,9 @@ function makeRepo(repo: string): void {
   git(repo, ['config', 'gc.autoDetach', 'false']); // systemd ends what outlives the backup
   git(repo, ['config', 'core.protectNTFS', 'false']); // it refuses names like git~1, and one refused name fails the whole save
 }
+
+/** Whether anything was ever saved in it: a scheme whose shared folder is still empty has a repo with no night. */
+const hasNights = (repo: string): boolean => spawnSync('git', ['--git-dir', repo, 'rev-parse', '--verify', '--quiet', REF]).status === 0;
 
 /** A file's bytes when it is text, 'big' when it is text over the limit, else null. Media is told by its first 8 KB, so it isn't read whole. */
 function text(path: string): Buffer | 'big' | null {
@@ -78,7 +89,7 @@ function saveScheme(dataDir: string, id: string, now: number, maxNight: number):
   }
   if (!existsSync(join(repo, 'HEAD'))) makeRepo(repo);
 
-  const has = spawnSync('git', ['--git-dir', repo, 'rev-parse', '--verify', '--quiet', REF]).status === 0;
+  const has = hasNights(repo);
   const before = new Map<string, string>(); // path -> blob id
   if (has)
     for (const row of git(repo, ['ls-tree', '-r', '-z', REF]).toString().split('\0')) {
@@ -158,8 +169,7 @@ function saveScheme(dataDir: string, id: string, now: number, maxNight: number):
 /** Save every scheme's folder; one that fails is named in `problems` and the rest are still saved. */
 export function saveAll(dataDir: string, now = Date.now(), maxNight = MAX_NIGHT): Night & { schemes: number } {
   const all = { schemes: 0, files: 0, bytes: 0, changed: 0, problems: [] as string[], notes: [] as string[] };
-  const projects = join(dataDir, 'projects');
-  for (const id of existsSync(projects) ? readdirSync(projects).filter((n) => /^\d+$/.test(n)) : []) {
+  for (const id of schemeIds(dataDir)) {
     try {
       const n = saveScheme(dataDir, id, now, maxNight);
       if (!n) continue;
@@ -175,6 +185,53 @@ export function saveAll(dataDir: string, now = Date.now(), maxNight = MAX_NIGHT)
     }
   }
   return all;
+}
+
+/**
+ * Every history as one file each, in a folder for the day that takes the place of the last one, so a deleted scheme's and a
+ * removed file's copies go with it. One that fails is left out and named: the desktop still has its earlier days.
+ */
+export function bundleAll(dataDir: string, now = Date.now()): string[] {
+  const problems: string[] = [];
+  const dir = bundlesDir(dataDir);
+  const fresh = join(dir, '.new');
+  rmSync(fresh, { recursive: true, force: true });
+  mkdirSync(fresh, { recursive: true, mode: 0o700 });
+  for (const id of schemeIds(dataDir)) {
+    const repo = repoOf(dataDir, id);
+    if (!existsSync(repo)) continue;
+    const file = join(fresh, `${id}.bundle`);
+    try {
+      git(repo, ['rev-parse', '--git-dir']); // a damaged repo fails here; without this it would read as one with no nights
+      if (hasNights(repo)) git(repo, ['bundle', 'create', '--quiet', file, REF]);
+    } catch (err) {
+      rmSync(file, { force: true });
+      console.error(`Shared folder history: scheme ${id}: ${thrown(err).message?.trim()}`);
+      problems.push(`scheme ${id}'s history couldn't be copied for the desktop`);
+    }
+  }
+  if (!readdirSync(fresh).length) rmSync(dir, { recursive: true });
+  else {
+    for (const old of readdirSync(dir)) if (old !== '.new') rmSync(join(dir, old), { recursive: true });
+    renameSync(fresh, join(dir, pacificDay(now)));
+  }
+  return problems;
+}
+
+/** Make a scheme's history again from a bundle. Never over one that is there: it may hold nights the copy lacks. */
+export function restore(dataDir: string, id: string, file: string): void {
+  const repo = repoOf(dataDir, id);
+  if (existsSync(repo)) throw new Error(`scheme ${id} already has a history at ${repo}: move that folder away first`);
+  const fresh = `${repo}.new`;
+  rmSync(fresh, { recursive: true, force: true });
+  makeRepo(fresh);
+  try {
+    git(fresh, ['fetch', '--quiet', resolve(file), `${REF}:${REF}`]);
+  } catch (err) {
+    rmSync(fresh, { recursive: true });
+    throw err;
+  }
+  renameSync(fresh, repo);
 }
 
 const day = (s: string) => {
@@ -226,6 +283,9 @@ export function remove(dataDir: string, id: string, path: string): void {
   renameSync(repo, `${repo}.old`);
   renameSync(fresh, repo);
   rmSync(`${repo}.old`, { recursive: true });
+  // Today's bundle still has it. offbox.sh drops its own link to that on its next run, even if the next save fails.
+  const bundles = bundlesDir(dataDir);
+  if (existsSync(bundles)) for (const d of readdirSync(bundles)) rmSync(join(bundles, d, `${id}.bundle`), { force: true });
 }
 
 if (import.meta.main) {
@@ -235,6 +295,7 @@ if (import.meta.main) {
   try {
     if (cmd === 'run') {
       const all = saveAll(dataDir);
+      all.problems.push(...bundleAll(dataDir));
       // Read by src/backup-freshness.ts. Renamed into place, so it is never read half-written.
       const record = join(dataDir, 'backups', 'shared-history.json');
       mkdirSync(join(dataDir, 'backups'), { recursive: true, mode: 0o700 });
@@ -251,9 +312,12 @@ if (import.meta.main) {
     } else if (cmd === 'deleted' && id) console.log(deleted(dataDir, id).join('\n'));
     else if (cmd === 'remove' && path) {
       remove(dataDir, id, path);
-      console.log(`${path} is out of scheme ${id}'s history`);
+      console.log(`${path} is out of scheme ${id}'s history. The off-box copies have it until you delete them: deploy/desktop/README.md, "Taking a secret out"`);
+    } else if (cmd === 'restore' && path) {
+      restore(dataDir, id, path);
+      console.log(`Scheme ${id}'s history is back from ${path}`);
     } else {
-      console.error('Usage: node tools/shared-history.ts run | versions <scheme> <path> | get <scheme> <path> [YYYY-MM-DD] | deleted <scheme> | remove <scheme> <path>');
+      console.error('Usage: node tools/shared-history.ts run | versions <scheme> <path> | get <scheme> <path> [YYYY-MM-DD] | deleted <scheme> | remove <scheme> <path> | restore <scheme> <file>.bundle');
       process.exitCode = 2;
     }
   } catch (err) {

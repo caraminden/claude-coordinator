@@ -661,8 +661,12 @@ export class Incidents {
     const { bootAt, store } = this.d;
     const events = store.healthBetween(alive, bootAt + 1, 500, ['boot', 'stop']);
     const rebooted = events.some((e) => e.kind === 'boot' && e.detail.startsWith(BOX_RESTARTED));
-    const clean = rebooted && events.every((e) => e.kind !== 'stop' || isPlanned(e));
-    const how = clean ? ': the box was rebooted after a clean stop' : rebooted ? ': the box restarted with no clean stop' : '';
+    const stops = events.filter((e) => e.kind === 'stop');
+    const reboot = stops.find((e) => e.detail.startsWith('reboot:'));
+    // A reboot well after the last heartbeat doesn't explain why the server was down before it.
+    const soon = !!reboot && reboot.at - alive < DOWN_MS;
+    const clean = soon && stops.every(isPlanned);
+    const how = soon ? ': the box was rebooted after a clean stop' : reboot ? `, and the box was rebooted at ${pacific(reboot.at)}` : rebooted ? ': the box restarted with no clean stop' : '';
     return { from: alive, last: bootAt, why: `the server was down from ${pacific(alive)} to ${pacific(bootAt)} (no heartbeat for ${Math.round((bootAt - alive) / MIN)} min)${how}`, ...(clean && { known: true }) };
   }
 

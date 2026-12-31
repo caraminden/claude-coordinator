@@ -125,14 +125,14 @@ test('the server down: a heartbeat gap at boot is an incident; a deploy restart 
 });
 
 /** A 40-minute gap, its boot recorded as `kernel` after `stop` (by then the last boot id is 'boot-1'), run until the incident closes. */
-async function gapWith(stop: 'success' | 'oom-kill' | null, kernel: string, also?: (s: ReturnType<typeof setup>) => void) {
+async function gapWith(stop: 'success' | 'oom-kill' | null, kernel: string, also?: (s: ReturnType<typeof setup>) => void, stopAt = T0 - 39 * MIN) {
   const s = setup(T0);
   s.store.setSetting(ALIVE_KEY, T0 - 40 * MIN);
   s.store.setSetting(STATE_KEY, { open: null, after: 0, done: [] });
   recordBoot(s.store, 'aaaa1111', T0 - 90 * MIN, null, 'boot-1');
   const inc = s.make();
   inc.boot();
-  recordBoot(s.store, 'aaaa1111', T0, stop && { at: T0 - 39 * MIN, result: stop, code: 'exited', status: '0' }, kernel);
+  recordBoot(s.store, 'aaaa1111', T0, stop && { at: stopAt, result: stop, code: 'exited', status: '0' }, kernel);
   also?.(s);
   await inc.tick();
   s.clock.now = T0 + QUIET_MS + MIN;
@@ -162,6 +162,16 @@ test('a long gap from a reboot with no clean stop still asks for research, and s
 test('a long gap with no reboot asks for research in the same words as before', async () => {
   const { told } = await gapWith('success', 'boot-1');
   assert.match(told, /no heartbeat for 40 min\)\. Citadel wrote.*Please start a research minion/);
+});
+
+test('a crash after a clean reboot, before the first tick, asks for research but does not call the reboot unclean', async () => {
+  const { told } = await gapWith('success', 'boot-2', (s) => s.store.addHealthEvent('stop', T0 - MIN, null, 'crash: the server exited on its own'));
+  assert.match(told, /the box was rebooted after a clean stop.*Please start a research minion/);
+});
+
+test('a reboot long after the server went quiet does not explain the gap', async () => {
+  const { told } = await gapWith('success', 'boot-2', undefined, T0 - 5 * MIN);
+  assert.match(told, /and the box was rebooted at Nov 17, 01:39 PST.*Please start a research minion/);
 });
 
 test('a clean reboot with other trouble beside it still asks for research', async () => {

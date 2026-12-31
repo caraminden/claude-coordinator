@@ -194,6 +194,8 @@ A handoff is a brief kept in a file so a fresh minion can begin from it.
 
 An idea minion ships nothing: it ends in short handoffs in the shared folder, written with this skill. A process-only change (prompts, skills, tooling, docs) never waits for a feature build: it ships once green and self-reviewed, and its risk label decides whether it needs a go.
 
+A round of fresh-eyes reviews over a scheme or all of them (a new model, a second look) starts from `../whole-scheme-review/SKILL.md`: read it first.
+
 ## The shared folder
 
 It is sorted by kind (`handoffs/`, `reports/`, `specs/`, `mockups/`, plus what the scheme's README adds). Read the README before adding files. No caches, build output, raw runs or secrets there.

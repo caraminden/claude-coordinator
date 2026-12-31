@@ -147,7 +147,8 @@ function listing(file: string): string {
   return `${name}: ${desc.replace(/\s*\n\s*/g, ' ').trim()}`;
 }
 
-/** Every skill and agent a Citadel minion's skills list names: the kit's, and the repo's own (#2650: every-scheme). */
+/** Every skill and agent a Citadel minion's skills list names: the kit's, and the repo's own (#2650: every-scheme).
+ * A `disable-model-invocation` skill is in no list, so its description costs a turn nothing (#3184). */
 function listedFiles(): URL[] {
   const kit = new URL('../kit/', import.meta.url);
   const own = new URL('../.claude/skills/', import.meta.url);
@@ -157,7 +158,7 @@ function listedFiles(): URL[] {
     ...readdirSync(new URL('agents/', kit))
       .filter((f) => f.endsWith('.md'))
       .map((f) => new URL(`agents/${f}`, kit)),
-  ].filter((f) => existsSync(f));
+  ].filter((f) => existsSync(f) && !/^---\n(?:(?!---\n).*\n)*?disable-model-invocation: true\n/.test(readFileSync(f, 'utf8')));
 }
 
 test("the skills list's descriptions, the kit's and the repo's own, stay within their budget", () => {

@@ -78,9 +78,8 @@ const wordsAt = (page: Page) =>
   page.eval<{ x: number; y: number; to: number }>(
     `(() => { const p = [...document.querySelectorAll('.msg.reply p')].findLast((e) => e.textContent.includes('Pick these words')); const g = document.createRange(); g.selectNodeContents(p); const b = g.getBoundingClientRect(); return { x: b.left + 1, y: b.top + b.height / 2, to: b.right - 1 }; })()`,
   );
-/** Drags over 'Pick these words' in the middle of a chat scrolled up from its end (wheel), and waits for the bar. */
+/** Drags over 'Pick these words' in a chat scrolled up from its end (wheel), and waits for the bar. */
 async function select(page: Page) {
-  await page.eval(`[...document.querySelectorAll('.msg.reply p')].findLast((e) => e.textContent.includes('Pick these words')).scrollIntoView({ block: 'center' })`);
   const r = await wordsAt(page);
   await button(page, 'mousePressed', r, 1);
   await button(page, 'mouseMoved', { x: (r.x + r.to) / 2, y: r.y }, 1);
@@ -102,10 +101,11 @@ const box = (page: Page) =>
 
 const quote = '> Pick these words\n\n';
 
-/** One of the seeded chats, open in its own page and drawn back to its first message. */
+/** One of the seeded chats, open in its own page, drawn back to its first message and at its end. */
 async function open(t: Ticket) {
   const page = await openSignedIn(browser, srv, t.kind === 'coordinator' ? `#/p/${c.project.id}` : route(c, t));
   await waitFor(page, 'the chat', `[...document.querySelectorAll('.msg.reply p')].some((e) => e.textContent === 'Pick these words') && document.querySelector('#log').textContent.includes('Filler 0') && !!document.querySelector('${BOX}')`);
+  await wheel(page, 'end'); // it opens at its first unread message
   return page;
 }
 /**
@@ -114,7 +114,7 @@ async function open(t: Ticket) {
  */
 async function wheel(page: Page, to: 'end' | 'up') {
   const y = await page.eval<number>('scrollY');
-  await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 600, y: 300, deltaX: 0, deltaY: to === 'end' ? 5000 : -200 });
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 600, y: 300, deltaX: 0, deltaY: to === 'end' ? 5000 : -100 });
   const there = to === 'end' ? 'innerHeight + scrollY >= document.documentElement.scrollHeight - 1' : `scrollY < ${y}`;
   await waitFor(page, `the chat scrolled: ${to}`, `${there} && document.querySelector('.to-latest').hidden === ${to === 'end'}`);
 }
@@ -163,7 +163,6 @@ test("the chat box is found by its part name: the cui- classes are the apps', an
 
 test('at the end of a chat, a long reply that lands mid-drag moves nothing until the words are quoted, and then the chat goes to it', { skip }, async () => {
   const page = await open(chats.quiet);
-  await wheel(page, 'end');
   assert.equal((await srv.call(`/api/tickets/${chats.quiet.id}/messages`, { text: 'wait for it' })).status, 202);
   await waitFor(page, 'the turn started', `document.querySelector('#log').innerText.includes('Waiting')`);
   const frames = 'new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))'; // the chat follows a frame after it draws

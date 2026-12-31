@@ -173,6 +173,22 @@ for (const width of [1440, 390]) {
     assert.equal(await page.eval(`rows()`), '0,1', 'and the rows are still open');
   });
 
+  test(`at the end of a tall reply or card, a reconnect keeps you at the end; what came meanwhile still shows from its top (${width} px)`, { skip }, async () => {
+    const run = await open();
+    const reply = `{ ask: 'go', events: [text(long(60), 'r'), end] }`;
+    const stream = `chat.load([]); chat.load(past); chat.ask('go'); for (let i = 0; i < 60; i++) { chat.push(text((i ? '\\n\\n' : '') + 'Line ' + i, 'r')); if (i % 20 === 0) await at(); }`;
+    atEnd(await run(`${stream}; chat.push(end)`), 'streamed in');
+    atEnd(await run(`chat.load([...past, ${reply}])`), 'the same reply');
+    atEnd(await run(`chat.load([...past, ${reply}])`), 'and again');
+    atEnd(await run(`${stream}; await at(); chat.load([...past, ${reply}])`), 'a reply that ended meanwhile');
+    atEnd(await run(`chat.load([]); chat.load([...past, ${reply}]); await at(); document.querySelector('.cui-latest').click(); await at(); chat.load([...past, ${reply}])`), 'after "Latest ↓"');
+    atTop(await run(`chat.load([...past, { ask: 'go', events: [text(long(60), 'r'), card('a', 1400)] }])`), 'a card that came meanwhile');
+    atEnd(await run(`document.querySelector('.cui-latest')?.click(); wheel(1e6); await at(); chat.load([...past, { ask: 'go', events: [text(long(60), 'r'), card('a', 1400)] }])`), 'a tall card you were at the end of');
+    atEnd(await run(`chat.load([]); chat.load([...past, { ask: 'go', events: [card('b', 20)] }]); await at(); chat.load([...past, { ask: 'go', events: [card('b', 20)] }])`), 'a card still empty');
+    atTop(await run(`fill('b', 1400)`), 'which fills in after the reconnect');
+    atTop(await run(`chat.load([]); chat.load(past); await at(); chat.ask('go'); await at(); chat.push(card('c', 1400)); chat.load([...past, { ask: 'go', events: [card('c', 1400)] }])`), 'a card not drawn yet when it reconnected');
+  });
+
   test(`a card you are answering stays put over a reconnect, and its answer follows the end (${width} px)`, { skip }, async () => {
     const run = await open();
     atTop(await run(`chat.load([...past, { ask: 'go', events: [card('a', 1400)] }]); await at(); press('.cui-card button'); chat.load([...past, { ask: 'go', events: [card('a', 1400)] }])`), 'reconnected');

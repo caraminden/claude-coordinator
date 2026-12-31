@@ -307,7 +307,7 @@ test('the agent side: what the task last said, what Citadel wants written down, 
 const dropApp = (store: Store): Parameters<typeof dropMachine>[0] =>
   ({
     store,
-    machines: { list: () => [], disconnect: () => {} },
+    machines: { list: () => [], disconnect: () => {}, links: { forget: () => {} } },
     runner: { turnLine: { forget: () => {} } },
     ciLoad: { forget: () => {} },
     jobs: { drop: () => {} },

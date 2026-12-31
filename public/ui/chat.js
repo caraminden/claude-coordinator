@@ -454,6 +454,13 @@ export function mountChat(el, opts = {}) {
   let follow = true;
   /** @type {Map<HTMLElement, number>} */
   const unseen = new Map(); // the newest turn's cards and whole replies not yet shown from their top → their height when last looked at
+  /** @type {Map<string, number | undefined>} */
+  let had = new Map(); // while `load` redraws for someone at the end: the blocks they had already → their height in `unseen`, if there
+  /** @param {string} id @param {HTMLElement} node */
+  const arrived = (id, node) => {
+    const height = had.has(id) ? had.get(id) : 0;
+    if (height != null) unseen.set(node, height);
+  };
   /** @type {{ node: HTMLElement, hold: boolean, pressed: boolean } | null} */
   let tall = null; // the block shown from its top: held there until you scroll, `pressed` when your last act was a click in it
   let frame = 0;
@@ -491,14 +498,14 @@ export function mountChat(el, opts = {}) {
         const streaming = t.running && i === t.blocks.length - 1;
         if (!node) {
           node = div('');
-          if (!streaming) unseen.set(node, 0);
+          if (!streaming) arrived(b.id, node);
         }
         if (node.src !== b.text || node.streaming !== streaming) updateMarkdown(node, b.text, mdOpts(opts.markdown, streaming));
         Object.assign(node, { src: b.text, streaming });
       } else if (b.kind === 'card') {
         if (!node) {
           node = div('cui-card');
-          unseen.set(node, 0);
+          arrived(b.id, node);
         }
         const c = /** @type {CardSlot} */ (cardEls.get(b.tool));
         if (b.result && !c.done) {
@@ -687,20 +694,21 @@ export function mountChat(el, opts = {}) {
   const chat = {
     /**
      * The chat's history: replaces whatever it shows. The same conversation again (a reconnect) keeps the rows you opened, and your
-     * place if you had scrolled up.
+     * place if you had scrolled up or were at the end.
      * @param {Turn[]} list
      */
     load(list) {
       if (gone) return;
       const next = (list ?? []).map((t) => ({ ask: t.ask, events: [...(t.events ?? [])] }));
       const away = !follow && !tall?.hold;
-      const to = away || open.size ? sameParts(chatModel(turns, { card }).items, chatModel(next, { card }).items) : new Map();
+      const to = follow || away || open.size ? sameParts(chatModel(turns, { card }).items, chatModel(next, { card }).items) : new Map();
       const keep = away && to.size > 0;
       const { top } = el.getBoundingClientRect();
       const before = keep ? parts().map(([id, node]) => ({ id: to.get(id), node, at: node.getBoundingClientRect() })) : [];
       const reading = before.find((p) => p.id && p.at.height && p.at.bottom > top);
       const block = keep && tall ? { ...tall, id: before.find((p) => p.node === tall?.node)?.id } : null;
       const opened = [...open].map((id) => to.get(id));
+      if (follow) had = new Map(nodes.flatMap((n) => [...n.blocks].map(([id, node]) => [to.get(id) ?? '', unseen.get(node)])));
       turns = next;
       nodes = [];
       dirty = 0;
@@ -710,6 +718,7 @@ export function mountChat(el, opts = {}) {
       followEnd();
       follow = !keep;
       now();
+      had = new Map();
       if (!keep) return;
       const after = new Map(parts());
       const node = block?.id && after.get(block.id);

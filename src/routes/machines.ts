@@ -326,6 +326,7 @@ export async function dropMachine(app: App, machine: Machine) {
   forgetMachine(machine.id); // its worker's answers and last sync, which a new PC given this id must not inherit
   app.machines.folderEdits?.clones.delete(machine.id);
   app.machines.disconnect(machine.id);
+  app.machines.links.forget(machine.id); // after the disconnect, which notes a drop
   await ownWrites(); // the broadcast re-reads the list (#1244)
   app.broadcast({ type: 'machines', machines: app.machines.list() });
 }

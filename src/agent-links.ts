@@ -65,6 +65,11 @@ export class AgentLinks {
     return drop;
   }
 
+  /** It was removed: ids are reused, and a new PC given this one starts with no drops. */
+  forget(id: number) {
+    this.links.delete(id);
+  }
+
   /** `runners`: the CI runners connected on that PC. */
   since(id: number, from: number, runners: { since: number }[] = []): Drops {
     const list = (this.links.get(id)?.drops ?? []).filter((d) => d.at >= from);

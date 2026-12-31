@@ -738,7 +738,7 @@ export class MachineRelay {
   readonly runTicket = (machineId: number, job: string) => this.boxJobs.ticketOf(machineId, job, this.sessions.values()); // the minion whose Windows run a PC's agent asks room for (#3062)
   desktopOut: (machineId: number) => boolean = () => false; // its desktop CI starts refused for no console session (runner-pool.ts signedOut, #2594)
   /** When and why each machine's agent connected again since this server started (F2's restarts case, #3150): its first connect isn't one. */
-  private links = new AgentLinks();
+  readonly links = new AgentLinks();
 
   /** Which Windows machine each minion's pooled tools use (Build 7 M5), so it stays on one while it can. */
   readonly windows = new WindowsPool((ticketId) => this.boxJobs.lastMachine(ticketId));

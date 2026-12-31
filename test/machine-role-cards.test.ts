@@ -7,6 +7,7 @@ import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
 import { pausedRoles, pausedUntil, pcPauseEnd } from '../src/machine-pause.ts';
 import { OwnerBusy } from '../src/owner-busy.ts';
+import { AgentLinks } from '../src/agent-links.ts';
 import { dropMachine, endTimedPauses, machineRoutes, patchRoles, pauseMachine } from '../src/routes/machines.ts';
 import { TurnLine } from '../src/turn-line.ts';
 import { containerArgs, workerConfig } from '../public/machine-worker.mjs';
@@ -30,9 +31,10 @@ function setup() {
   const mine = s.createProject('josh-scheme', null, josh.id);
   const m = s.createMachine('josh-pc', '', 'Josh', josh.id);
   const runner = { turnLine: { pump: () => {}, forget: () => {} }, pools: null as MachinePools | null };
+  const links = new AgentLinks();
   const app = {
     store: s,
-    machines: { rolesChanged: () => {}, endSessionsWhere: () => {}, list: () => [], view: () => ({}), disconnect: () => {}, gpuFound: () => false },
+    machines: { rolesChanged: () => {}, endSessionsWhere: () => {}, list: () => [], view: () => ({}), links, disconnect: (id: number) => links.ended(id, 'removed', 0, false), gpuFound: () => false },
     runner,
     ciLoad: { forget: () => {} },
     jobs: { drop: () => {} },
@@ -44,7 +46,7 @@ function setup() {
       .machineRoles(m.id)
       .filter((r) => r.on)
       .map((r) => r.role);
-  return { s, app, runner, as, m, cara, josh, dana, mine, on };
+  return { s, app, links, runner, as, m, cara, josh, dana, mine, on };
 }
 
 test('Pause all switches every role that is on off, and Resume puts back those same roles with their schemes', async () => {
@@ -406,4 +408,16 @@ test("a PC's minions are the ones whose turns run there, and only those in schem
   const res = { writeHead: () => res, setHeader: () => {}, end: (b: string) => void (said = b) };
   await route.handler({ req: { headers: {} }, res, app, machine: m, session: as(josh) } as never);
   assert.deepEqual(JSON.parse(said), [{ scheme: mine.id, number: there.number, title: 'there' }]);
+});
+
+test("a new PC given a removed machine's id starts with no reconnects: its first connection is a first one", async () => {
+  const { s, app, links, m, josh } = setup();
+  links.connected(m.id, { started: 10 }, 100);
+  links.ended(m.id, 'closed', 0, false, 200);
+  assert.ok(links.connected(m.id, { started: 10 }, 205), 'the old PC dropped once');
+  await dropMachine(app, m);
+  const pc = s.createMachine('new-pc', '', 'Josh', josh.id);
+  assert.equal(pc.id, m.id, 'the id is reused');
+  assert.deepEqual(links.since(pc.id, 0).list, []);
+  assert.equal(links.connected(pc.id, { started: 300 }, 310), null);
 });

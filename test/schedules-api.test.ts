@@ -31,9 +31,9 @@ test('people and the Taskmaster manage schedules; minions and other schemes cann
   const { data: otherPage } = await call(`/api/projects/${other.id}`);
   const { data: minion } = await call(`/api/projects/${p.id}/tickets`, { method: 'POST', body: { message: 'hi', properties: { type: 'chore' } } });
   const url = `/api/projects/${p.id}/schedules`;
-  // A new scheme comes with the weekly Memory curator (#1111) and the monthly Architecture check (#1797); this test starts from none.
+  // A new scheme comes with the weekly Memory curator (#1111) and Ship lessons (#3180) and the monthly Architecture check (#1797); this test starts from none.
   const { data: starting } = await call(url);
-  assert.deepEqual(starting.schedules.map((s: { name: string }) => s.name).sort(), ['Architecture check', 'Memory curator']);
+  assert.deepEqual(starting.schedules.map((s: { name: string }) => s.name).sort(), ['Architecture check', 'Memory curator', 'Ship lessons']);
   for (const s of starting.schedules) assert.equal((await call(`/api/schedules/${s.id}`, { method: 'DELETE' })).status, 200);
   const nightly = { name: 'Nightly', cron: '0 3 * * *', brief: 'Is main healthy?' };
 

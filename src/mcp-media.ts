@@ -1,5 +1,9 @@
 // The generative media tools (#717, #733), split out of mcp.ts: their descriptions, schemas and the Codex and Gemini (#2590) image calls.
 import { spawn } from 'node:child_process';
+import { readFile, stat, writeFile } from 'node:fs/promises';
+import { extname } from 'node:path';
+import { images, outPath } from './codex-review.ts';
+import { C, call } from './mcp-call.ts';
 
 export const MEDIA_COMMON =
   'The server makes the call with the key of the person this turn runs for and books it against their monthly cap; a call that would pass the cap, or costs over $0.50, is refused before anything is spent. Writes the file(s) inside your worktree or shared folders with a `<file>.json` note (prompt, model, cost). Returns the paths, what it cost and what is left this month. One take at the default first; more takes or a dearer model only when asked or when the first misses.';
@@ -111,9 +115,35 @@ export async function codexImage(args: Record<string, unknown>, env: NodeJS.Proc
     .replace(/^Codex usage: .*$/m, '')
     .replace(/^citadel-codex-review: /gm, '')
     .trim();
+  // Exit 3: Codex can't run on this computer (nobody signed in, most often), so their container on perigee makes it.
+  if (r.code === 3 && C().MACHINE_TURN) return codexImageAtHome(args, argv, why, env, cwd);
   if (r.code === 0) return `${r.out.trim()} with Codex on this person's ChatGPT plan.${usage ? ` ${usage}.` : ''}`;
   if (r.code === 4) throw new Error(`${why} Use generate_image_gemini for this one, or generate_image (OpenRouter) when that refuses; it refuses too when the person has no OpenRouter key.`);
   throw new Error(`Codex couldn't make the image${r.code === null ? '' : ` (exit ${r.code})`}: ${why || 'no reason given'}`);
+}
+
+/** The most the reference images of a picture made on perigee may weigh together: they travel in the request. */
+export const MAX_SENT_REFS = 20 * 1024 * 1024;
+
+/**
+ * generate_image_codex from a lent computer where Codex can't run (#3213): the server makes the picture in the same person's own
+ * container on perigee (POST codex-image, src/routes/ticket-calls.ts), and it is written here, where the turn asked. The
+ * paths follow the driver's own rules; the refs go along and the PNG comes back, so nothing waits on the folder sync.
+ */
+async function codexImageAtHome(args: Record<string, unknown>, argv: string[], here: string, env: NodeJS.ProcessEnv, cwd: string): Promise<string> {
+  const found = images(argv, cwd, env);
+  if ('error' in found) throw new Error(found.error);
+  const out = outPath(String(args.out), cwd, args.overwrite === true, env);
+  if ('error' in out) throw new Error(out.error);
+  let bytes = 0;
+  for (const p of found.paths) bytes += (await stat(p)).size;
+  if (bytes > MAX_SENT_REFS) throw new Error(`refs are ${Math.ceil(bytes / 1_048_576)} MB together, and at most 20 MB can be sent to perigee, where this person's Codex is signed in: use smaller copies`);
+  const sent = await Promise.all(found.paths.map(async (p) => ({ ext: extname(p).toLowerCase(), data: await readFile(p, 'base64') })));
+  const r = await call<{ png?: string; usage?: string | null; error?: string }>('POST', `/api/tickets/${C().TICKET}/codex-image`, { prompt: args.prompt, transparent: args.transparent === true, refs: sent }).catch((err: Error) => ({ error: err.message, png: undefined, usage: null }));
+  // The server answers 200 before the picture is made, to keep the call open: a failure after that is in the body.
+  if (!r.png) throw new Error(`${r.error ?? 'perigee sent no picture back'}\nWhat Codex said on this turn's computer: ${here || 'nothing'}`);
+  await writeFile(out.path, Buffer.from(r.png, 'base64'), { flag: args.overwrite === true ? 'w' : 'wx' });
+  return `Wrote ${out.path} with Codex on this person's ChatGPT plan, made in their container on perigee because Codex can't run for them on this computer.${r.usage ? ` Codex usage: ${r.usage}.` : ''}`;
 }
 
 /** Run an image driver with the prompt on stdin: its exit code (null when it couldn't start), stdout and stderr's tail. */

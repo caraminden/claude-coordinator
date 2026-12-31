@@ -4279,6 +4279,16 @@
   "m1": "409 Citadel's cloud helpers are off (an admin switch, off by default)",
   "m2": "403 A minion may only update itself"
  },
+ "POST /api/tickets/:minion1/codex-image": {
+  "anon": "401 Not logged in",
+  "person": "403 Only the minion itself can make pictures on its person's Codex",
+  "member": "403 Only the minion itself can make pictures on its person's Codex",
+  "outsider": "403 Only the minion itself can make pictures on its person's Codex",
+  "tmA": "403 Only the minion itself can make pictures on its person's Codex",
+  "tmB": "403 Only the minion itself can make pictures on its person's Codex",
+  "m1": "400 prompt is required, at most 8000 characters",
+  "m2": "403 A minion may only update itself"
+ },
  "GET /api/tickets/:minion1/commands": {
   "anon": "401 Not logged in",
   "person": "200",
@@ -5496,6 +5506,16 @@
   "outsider": "403 Only a minion's turn runs the cloud sweep",
   "tmA": "403 Only a minion's turn runs the cloud sweep",
   "tmB": "403 Only a minion's turn runs the cloud sweep",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "POST /api/tickets/:taskmasterA/codex-image": {
+  "anon": "401 Not logged in",
+  "person": "403 Only the minion itself can make pictures on its person's Codex",
+  "member": "403 Only the minion itself can make pictures on its person's Codex",
+  "outsider": "403 Only the minion itself can make pictures on its person's Codex",
+  "tmA": "403 Only the minion itself can make pictures on its person's Codex",
+  "tmB": "403 Only the minion itself can make pictures on its person's Codex",
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },

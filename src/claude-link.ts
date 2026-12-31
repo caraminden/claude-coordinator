@@ -974,9 +974,14 @@ export class ClaudeLink {
    * it). Null for anyone else, or before the container exists (its Codex sign-in makes it).
    */
   codexPlace(uid: number): Extract<TurnPlace, { host: false }> | null {
-    const home = this.serverLogin(uid) ? this.volumeHome(uid) : null;
+    return this.serverLogin(uid) ? this.codexContainer(uid) : null;
+  }
+
+  /** Anyone's own container here, where their Codex sign-in is, or null before it exists: codexPlace for the server login, and where a turn on another computer has its pictures made (#3213). */
+  codexContainer(uid: number): Extract<TurnPlace, { host: false }> | null {
+    const home = this.volumeHome(uid);
     if (!home) return null;
-    return { host: false, container: this.name(uid), configDir: claudeConfigDir(process.env), home, turnsDir: this.turnsDir(uid), env: this.containerEnv(), ensure: () => this.ensure(uid, true) };
+    return { host: false, container: this.name(uid), configDir: this.serverLogin(uid) ? claudeConfigDir(process.env) : join(home, accountDir(1)), home, turnsDir: this.turnsDir(uid), env: this.containerEnv(), ensure: () => this.ensure(uid, true) };
   }
 
   /**

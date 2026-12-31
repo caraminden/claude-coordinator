@@ -10,6 +10,7 @@ import { constants } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, open, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { resolveFile } from './artifacts.ts';
+import type { AiUse } from './ai-use.ts';
 import { copyPinned } from './codex-review.ts';
 import { HttpError } from './http.ts';
 import { INPUT_IMAGE, MEDIA_TOOLS, mediaCode, outPath, refusal, target, writeOutput, type MediaTool, type OpenRouter } from './openrouter.ts';
@@ -217,6 +218,8 @@ export interface CodexAt {
   env: Record<string, string>;
   /** The tripwire config Codex's managed hook reads, as a contraption Codex turn writes it. */
   tripwire: unknown;
+  /** The person's AI settings (#2597): the driver holds their own Codex ceiling against its live reading. */
+  use?: AiUse;
   ensure: () => Promise<void>;
   podman: string;
 }
@@ -329,10 +332,7 @@ const DRIVERS = {
   gemini: { file: 'gemini-review.ts', tool: GEMINI_TOOL, model: 'gemini generate_image', label: 'Gemini', usage: /^Gemini usage: (.*)$/m, prefix: /^citadel-gemini-review: /gm },
 } as const;
 
-/**
- * One --image-gen run of a plan's driver in the person's container, in a folder of its own under their turns folder
- * (refs copied in), whose PNG is copied to `out` in the media folder with a note.
- */
+/** One --image-gen run whose PNG goes to `out` in the media folder with a note. */
 async function containerImage(kind: keyof typeof DRIVERS, at: CodexAt, dir: string, args: Record<string, unknown>, extra: string[], from: From): Promise<{ path: string; usage: string | null }> {
   const d = DRIVERS[kind];
   const prompt = typeof args.prompt === 'string' ? args.prompt.trim() : '';
@@ -352,6 +352,17 @@ async function containerImage(kind: keyof typeof DRIVERS, at: CodexAt, dir: stri
   }
   // A turn's own images' cap (src/turn-images.ts): these are copied into the person's container.
   if (bytes > MAX_IMAGE_BYTES) throw new HttpError(413, `refs too big: the total size cap is ${MAX_IMAGE_BYTES} bytes, these are ${bytes}`);
+  const { png, usage } = await containerPng(kind, at, prompt, found, extra, from.offered);
+  await writeOutput(file, png, { tool: d.tool, prompt, model: d.model, cost_usd: 0, date: new Date().toISOString(), ...(args.background ? { background: args.background } : {}), ...(refs.length ? { refs } : {}) });
+  return { path: file, usage };
+}
+
+/**
+ * One --image-gen run of a plan's driver in the person's container, in a folder of its own under their turns folder:
+ * `refs` are files to copy in, or bytes a turn on another computer sent (#3213). Gives the PNG it made.
+ */
+export async function containerPng(kind: keyof typeof DRIVERS, at: CodexAt, prompt: string, refs: (string | { ext: string; bytes: Buffer })[], extra: string[], offered?: string[]): Promise<{ png: Buffer; usage: string | null }> {
+  const d = DRIVERS[kind];
   await at.ensure();
   await mkdir(at.turnsDir, { recursive: true });
   const job = await mkdtemp(join(at.turnsDir, `media-${kind}-`));
@@ -361,12 +372,13 @@ async function containerImage(kind: keyof typeof DRIVERS, at: CodexAt, dir: stri
     copyPinned(join(import.meta.dirname, d.file), job);
     copyPinned(join(import.meta.dirname, 'tripwire.ts'), job);
     const cfg = join(job, 'codex-tripwire.json');
-    await writeFile(cfg, JSON.stringify({ script: join(job, 'tripwire.ts'), config: at.tripwire }), { mode: 0o444 });
+    await writeFile(cfg, JSON.stringify({ script: join(job, 'tripwire.ts'), config: at.tripwire, ...(at.use ? { use: at.use } : {}) }), { mode: 0o444 });
     const images: string[] = [];
-    for (const [i, f] of found.entries()) {
-      const name = `ref-${i}${extname(f).toLowerCase()}`;
-      // EXCL: never through a link the container put there meanwhile.
-      await copyFile(f, join(job, name), constants.COPYFILE_EXCL);
+    for (const [i, f] of refs.entries()) {
+      const name = `ref-${i}${typeof f === 'string' ? extname(f).toLowerCase() : f.ext}`;
+      // EXCL and wx: never through a link the container put there meanwhile.
+      if (typeof f === 'string') await copyFile(f, join(job, name), constants.COPYFILE_EXCL);
+      else await writeFile(join(job, name), f.bytes, { flag: 'wx' });
       images.push('--image', name);
     }
     const env = { ...at.env, CITADEL_CODEX_TRIPWIRE: cfg };
@@ -394,12 +406,11 @@ async function containerImage(kind: keyof typeof DRIVERS, at: CodexAt, dir: stri
     });
     const usage = d.usage.exec(r.err)?.[1] ?? null;
     const why = r.err.replace(d.usage, '').replace(d.prefix, '').trim() || 'no reason given';
-    if (r.code === 4) throw refusal(429, `${kind}_over_pace`, `${why} ${fallback(kind, from.offered)}`);
+    if (r.code === 4) throw refusal(429, `${kind}_over_pace`, `${why} ${fallback(kind, offered)}`);
     if (r.code === 3) throw refusal(503, `${kind}_not_ready`, why);
     if (r.code === null || PODMAN_FAILED.has(r.code)) throw new Error(`Couldn't run ${d.label} in this person's container (${at.container}): ${why}`);
     if (r.code !== 0) throw new Error(`${d.label} couldn't make the image (exit ${r.code}): ${why}`);
-    await writeOutput(file, await readPng(join(job, 'out.png'), d.label), { tool: d.tool, prompt, model: d.model, cost_usd: 0, date: new Date().toISOString(), ...(args.background ? { background: args.background } : {}), ...(refs.length ? { refs } : {}) });
-    return { path: file, usage };
+    return { png: await readPng(join(job, 'out.png'), d.label), usage };
   } finally {
     await rm(job, { recursive: true, force: true });
   }

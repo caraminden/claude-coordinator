@@ -215,7 +215,8 @@ async function runTool(name: string, args: Record<string, unknown>): Promise<str
       return `Wrote ${r.paths.join(', ')} with ${r.model} for $${Number(r.cost_usd).toFixed(4)}; $${Number(r.left_usd).toFixed(2)} left this month.${r.warnings ? `\n${r.warnings.join('\n')}` : ''}`;
     }
     case 'generate_image_codex':
-      if (!C().CODEX_IMAGES) throw new Error('Not on this turn: the person it runs for has no Codex login a turn can reach. Use generate_image_gemini for this one, or generate_image (OpenRouter) when that refuses.');
+      // On a lent computer the sign-in may be that computer's own, and the server says why not when it isn't there either (#3213).
+      if (!C().CODEX_IMAGES && !C().MACHINE_TURN) throw new Error('Not on this turn: the person it runs for has no Codex login a turn can reach. Use generate_image_gemini for this one, or generate_image (OpenRouter) when that refuses.');
       return codexImage(args, callEnv(), callCwd());
     case 'generate_image_gemini':
       if (!C().GEMINI_IMAGES) throw new Error("gemini_not_ready: Not on this turn: the person it runs for isn't signed in to Gemini where a turn can reach it (Settings → Your account → Gemini). Use generate_image_codex or generate_image (OpenRouter) for this one if they are on this turn.");

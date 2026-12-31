@@ -22,7 +22,14 @@ import { reviewRefusal } from '../review-gate.ts';
 import { criticRefusal } from '../critic-gate.ts';
 import { parseLearned, queueLesson, touchedFiles } from '../ship-lessons.ts';
 import { givenWords, wordsReply } from '../ship-words.ts';
-import { MEDIA_TOOLS, type MediaTool } from '../openrouter.ts';
+import { MEDIA_TOOLS, refusal, type MediaTool } from '../openrouter.ts';
+import { aiUse } from '../ai-use.ts';
+import { containerPng } from '../contraption-media.ts';
+import { MAX_SENT_REFS } from '../mcp-media.ts';
+import { placedNow } from '../machine-turn.ts';
+import type { TurnState } from '../runner.ts';
+import { turnKey } from '../turn-keys.ts';
+import { tripwireConfig } from '../turn-launch.ts';
 import { previewPath } from '../previews.ts';
 import { repoSlug } from '../prlinks.ts';
 import { HttpError, isRecord, json, oneOf, ownWrites, publicOrigin, readJson, slowJson, str, ticketView, type App, type Route, type TicketView, untilSaved } from '../http.ts';
@@ -289,6 +296,56 @@ export const ticketCallRoutes: Route[] = [
       }
       if (args.provider !== undefined && args.provider !== 'openrouter') throw new HttpError(400, "provider is 'openrouter' (the default) or 'azure'");
       return json(res, 200, await app.openrouter.tool(tool, args, { userId: ticket.person_id, ticketId: ticket.id, projectId: ticket.project_id, roots: ticketRoots(app, ticket) }));
+    },
+  },
+  {
+    // generate_image_codex from a turn on a computer where Codex can't run (#3213): the picture is made here, in the own
+    // container of the person that turn runs for, and goes back as bytes. No sign-in leaves this server.
+    method: 'POST',
+    path: '/api/tickets/:ticket/codex-image',
+    who: ['minion'],
+    refuse: "Only the minion itself can make pictures on its person's Codex",
+    async handler({ req, res, app, ticket }) {
+      // Room for the refs as base64, and the prompt.
+      const body = await readJson(req, Math.ceil(MAX_SENT_REFS * 1.4) + 100_000);
+      const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+      if (!prompt || prompt.length > 8000) throw new HttpError(400, 'prompt is required, at most 8000 characters');
+      if (!Array.isArray(body.refs) || body.refs.length > 5) throw new HttpError(400, 'refs is a list of up to 5 images');
+      const refs = body.refs.map((r: unknown) => {
+        if (!isRecord(r) || typeof r.data !== 'string' || !/^\.(png|jpe?g|gif|webp)$/.test(String(r.ext))) throw new HttpError(400, 'each ref is a png, jpg, gif or webp image: { ext, data }');
+        return { ext: String(r.ext), bytes: Buffer.from(r.data, 'base64') };
+      });
+      if (ticket.kind !== 'ticket' || !app.runner.isRunning(ticket.id)) throw new HttpError(409, "Only a running minion turn makes pictures on its person's Codex");
+      // Whose turn it is comes from the server's own record of the running turn, never from the call.
+      const person = app.store.getUser(app.store.getSetting<TurnState>(turnKey(ticket.id))?.person ?? 0);
+      if (!person) throw new HttpError(409, "This turn runs for nobody's own login, so there is no Codex sign-in to use");
+      const why = app.runner.codexWhy(person.id);
+      const at = app.claude.codexContainer(person.id);
+      if (why || !at) {
+        const dir = app.runner.turnDir(ticket.id);
+        const machine = (dir && (await placedNow(dir))?.name) || 'the computer this turn runs on';
+        throw refusal(
+          503,
+          'codex_not_ready',
+          `No picture was made: Codex can't run for ${person.name} on either computer checked, ${machine} (this turn's) or perigee. ${person.name} signs in to Codex once under Settings → Your account, and pictures then work from any computer. Until then use generate_image_gemini, or generate_image (OpenRouter) when that refuses.`,
+        );
+      }
+      // The ceiling they set, by their last known usage; the driver reads the live limits before it draws (overPace).
+      const past = app.runner.planUsage.altPast('codex', person.id);
+      if (past) throw refusal(429, 'codex_over_pace', `${past}. Use generate_image_gemini for this one, or generate_image (OpenRouter) when that refuses.`);
+      // A picture takes minutes and a caller gives up on silence after five: the answer starts now, with a space now and
+      // then (JSON allows them in front), so a failure from here on is an `error` in a 200.
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.write(' ');
+      const beat = setInterval(() => res.write(' '), 15_000);
+      try {
+        const made = await containerPng('codex', { ...at, tripwire: tripwireConfig(0, at.configDir, false), use: aiUse(app.store, person.id), podman: 'podman' }, prompt, refs, body.transparent === true ? ['--transparent'] : []);
+        res.end(JSON.stringify({ png: made.png.toString('base64'), usage: made.usage }));
+      } catch (err) {
+        res.end(JSON.stringify({ error: thrown(err).message }));
+      } finally {
+        clearInterval(beat);
+      }
     },
   },
   {

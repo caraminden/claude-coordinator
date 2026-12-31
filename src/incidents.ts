@@ -674,6 +674,8 @@ export class Incidents {
   triggers(state: IncidentState, now: number): Trigger[] {
     const out = this.gap === null ? [] : [this.downTrigger(this.gap)];
     this.gap = null;
+    // A known incident isn't one any more once the server stops unplanned while it is still open.
+    if (state.open?.known) for (const s of this.d.store.healthBetween(state.open.last + 1, now + 1, 500, ['stop'])) if (!isPlanned(s)) out.push({ from: s.at, last: s.at, why: `the server stopped again at ${pacific(s.at)} (${s.detail})` });
     // Every restart since the last incident, not only the oldest, so a second one while this is open widens it (step dedupes).
     for (const dog of this.d.store.healthBetween(state.after + 1, now + 1, 50, ['watchdog'])) out.push({ from: dog.at, last: dog.at, why: `systemd's watchdog restarted the hung server (${pacific(dog.at)})` });
     const line = this.d.line();

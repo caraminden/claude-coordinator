@@ -125,7 +125,7 @@ test('the server down: a heartbeat gap at boot is an incident; a deploy restart 
 });
 
 /** A 40-minute gap, its boot recorded as `kernel` after `stop` (by then the last boot id is 'boot-1'), run until the incident closes. */
-async function gapWith(stop: 'success' | 'oom-kill' | null, kernel: string, also?: (s: ReturnType<typeof setup>) => void, stopAt = T0 - 39 * MIN) {
+async function gapWith(stop: 'success' | 'oom-kill' | null, kernel: string, also?: (s: ReturnType<typeof setup>) => void, stopAt = T0 - 39 * MIN, later?: (s: ReturnType<typeof setup>) => void) {
   const s = setup(T0);
   s.store.setSetting(ALIVE_KEY, T0 - 40 * MIN);
   s.store.setSetting(STATE_KEY, { open: null, after: 0, done: [] });
@@ -135,7 +135,11 @@ async function gapWith(stop: 'success' | 'oom-kill' | null, kernel: string, also
   recordBoot(s.store, 'aaaa1111', T0, stop && { at: stopAt, result: stop, code: 'exited', status: '0' }, kernel);
   also?.(s);
   await inc.tick();
-  s.clock.now = T0 + QUIET_MS + MIN;
+  if (later) {
+    later(s);
+    await s.make().tick();
+  }
+  s.clock.now = s.clock.now + QUIET_MS + MIN;
   const after = s.make(); // the state survives a restart while the incident is open
   await after.tick();
   assert.equal(s.files.length, 1, 'the timeline is written either way');
@@ -172,6 +176,16 @@ test('a crash after a clean reboot, before the first tick, asks for research but
 test('a reboot long after the server went quiet does not explain the gap', async () => {
   const { told } = await gapWith('success', 'boot-2', undefined, T0 - 5 * MIN);
   assert.match(told, /and the box was rebooted at Nov 17, 01:39 PST.*Please start a research minion/);
+});
+
+test('an unplanned stop after a clean reboot, its incident still open, asks for research again', async () => {
+  const stopLater = (detail: string) =>
+    gapWith('success', 'boot-2', undefined, undefined, (s) => {
+      s.store.addHealthEvent('stop', T0 + 10 * MIN, null, detail);
+      s.clock.now = T0 + 11 * MIN;
+    });
+  assert.match((await stopLater('unknown: the box restarted with no clean stop')).told, /; the server stopped again at Nov 17, 01:54 PST \(unknown: the box restarted with no clean stop\).*Please start a research minion/);
+  assert.match((await stopLater('deploy: stopped for a ship: new code started')).told, /No research minion is needed/);
 });
 
 test('a clean reboot with other trouble beside it still asks for research', async () => {

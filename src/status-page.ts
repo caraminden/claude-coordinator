@@ -634,7 +634,7 @@ export class StatusPage {
     for (const u of citadelUnits) if (u.active === 'failed') reasons.push(['bad', `${u.unit} failed`, 'services']);
     if (units === null) reasons.push(['warn', "its services couldn't be read", 'services']);
     const dayAgo = now - DAY_MS;
-    const oddBoots = boots.filter((b) => b.at >= dayAgo && b.detail.startsWith('a restart'));
+    const oddBoots = boots.filter((b) => b.at >= dayAgo && (b.detail.startsWith('a restart') || b.detail === BOX_RESTARTED));
     if (oddBoots.length) reasons.push(['warn', `${oddBoots.length} restart${oddBoots.length > 1 ? 's' : ''} without a ship in the last day`, 'uptime']);
     const longStall = Math.max(0, ...stalls.filter((s) => s.at >= dayAgo).map((s) => stallSeconds(s.detail) ?? 0));
     if (longStall >= STALL_WARN_S) reasons.push(['warn', `a ${longStall.toFixed(1)} s stall in the last day`, 'stalls']);

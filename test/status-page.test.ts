@@ -690,6 +690,16 @@ test("a start under another kernel boot id says the box restarted; with none rem
   assert.match(lastStop(), /^unknown: the box restarted with no clean stop/, 'a mark recorded already is not this stop');
 });
 
+test('a reboot on the same code still counts as a restart without a ship', async () => {
+  const { store, josh, citadel } = setup('reboot-warns');
+  const now = sameDayNow();
+  recordBoot(store, 'aaaa1111', now - 2 * HOUR, null, 'boot-1');
+  recordBoot(store, 'aaaa1111', now - HOUR, null, 'boot-2');
+  const page = new StatusPage({ store, dataDir: root, bootAt: now - HOUR, commit: 'aaaa1111', ownScheme: () => citadel.id, now: () => now, mem: async () => ({ total: 100, avail: 50 }), disk: async () => ({ total: 100, free: 50 }) });
+  const view = (await page.build(viewer(store, josh.id, true))).citadel;
+  assert.ok(view.verdict.reasons.includes('1 restart without a ship in the last day'), view.verdict.reasons.join('; '));
+});
+
 test('the last stall says its cause in words, and a stall just after a boot is shown, marked (P2)', async () => {
   const { store, josh, citadel } = setup('stall-cause');
   const now = sameDayNow();

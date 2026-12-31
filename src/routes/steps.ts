@@ -9,7 +9,8 @@ import { afterAllWrites, HttpError, json, readJson, str, ticketView, type Route 
 import { currentStep, MAX_STEPS, type Step, type StepResult, type Steps, stepsText } from '../step-card.ts';
 import { IMAGE_CAP, messageFiles, savedImages, saveImages, ticketRoots } from './files.ts';
 import { MAX_UPLOADS } from '../uploads.ts';
-import { addressee, deliverAnswer, personWrote } from './tickets.ts';
+import { addressee, deliverAnswer } from './ticket-cards.ts';
+import { personWrote } from './tickets.ts';
 
 /** The steps a call sent, checked; `room` is how many fit. */
 function cleanSteps(raw: unknown, untagged: (text: string) => boolean, room = MAX_STEPS): Step[] {

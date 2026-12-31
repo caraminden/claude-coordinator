@@ -7,6 +7,8 @@ import { projectRoutes } from './projects.ts';
 import { cloudHelperRoutes } from './cloud-helpers.ts';
 import { reviewRoutes } from './reviews.ts';
 import { ticketRoutes } from './tickets.ts';
+import { ticketCardRoutes } from './ticket-cards.ts';
+import { ticketCallRoutes } from './ticket-calls.ts';
 import { stepRoutes } from './steps.ts';
 import { proposalRoutes } from './proposals.ts';
 import { memoryCuratorRoutes } from './memory-curator.ts';
@@ -52,6 +54,8 @@ export const apiRoutes = [
   ...cloudHelperRoutes,
   ...reviewRoutes,
   ...ticketRoutes,
+  ...ticketCardRoutes,
+  ...ticketCallRoutes,
   ...stepRoutes,
   ...timeLogRoutes,
   ...dayStripsRoutes,

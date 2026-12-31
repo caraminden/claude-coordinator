@@ -2,7 +2,7 @@
 // it and opens the next; Something's off takes words and pictures and closes the card (src/routes/steps.ts).
 /**
  * @import { CardStep, StepResult } from './types.js'
- * @import { CardAttachments } from './composer.js'
+ * @import { CardAttachments } from './attachments.js'
  * @import { QCard, Settled } from './cards.js'
  * @typedef {{ worked?: StepResult, off?: StepResult }} Mark
  * @typedef {{ atts: CardAttachments, note: string, open: boolean }} Draft

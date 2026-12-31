@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { after, before, test } from 'node:test';
 import { Store } from '../src/db.ts';
 import { copyData, Previews } from '../src/previews.ts';
-import { ticketRoutes } from '../src/routes/tickets.ts';
+import { ticketCallRoutes } from '../src/routes/ticket-calls.ts';
 import { agentToken, listeningPort, PASSWORD, SECRET, tempRoot, TEST_ZONE } from './helpers.ts';
 import { json } from './typed.ts';
 import { until } from './wait.ts';
@@ -134,7 +134,7 @@ test('start_preview boots the worktree and returns the full link; the view offer
 
 // The route alone, in this process: the server above runs without CITADEL_PUBLIC_URL (#2155).
 test("start_preview's link starts with CITADEL_PUBLIC_URL when it is set", async () => {
-  const route = ticketRoutes.find((r) => r.method === 'POST' && r.path === '/api/tickets/:ticket/preview')!;
+  const route = ticketCallRoutes.find((r) => r.method === 'POST' && r.path === '/api/tickets/:ticket/preview')!;
   let body = '';
   const res = { req: { headers: {} }, writeHead: () => res, end: (b: unknown) => (body = String(b)) };
   const ctx = { req: { headers: {} }, res, ticket: { id: 7 }, app: { previews: { start: async () => {} }, preview: false } };

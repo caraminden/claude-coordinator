@@ -4,7 +4,7 @@
 import { branchStatus, shipLine, type BranchStatus, type Ship } from './branch.ts';
 import type { Store } from './db.ts';
 import type { Runner } from './runner.ts';
-import { DEPLOY_FAILURE } from './routes/tickets.ts';
+import { DEPLOY_FAILURE } from './routes/ticket-calls.ts';
 import { SCAN_DELAY_MS, ScanTimers, TOOL_GAP_MS } from './artifact-scan.ts';
 
 // gh calls go over the network, so a ticket's PR is looked up at most this often; git is checked every time.

@@ -4,7 +4,7 @@ import { HttpError, json, readJson, type Route } from '../http.ts';
 import { postPlan } from '../plan-cards.ts';
 import { askCard, settingLines } from '../setting-cards.ts';
 import { SETTINGS } from '../settings-registry.ts';
-import { addressee } from './tickets.ts';
+import { addressee } from './ticket-cards.ts';
 
 export const settingsAskRoutes: Route[] = [
   {

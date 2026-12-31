@@ -3,7 +3,7 @@
 /**
  * @import { PlanMemo } from './types/chat.js'
  * @import { CardHold, QuestionCard, Ticket } from './types.js'
- * @import { CardAttachments } from './composer.js'
+ * @import { CardAttachments } from './attachments.js'
  * @typedef {{ pr?: { number: number, title: string, url?: string, head?: string, oid?: string, base?: string, additions: number, deletions: number, files: number, commits: number, checks?: string, state?: string, draft?: boolean }, target?: string | null, repo?: string, method?: string, auto?: boolean, admin?: boolean, moved?: boolean }} MergeInfo
  * @typedef {{ id: string, tool: string, input?: Record<string, unknown>, merge?: MergeInfo, tripwire?: { reason: string }, to?: string, always?: string | null, why?: string | null | false }} ApprovalCard
  * @typedef {{ state: string, by?: string, reason?: string, always?: string, via?: { scheme: number, message?: number, ticket?: number | null, to?: number | null, text?: string } }} ApprovalResult

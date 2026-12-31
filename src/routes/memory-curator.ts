@@ -11,7 +11,8 @@ import { KIND_LABEL, memoryFolders, noteWriteOn, readFolder, TASKMASTER_SUB, tas
 import { applyChanges, BY_ITSELF, checkChanges, curatorTarget, countLine, INDEX_FULL, isBigCut, missedText, KEEP_MS, mergeBackup, movedTo, restoreSaved, saveFirst, splitTidy, withDrift, type Change, type Proposal } from '../memory-curator.ts';
 import { HttpError, json, readJson, type App, type Route } from '../http.ts';
 import type { Project } from '../db.ts';
-import { deliverAnswer, postPlan } from './tickets.ts';
+import { deliverAnswer } from './ticket-cards.ts';
+import { postPlan } from './tickets.ts';
 import { dropStored } from '../sessions.ts';
 
 const folderOf = (app: App, project: Project, id: string) => memoryFolders(project.repo_dir, memoryLogins(app)).find((f) => f.id === id) ?? null;

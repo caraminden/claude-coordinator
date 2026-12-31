@@ -9,7 +9,7 @@ import { APP_NAME } from '../src/appname.ts';
 import { Store } from '../src/db.ts';
 import { directCards, inboxItems } from '../src/inbox.ts';
 import type { App } from '../src/http.ts';
-import { deliverAnswer } from '../src/routes/tickets.ts';
+import { deliverAnswer } from '../src/routes/ticket-cards.ts';
 import { startHoldKey } from '../src/minion-budget.ts';
 import { pacificStamp } from '../src/pacific.ts';
 import { Runner } from '../src/runner.ts';

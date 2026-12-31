@@ -151,8 +151,8 @@
  "src/routes/steps.ts": {
   "stepRoutes": ["few",3,"one kind of row of one minion by the kind index (its cards: tens at most)"]
  },
- "src/routes/tickets.ts": {
-  "ticketRoutes": ["few",3,"one kind of row of one minion by the kind index (its cards: tens at most)"]
+ "src/routes/ticket-cards.ts": {
+  "ticketCardRoutes": ["few",3,"one kind of row of one minion by the kind index (its cards: tens at most)"]
  },
  "src/routes/time-log.ts": {
   "eventsFrom": ["few",1,"one page (at most 500 rows) at a time, yielding between"]

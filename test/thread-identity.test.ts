@@ -14,6 +14,8 @@ import { machineRoutes } from '../src/routes/machines.ts';
 import { projectRoutes } from '../src/routes/projects.ts';
 import { pushRoutes } from '../src/routes/push.ts';
 import { ticketRoutes } from '../src/routes/tickets.ts';
+import { ticketCardRoutes } from '../src/routes/ticket-cards.ts';
+import { ticketCallRoutes } from '../src/routes/ticket-calls.ts';
 
 // Like #25 in the live project: shown as #25, stored as ticket 29 (the id its token is issued for).
 const ID = 29;
@@ -27,7 +29,7 @@ const stub = fake<App>({
   store: fake<Store>({ getTicket: (id: number) => [fake<Ticket>(minion), fake<Ticket>(other)].find((t) => t.id === id), getProject: (id: number) => fake<Project>({ id }) }),
   runner: fake<App['runner']>({ view: (t: unknown) => t as ReturnType<App['runner']['view']> }),
 });
-const all: Route[] = [...appRoutes, ...projectRoutes, ...ticketRoutes, ...fileRoutes, ...machineRoutes, ...pushRoutes];
+const all: Route[] = [...appRoutes, ...projectRoutes, ...ticketRoutes, ...ticketCardRoutes, ...ticketCallRoutes, ...fileRoutes, ...machineRoutes, ...pushRoutes];
 const table = router(all.map((r) => ({ ...r, handler: () => 'ok' })));
 /** Would the route table let this minion's token make the call (anything but a 403)? */
 async function mayCall(method: string, path: string): Promise<boolean> {

@@ -38,7 +38,8 @@ import { type Role, ROLE_NAMES, roleCannot, runnerSeen, setupFailed } from '../m
 import { addFolder, folderRejected, type FolderCard } from '../folder-asks.ts';
 import { installCommand, LIVE_MANIFEST, listed, parseHostTool, readManifest, sourceName, toolLabel } from '../host-tools.ts';
 import { approveHostTool } from '../host-tool-ship.ts';
-import { addressee, deliverAnswer, personWrote } from './tickets.ts';
+import { addressee, deliverAnswer } from './ticket-cards.ts';
+import { personWrote } from './tickets.ts';
 import { thrown } from '../thrown.ts';
 import { decideTidy } from './memory-curator.ts';
 

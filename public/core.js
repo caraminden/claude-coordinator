@@ -1,15 +1,15 @@
-/** @import { Account, ChatEvent, EventsPage, Ticket } from './types.js' */ /** @import { ClaudeUsage, CodexState, CodexUsage, CodexWindow, MeterWindow, PlanUsage } from './types/usage.js' */ /** @import { PrRepo, PrTarget } from './threadrefs.js' */ /** @typedef {HTMLFormElement & Record<'login' | 'password', HTMLInputElement>} LoginForm */ // The app shell: markdown and chat scrolling, live updates, usage, routing and sign-in. What every
+/** @import { Account, ChatEvent, Ticket } from './types.js' */
+/** @typedef {HTMLFormElement & Record<'login' | 'password', HTMLInputElement>} LoginForm */
+// The app shell: chat scrolling, live updates, routing and sign-in; its markdown, usage meters and history cache are
+// chat-markdown.js, usage-meters.js and event-cache.js, handed on from here. What every
 // module shares without needing the shell (state, api, h, helpers) is base.js.
-import { accountLine, combineWindows } from './claudeusage.js';
-import { markCeiling } from './ai-use.js';
 import { reloadMoment, shouldReload } from './update-when.js';
 import { endSlowOpen, quietFor, reconnecting, slowOpen, undim } from './connection.js';
 import { heldByPick, placeNow, saveScroll, USER_SCROLL } from './chat-place.js';
 import { inMerged } from './mine.js';
-import { cutToKeep, openView, reloadQuietly, ago, api, baseName, fileExt, fileHref, fileKind, fileUrl, h, isLocalPath, jittered, keepChat, me, missedNews, newsArrived, replayKept, setAccount, setShowLogin, setView, shortPath, threadHref, threadLabel, view } from './base.js';
+import { cutToKeep, openView, reloadQuietly, api, h, jittered, keepChat, me, missedNews, newsArrived, replayKept, setAccount, setShowLogin, setView, threadHref, view } from './base.js';
 import { noteTicketChange } from './closedlist.js';
-import { inLine, withOlder } from './history-gap.js';
-import { chatHoled, eventsSince, holdEvent, inTurn, resync, resyncInTurn, showCatchingUp, stopCatchingUp, takeTurnNow } from './resync.js';
+import { chatHoled, holdEvent, inTurn, resync, resyncInTurn, showCatchingUp, stopCatchingUp, takeTurnNow } from './resync.js';
 import { cutEvent } from './eventcut.js';
 import { plainKinds } from './settings-pages.js';
 import { DESKTOP_PUSH, onAppInstructionsUpdate, onProjectUpdate, pushBackOn, pushOff } from './settings.js';
@@ -34,14 +34,13 @@ import { onGoneLive } from './live-card.js';
 import { schedulePaintRefs, watchRefs } from './refstate.js';
 import { loadReleases, onClaimHolder, onClaims, onReleases } from './releases.js';
 import { ciChip, releasesChip, statusChip, tabOf } from './ci.js';
-import { inAppHash, jumpParts, showParts, linkThreadRefs, linkUrls, prLinkOpen, prNumberRoute, prOwnerRoute } from './threadrefs.js';
+import { inAppHash, jumpParts, showParts } from './threadrefs.js';
 import { attachImage, uploadsRunning } from './composer.js';
 import { renderModelPicker } from './model-pickers.js';
 import { unsentCardWork } from './cards.js';
 import { filesUploading } from './files.js';
 import { onJobUpdate } from './jobs.js';
 import { onCabalNews } from './cabal.js';
-import { linkifyHtml, markdownElement } from './ui/markdown.js';
 import { lightbox } from './ui/media.js';
 import { annotator, canvasBlob, drawable } from './annotate.js';
 import { parseMarks } from './ui/marks.js';
@@ -54,9 +53,13 @@ import { optimistic } from './ui/optimistic.js';
 import { showPart } from './show-part.js';
 import { initAppSwitch } from './appswitch.js';
 import { onPresenceMsg, presenceHello, reportPresence } from './presence.js';
-import { codexLevel, codexTop, codexWindows, windowName } from './codexusage.js';
-import { geminiLines, geminiTop } from './geminiusage.js';
 import { mountLoginMap } from './login-map.js';
+import { loadPrs, refreshPrs, pointPrLink } from './chat-markdown.js';
+import { usage, takeCodex, setGemini, renderUsage } from './usage-meters.js';
+import { eventCache, forgetEvents, eventsUrl } from './event-cache.js';
+export { threadRefs, markdown, markdownDoc } from './chat-markdown.js';
+export { usage, codex, gemini, setGemini, usageMeter, apiLine, pickLine, renderUsage, codexWindowsBlock, codexToggle, setCodex } from './usage-meters.js';
+export { eventsUrl, forgetGrown, loadEvents, cachedEvents, loadEarlier, prefetchTopRows } from './event-cache.js';
 
 /** Every Settings and Orders page's route, built from the one table of pages (settings-pages.js). */
 const PAGE_ROUTE = new RegExp(`^#/p/(\\d+)/(${plainKinds().join('|')})$`);
@@ -70,163 +73,6 @@ let heardAt = 0; // when the stream last said anything (the focus gate, #1528)
 // The front end's version: the page's own (index.html fills it in, #1144), so a page the service worker kept from before
 // a ship finds itself stale at the stream's first hello. A page the server didn't fill in takes the first hello's.
 let assetVersion = /^[0-9a-f]+$/.test(/** @type {HTMLMetaElement | null} */ (document.querySelector('meta[name=citadel-version]'))?.content ?? '') ? /** @type {HTMLMetaElement} */ (document.querySelector('meta[name=citadel-version]')).content : null;
-
-/** @param {string} s */ function unescapeHtml(s) {
-  return s.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => /** @type {Record<string, string>} */ ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[e]);
-}
-
-/** `[title](path)` in a thread's reply: a card that opens the file full screen beside the chat. @param {number} ticketId @param {string} path @param {string} title */
-function fileCardHtml(ticketId, path, title) {
-  const kind = isLocalPath(path) && fileKind(path);
-  if (!kind) return null;
-  // An archive has nothing to preview: the card saves it.
-  const href = kind === 'download' ? `${fileUrl(ticketId, path)}&download` : fileHref(ticketId, path);
-  return (
-    `<a class="file-card checking" data-file="${escapeHtml(path)}" href="${escapeHtml(href)}"${kind === 'download' ? ' download' : ''} title="${escapeHtml(path)}">` +
-    (kind === 'image' ? `<img src="${escapeHtml(fileUrl(ticketId, path))}" alt="" loading="lazy">` : `<span class="badge k-${kind}">${escapeHtml(fileExt(path))}</span>`) +
-    `<span class="text"><span class="name">${title}</span><span class="meta">${escapeHtml(shortPath(path))}</span></span></a>`
-  );
-}
-
-/** `![caption](path)` in a thread's reply: the image or video itself (a card for anything else). @param {number} ticketId @param {string} path @param {string} caption */
-function filePreviewHtml(ticketId, path, caption) {
-  const kind = isLocalPath(path) && fileKind(path);
-  if (!kind) return null;
-  const src = escapeHtml(fileUrl(ticketId, path));
-  let media;
-  if (kind === 'image') media = `<img src="${src}" alt="${caption}" loading="lazy">`;
-  // Muted and looping like a GIF; the file view has the controls.
-  else if (kind === 'video') media = `<video src="${src}" muted autoplay loop playsinline preload="metadata"></video>`;
-  else return fileCardHtml(ticketId, path, caption || escapeHtml(baseName(path)));
-  return `<a class="file-preview checking" data-file="${escapeHtml(path)}" href="${escapeHtml(fileHref(ticketId, path))}" title="${escapeHtml(path)}">${media}` + `${caption ? `<span class="caption">${caption}</span>` : ''}</a>`;
-}
-
-// What the server found for each file a thread links, by "<thread> <path>": its details, null when
-// there's no such file, or undefined when it couldn't say (offline, a restart) (#281).
-/** @type {Map<string, Promise<{ fixed?: boolean, abs: string } | null | undefined>>} */ const linkInfo = new Map();
-/** @param {number} ticketId @param {string} path */ function fileLinkInfo(ticketId, path) {
-  const key = `${ticketId} ${path}`;
-  let info = linkInfo.get(key);
-  if (!info) {
-    info = fetch(`${fileUrl(ticketId, path)}&info&fix`)
-      .then((res) => (res.ok ? res.json() : res.status === 404 ? null : undefined))
-      .catch(() => undefined);
-    linkInfo.set(key, info);
-    // A file that isn't there may be written soon, so ask again after a while.
-    info.then((found) => found || setTimeout(() => linkInfo.delete(key), 30_000));
-  }
-  return info;
-}
-
-/**
- * Settle a message's file cards and previews, which can't be clicked until the server has found
- * their file (#281): one with the wrong folders points at the one file of its name the server found
- * instead, and one with no file becomes plain text marked "file not found".
- * @param {Element} root @param {number} ticketId
- */
-function checkFileLinks(root, ticketId) {
-  for (const el of /** @type {NodeListOf<HTMLElement>} */ (root.querySelectorAll('[data-file]'))) {
-    holdPicSize(el.querySelector('img'));
-    const path = /** @type {string} */ (el.dataset.file);
-    const card = el.classList.contains('file-card');
-    const title = card ? /** @type {Element} */ (el.querySelector('.name')).innerHTML : (el.querySelector('.caption')?.innerHTML ?? '');
-    fileLinkInfo(ticketId, path).then((info) => {
-      const t = document.createElement('template');
-      if (info?.fixed) t.innerHTML = (card ? fileCardHtml(ticketId, info.abs, title) : filePreviewHtml(ticketId, info.abs, title)) ?? '';
-      else if (info === null) t.innerHTML = `<span class="file-missing" title="${escapeHtml(`Not found: ${path}`)}">${title || escapeHtml(baseName(path))} <span class="mark">(file not found)</span></span>`;
-      const fresh = t.content.firstElementChild ?? el;
-      fresh.classList.remove('checking');
-      if (fresh !== el) holdPicSize(fresh.querySelector('img'));
-      if (fresh !== el) el.replaceWith(fresh);
-    });
-  }
-}
-
-/** @param {string} s */ function escapeHtml(s) {
-  return s.replace(/[&<>"']/g, (c) => /** @type {Record<string, string>} */ ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-}
-
-/**
- * Link "#12" in some HTML to thread 12 of the project on screen, titled with its name when known,
- * "Delve #12" to Delve's, and "PR #186" to the minion owning that PR (see linkPrRefs). @param {string} html
- */
-function threadRefsHtml(html) {
-  if (view?.kind !== 'project') return html;
-  return linkThreadRefs(
-    html,
-    view.projectId,
-    (n) => {
-      for (const t of openView().tickets.values()) if (t.number === n) return threadLabel(t);
-      return null;
-    },
-    view.projects,
-    prRefRoute,
-  );
-}
-
-/** Plain text as nodes, with its URLs, DOIs and "#12"s linked (see threadRefsHtml and linkUrls). @param {unknown} text */
-export function threadRefs(text) {
-  const span = document.createElement('span');
-  span.innerHTML = threadRefsHtml(linkifyHtml(linkUrls(escapeHtml(String(text ?? '')), location, (url) => prUrlRoute(unescapeHtml(url)))));
-  return [...span.childNodes];
-}
-
-/**
- * Markdown in chat messages: the document renderer below (tables, headings, lists, quotes…), with
- * single line breaks kept as typed. With `ticketId`, links to paths in that thread's folders become
- * file cards and `![…](path)` an inline preview; both open the file full screen beside the chat. @param {string} src @param {number | null} [ticketId]
- */
-export function markdown(src, ticketId = null) {
-  return markdownDoc(src, { ticketId, breaks: true });
-}
-
-/**
- * Fuller Markdown for documents threads write (see renderMarkdown): `imageUrl` maps an image's path to
- * a URL (or null to show the alt text instead), and `linkHref` a link to another file to the route
- * that opens it (or null to leave it inert). A link to "#a-heading" scrolls to that heading.
- * @param {string} src @param {((path: string) => string | null) | { imageUrl?: (path: string) => string | null, linkHref?: (path: string) => string | null, ticketId?: number | null, breaks?: boolean }} [opts]
- */
-export function markdownDoc(src, opts = {}) {
-  const { imageUrl = () => null, linkHref = () => null, ticketId = null, breaks = false } = typeof opts === 'function' ? { imageUrl: opts } : opts;
-  const link = (/** @type {string} */ href, /** @type {string} */ text) => {
-    // In a thread's messages, files in its folders become cards (see fileCardHtml).
-    const card = ticketId != null && fileCardHtml(ticketId, href, text);
-    if (card) return card;
-    // Links into this app (a thread, an artifact…) switch view in place; others open a new tab.
-    const route = inAppHash(href, location) ?? (isLocalPath(href) && fileKind(href) ? linkHref(href.split('#')[0]) : null);
-    if (route) return `<a href="${escapeHtml(route)}">${text}</a>`;
-    const pr = prLinkOpen(escapeHtml(href), prUrlRoute(href));
-    if (pr) return `${pr}${text}</a>`;
-    if (/^https?:\/\//i.test(href)) return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener">${text}</a>`;
-    if (/^#[^/]/.test(href)) return `<a href="${escapeHtml(href)}" class="anchor">${text}</a>`;
-    return `<span class="link" title="${escapeHtml(href)}">${text}</span>`;
-  };
-  const image = (/** @type {string} */ href, /** @type {string} */ alt) => {
-    const preview = ticketId != null && filePreviewHtml(ticketId, href, alt);
-    if (preview) return preview;
-    const url = imageUrl(href);
-    return url ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener"><img src="${escapeHtml(url)}" alt="${alt}" title="${alt}" loading="lazy"></a>` : `<span class="muted">[image: ${alt}]</span>`;
-  };
-  // Bare URLs and DOIs already came through `link` (ui/markdown.js), so only #N is left to link.
-  const text = threadRefsHtml;
-  // Citadel UI's element (ui/markdown.js), so Citadel and the apps draw markdown with one stylesheet;
-  // .md carries Citadel's own extras (file cards, chat headings in style.css). Headings as written.
-  const div = markdownElement(src, { link, image, text, breaks, headingBase: 1, drawMarks: ticketId != null });
-  div.classList.add('md');
-  if (ticketId != null) checkFileLinks(div, ticketId);
-  // "#a-heading" would change the app's route, so scroll to the heading instead.
-  div.addEventListener('click', (e) => {
-    const a = /** @type {Element} */ (e.target).closest?.('a.anchor');
-    if (!a) return;
-    e.preventDefault();
-    let id = /** @type {string} */ (a.getAttribute('href')).slice(1);
-    try {
-      id = decodeURIComponent(id);
-    } catch {}
-    div.querySelector(`[data-slug="${CSS.escape(id)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  });
-  return div;
-}
 
 // The chat follows new output only while you are at the bottom. Tracked on scroll, not measured when output arrives, so a
 // burst of events can't misjudge it, and kept tight so that scrolling up even a little leaves you where you are.
@@ -361,8 +207,7 @@ export async function goLive(who) {
   replayKept(null);
   keptOpen = false;
   setAccount(who);
-  prsAt = 0;
-  loadPrs();
+  refreshPrs();
   initAppSwitch(me);
   // The stream first: resync holds what it sends until the catch-up has fetched what came before.
   connectStream();
@@ -467,7 +312,7 @@ function connectStream(catchUp = false) {
     }
     if (msg.type === 'hello' || msg.type === 'codex') {
       // The broadcast hello of a front-end-only deploy carries only `version`: it leaves Codex as it was.
-      if ('codex' in msg) codex = msg.codex ?? null;
+      if ('codex' in msg) takeCodex(msg.codex);
       if (msg.type === 'codex') renderUsage();
       renderModelPicker();
     }
@@ -649,204 +494,6 @@ document.addEventListener('visibilitychange', reloadWhenIdle);
 
 setInterval(reloadWhenIdle, 2000);
 
-// ---------- account usage ----------
-
-/** @type {ClaudeUsage | null} */ export let usage = null;
-/** The person's Codex (#337): { ready, why, on, usage }, or null when nobody is signed in. @type {CodexState | null} */
-export let codex = null;
-let codexHint = '';
-/** The person's Gemini (#2583), as codex: { ready, why, on, usage }. @type {import('./types/usage.js').GeminiState | null} */
-export let gemini = null;
-/** @param {import('./types/usage.js').GeminiState | null | undefined} next */ export function setGemini(next) {
-  gemini = next ?? null;
-  renderUsage();
-  renderModelPicker();
-  dispatchEvent(new Event('citadel-gemini'));
-}
-
-// The usage bars link to Settings → Usage (Cara, 2026-11-17). Settings pages take any scheme's id, so the link uses the one last open.
-/** @type {number | null} */ let usageProject = null;
-const usageHref = () => `#/p/${usageProject ?? view?.projectId ?? ''}/usage`.replace('/p//', '/');
-function syncUsageLinks() {
-  const id = location.hash.match(/^#\/p\/(\d+)/)?.[1];
-  if (id) usageProject = Number(id);
-  for (const a of document.querySelectorAll('a.usage')) a.setAttribute('href', usageHref());
-}
-addEventListener('hashchange', syncUsageLinks);
-
-/** A weekly-limit bar; one lives in the top bar and one in a project's side panel. */
-export const usageMeter = () => h('a', { class: 'usage', href: usageHref(), hidden: true }, h('span', { class: 'label' }), h('span', { class: 'track' }, h('span', { class: 'fill' })));
-
-export { combineWindows };
-
-/** The API-key overflow account's number (src/account-pick.ts, API_ACCOUNT). */
-const API_ACCOUNT = 9;
-/** Its tooltip line (#2487): dollars of its cap. @param {NonNullable<ClaudeUsage['api']>} a */
-export const apiLine = (a) => `API key …${a.last4} (overflow once every plan is full): $${a.spent_usd.toFixed(2)} of $${a.cap_usd.toFixed(2)}${a.spent_usd >= a.cap_usd ? ', at its cap' : ''}`;
-
-/** Where a person's new minions start and why (#793), from usageOf's account, why and pinned. @param {ClaudeUsage} u @param {NonNullable<ClaudeUsage['accounts']>} accounts */
-export function pickLine(u, accounts) {
-  if (u.api && u.account === API_ACCOUNT) return `New minions start on your API key …${u.api.last4}: every Claude plan is close to its limit. They go back to a plan once one has room.`;
-  const a = accounts.find((x) => x.n === u.account);
-  if (!a || u.why === 'ceiling') return a ? 'Every Claude account is past the ceiling you set, so new minions wait until one is back under it.' : 'No Claude account is ready for new minions.';
-  const reset = (a.usage?.weekly?.resetsAt ?? 0) > Date.now() ? ` (${new Date(/** @type {number} */ (a.usage?.weekly?.resetsAt)).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })})` : '';
-  const why =
-    u.why === 'pinned' ? 'you pinned it' : u.pinned ? `account ${u.pinned}, which you pinned, isn't ready` : u.why === 'full' ? 'every account is close to its limit' : u.why === 'session' ? "it has a 5-hour session and room, so that allowance isn't lost" : `of the accounts with room, its week resets first${reset}`;
-  return `New minions start on ${a.label}: ${why}. Running minions stay on their account while warm, until it's nearly out.`;
-}
-
-/** Fill in every usage bar from the latest usage report from Claude turns. */
-export function renderUsage(next = usage) {
-  usage = next;
-  syncUsageLinks();
-  const accounts = usage?.accounts && usage.accounts.length > 1 ? usage.accounts : null;
-  /** @type {(MeterWindow & { status?: string | null }) | null | undefined} */
-  const week = accounts ? combineWindows(accounts, 'weekly') : usage?.weekly;
-  const session = accounts ? combineWindows(accounts, 'session') : usage?.session;
-  for (const el of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.usage:not(.codex)'))) {
-    el.hidden = !week;
-    if (!week) continue;
-    const pct = Math.round(Math.min(1, Math.max(0, week.utilization)) * 100);
-    /** @type {Element} */ (el.querySelector('.label')).textContent = `Week ${pct}%`;
-    el.setAttribute('aria-label', `Usage details: week ${pct}%`);
-    markCeiling(el, 'claude', 'week').style.setProperty('--pct', `${pct}%`);
-    // Several accounts: out only once every one is (turns move to the next by themselves).
-    const out = accounts ? accounts.every((a) => high(a.usage)) : week.status && week.status !== 'allowed';
-    el.dataset.level = out || pct >= 90 ? 'error' : pct >= 75 ? 'warn' : '';
-    const when = (/** @type {number} */ ms) => new Date(ms).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-    const sess = (/** @type {MeterWindow} */ w) => `${Math.round(w.utilization * 100)}%${w.resetsAt ? `, resets ${when(w.resetsAt)}` : ''}`;
-    el.title = [
-      accounts ? `Weekly usage combined across ${accounts.length} Claude accounts${accounts.some((a) => a.size) ? ', weighted by plan size' : ''}: ${pct}%${week.resetsAt ? `, next reset ${when(week.resetsAt)}` : ''}` : `Weekly usage of your Claude plan: ${pct}%${week.resetsAt ? `, resets ${when(week.resetsAt)}` : ''}`,
-      session ? `5-hour window${accounts ? ' (combined)' : ''}: ${sess(session)}` : null,
-      `As of the last turn, ${ago(/** @type {ClaudeUsage} */ (usage).updatedAt)}`,
-      // Several Claude accounts (#779): the bar combines them; the tooltip says where new minions start (#793) and lists each, ▸ on that one.
-      ...(accounts ? ['', pickLine(/** @type {ClaudeUsage} */ (usage), accounts), '', ...accounts.map((a) => accountLine(a, a.n === usage?.account))] : []),
-      // The API-key overflow account (#2487): dollars of its cap, never in the plans' %.
-      ...(usage?.api ? [accounts ? null : '', `${usage.account === API_ACCOUNT ? '▸ ' : ''}${apiLine(usage.api)}`] : []),
-    ]
-      .filter((line) => line != null)
-      .join('\n');
-  }
-  for (const el of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.usage:not(.codex)'))) renderCodexSwitch(el), renderGeminiChip(el);
-  for (const el of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.codex-toggle:not(.gemini-toggle)'))) syncToggle(el);
-  for (const el of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.codex-windows'))) fillCodexWindows(el);
-}
-
-/** A bar in the Claude bar's look (#342), for Settings' Codex windows; `.codex` keeps it out of the Claude bars' loops. */
-const codexBar = () => h('a', { class: 'usage codex', href: usageHref(), 'aria-label': 'Usage details', hidden: true }, h('span', { class: 'label' }), h('span', { class: 'track' }, h('span', { class: 'fill' })));
-const setBar = (/** @type {HTMLElement} */ bar, /** @type {number} */ pct, /** @type {string} */ label) => {
-  /** @type {Element} */ (bar.querySelector('.label')).textContent = label;
-  bar.style.setProperty('--pct', `${pct}%`);
-  bar.dataset.level = codexLevel(pct);
-};
-const windowText = (/** @type {CodexWindow & { pct: number }} */ w) => `${windowName(w.windowDurationMins)}: ${w.pct}%${w.resetsAt && w.pct ? `, resets ${when(w.resetsAt * 1000)}` : ''}`;
-
-/** Settings' Codex card: a bar for each window and when it resets, or "No usage yet". */
-export function codexWindowsBlock() {
-  const el = h('div', { class: 'codex-windows' });
-  fillCodexWindows(el);
-  return el;
-}
-
-/** @param {HTMLElement} el */ function fillCodexWindows(el) {
-  const ws = codexWindows(codex?.usage);
-  if (!ws.length) return el.replaceChildren(h('p', { class: 'muted small' }, 'Codex usage: no usage yet. It fills in after your first Codex turn.'));
-  el.replaceChildren(
-    h(
-      'dl',
-      { class: 'kv' },
-      ...ws.flatMap((w) => {
-        const bar = codexBar();
-        bar.hidden = false;
-        setBar(markCeiling(bar, 'codex', (w.windowDurationMins ?? 0) >= 1440 ? 'week' : 'session'), w.pct, `${w.pct}%`);
-        return [h('dt', {}, windowName(w.windowDurationMins)), h('dd', {}, bar, w.resetsAt && w.pct ? h('span', { class: 'muted' }, `resets ${when(w.resetsAt * 1000)}`) : '')];
-      }),
-    ),
-    h('p', { class: 'muted small' }, `Codex usage as of ${ago(/** @type {CodexUsage} */ (codex?.usage).updatedAt)}.`),
-  );
-}
-
-const when = (/** @type {number} */ ms) => new Date(ms).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-const live = (/** @type {MeterWindow | null | undefined} */ w) => w && (!w.resetsAt || w.resetsAt > Date.now());
-/** A Claude window is past 90% (or out): the left panel offers the override then (Josh, 2026-11-05). */
-const high = (/** @type {PlanUsage | null | undefined} */ u) => [u?.session, u?.weekly].some((w) => live(w) && w && (w.status === 'rejected' || w.utilization >= 0.9));
-// With several Claude accounts (#779), only once every one of them is high: turns move to the next by themselves.
-const claudeHigh = () => (usage?.accounts && usage.accounts.length > 1 ? usage.accounts.every((a) => high(a.usage)) : high(usage));
-
-/** "Enable Codex override" (#337): runs the person's turns on Codex. Settings has one; the left panel shows one past 90%. */
-export function codexToggle() {
-  const box = h('input', { type: 'checkbox', onchange: () => flipCodex(box) });
-  const el = h(
-    'span',
-    { class: 'codex-toggle' },
-    h('label', { class: 'toggle', title: 'Run your turns on Codex (OpenAI) instead of Claude: minions, Taskmasters and apps. A Claude model picked for a minion runs as the Codex model of the same tier.' }, box, 'Enable Codex override'),
-    h('span', { class: 'hint', hidden: true }),
-  );
-  syncToggle(el);
-  return el;
-}
-
-/** @param {HTMLElement} el */ function syncToggle(el) {
-  const box = /** @type {HTMLInputElement} */ (el.querySelector('input'));
-  box.checked = !!codex?.on;
-  box.disabled = !codex || (!codex.on && !codex.ready);
-  const hint = codexHint || (codex && !codex.on && !codex.ready ? `Codex isn't ready: ${codex.why}.` : '');
-  /** @type {HTMLElement} */ (el.querySelector('.hint')).textContent = hint;
-  /** @type {HTMLElement} */ (el.querySelector('.hint')).hidden = !hint;
-}
-
-/** The Settings card's fresh view of the override (it changes when Codex signs in or out). */
-/** @param {CodexState | null | undefined} next */ export function setCodex(next) {
-  codex = next ?? null;
-  renderUsage();
-  renderModelPicker();
-}
-
-/** Under each usage bar, past 90% or while on: the override, Codex's own usage, and after Claude's reset a word that Claude is back. */
-/** @param {HTMLElement} meter */ function renderCodexSwitch(meter) {
-  /** @type {HTMLElement | null} */ let sw = meter.nextElementSibling?.classList.contains('codex-switch') ? /** @type {HTMLElement} */ (meter.nextElementSibling) : null;
-  if (!sw) {
-    sw = h('div', { class: 'codex-switch', hidden: true }, codexToggle(), h('span', { class: 'codex-usage' }), h('span', { class: 'claude-back' }, "Claude's back"));
-    meter.after(sw);
-  }
-  sw.hidden = !codex || !(codex.on || claudeHigh());
-  if (sw.hidden) return;
-  const cx = /** @type {CodexState} */ (codex);
-  /** @type {HTMLElement} */ (sw.querySelector('.claude-back')).hidden = !cx.on || claudeHigh();
-  const top = codexTop(cx.usage);
-  const cu = /** @type {HTMLElement} */ (sw.querySelector('.codex-usage'));
-  cu.hidden = !cx.on || top == null;
-  if (cu.hidden) return;
-  cu.textContent = `Codex ${top}%`;
-  cu.dataset.level = codexLevel(top);
-  cu.title = [...codexWindows(cx.usage).map(windowText), `As of the last Codex turn, ${ago(/** @type {CodexUsage} */ (cx.usage).updatedAt)}`].join('\n');
-}
-
-/** Under each usage bar while Gemini is switched on (#2583): its fullest quota, as Codex's. @param {HTMLElement} meter */
-function renderGeminiChip(meter) {
-  const at = /** @type {HTMLElement} */ (meter.nextElementSibling?.classList.contains('codex-switch') ? meter.nextElementSibling : meter);
-  let sw = at.nextElementSibling?.classList.contains('gemini-switch') ? /** @type {HTMLElement} */ (at.nextElementSibling) : null;
-  if (!sw) at.after((sw = h('div', { class: 'codex-switch gemini-switch', hidden: true }, h('span', { class: 'codex-usage' }))));
-  sw.hidden = !gemini?.on;
-  const top = geminiTop(gemini?.usage);
-  const cu = /** @type {HTMLElement} */ (sw.firstElementChild);
-  cu.textContent = top == null ? 'On Gemini' : `Gemini ${top}%`;
-  cu.dataset.level = top == null ? '' : codexLevel(top);
-  cu.title = [...geminiLines(gemini?.usage), 'Your turns run on Gemini until you switch it off in Settings → Your account.'].join('\n');
-}
-
-/** @param {HTMLInputElement} box */ async function flipCodex(box) {
-  box.disabled = true;
-  codexHint = '';
-  try {
-    codex = await api('api/me/codex/switch', { method: 'PUT', body: { on: box.checked } });
-  } catch (err) {
-    codexHint = /** @type {Error} */ (err).message;
-  }
-  renderUsage();
-  renderModelPicker();
-}
-
 // Phones and sleeping laptops drop connections quietly; recheck when the page comes back. A tab hidden under a
 // minute whose stream spoke since it hid missed nothing, so it asks for nothing (#1528). Not on the stream's
 // readyState: a frozen phone page can show OPEN on a dead stream. A stream that broke and came back resyncs on
@@ -871,108 +518,6 @@ document.addEventListener('visibilitychange', () => {
     countsIfOwed();
   }
 });
-
-// Threads' histories downloaded this session, each its newest page or more ({ events, more, tasks },
-// as the events route gives it), so reopening one only fetches what is new. Events are append-only,
-// so the cached part never goes stale. Most recently used last. The login screen starts another, and a download keeps to the one it began with, never the next person's (#3202).
-/** @type {Map<number | string, EventsPage>} */ let eventCache = new Map();
-const EVENT_CACHE_THREADS = 12;
-
-/**
- * Where a chat's history comes from: a ticket id, or a merged Taskmaster view's URL (Mine and Everyone, #920,
- * thread.js mergedView) that pages several sessions as one. `query` is added to it.
- */
-export const eventsUrl = (/** @type {number | string} */ src, query = '') => (typeof src === 'number' ? `api/tickets/${src}/events${query && `?${query}`}` : `${src}${query && `&${query}`}`);
-
-/** @param {number | string} ticketId @param {EventsPage} page */ function remember(ticketId, page, cache = eventCache) {
-  cache.delete(ticketId);
-  cache.set(ticketId, page);
-  if (cache.size > EVENT_CACHE_THREADS) cache.delete(/** @type {number | string} */ (cache.keys().next().value));
-}
-
-/** A chat left at its end that grew long while open opens on its newest page: all of it drawn at once held the tab (#3108). @param {{ id: number | null, page?: EventsPage, merged?: { src: string } | null }} v */
-export const forgetGrown = (v) => void ((v.page?.events.length ?? 0) > 600 && eventCache.delete(v.merged?.src ?? Number(v.id)));
-/** A thread's newest page of history, from the cache topped up with what came since, or fetched. */
-/** @param {number | string} ticketId */ export async function loadEvents(ticketId, cache = eventCache) {
-  // A prefetch already on its way is the head start: wait for it, then fetch only what came after.
-  await prefetching.get(ticketId);
-  const cached = cache.get(ticketId)?.behind ? null : cache.get(ticketId); // one that lacks messages mid-way can't be topped up
-  const page = cached ?? (await api(eventsUrl(ticketId)));
-  if (cached) {
-    for await (const fresh of eventsSince(ticketId, page.events.at(-1)?.id ?? 0, page)) {
-      // Another load, or live events, may have added some of these while this one was on its way.
-      const last = page.events.at(-1)?.id ?? 0;
-      page.events = page.events.concat(fresh.filter((e) => e.id > last));
-    }
-  }
-  remember(ticketId, page, cache);
-  return page;
-}
-
-/**
- * A thread's history from the cache, to draw at once (#527), or null when it isn't cached (or is still prefetching).
- * What came since is the chat's own catch-up once it is drawn (mountChat): one request, appended, not drawn again (#1531).
- */
-/** @param {number | string} ticketId */ export function cachedEvents(ticketId) {
-  const page = eventCache.get(ticketId);
-  if (!page || page.behind || prefetching.has(ticketId)) return null;
-  remember(ticketId, page);
-  return page;
-}
-
-/** Add the page before the oldest loaded event to a thread's history; with `around`, the part around that event. */
-/** @param {number | string} ticketId @param {EventsPage} page @param {number} [around] */ export function loadEarlier(ticketId, page, around, cache = eventCache) {
-  return inLine(page, async () => {
-    const first = (around && page.gap?.before) || page.events[0].id;
-    Object.assign(page, withOlder(page, await api(eventsUrl(ticketId, `before=${first}${around ? `&around=${around}` : page.gap ? `&until=${page.gap.before}` : ''}`)), !!around));
-    remember(ticketId, page, cache);
-    return page;
-  });
-}
-
-// Prefetching: a thread's newest page starts downloading when you point at (or touch) its row, and
-// the top two rows load quietly once a project page settles, so a first click opens from the cache.
-// A prefetch only fills a free cache slot, never evicting a thread you actually opened.
-/** @type {Map<number | string, Promise<void>>} */ const prefetching = new Map(); // ticket id -> its download in flight
-const PREFETCH_ROWS = 2;
-
-/** @param {number} ticketId */ function prefetchEvents(ticketId, cache = eventCache) {
-  if (cache.has(ticketId) || prefetching.has(ticketId) || cache.size >= EVENT_CACHE_THREADS) return prefetching.get(ticketId) ?? Promise.resolve(); // always a promise: prefetchTopRows chains on it
-  const p = api(eventsUrl(ticketId))
-    .then((page) => {
-      if (!page.behind && !cache.has(ticketId) && cache.size < EVENT_CACHE_THREADS) cache.set(ticketId, page);
-    })
-    .catch(() => {})
-    .finally(() => prefetching.delete(ticketId));
-  prefetching.set(ticketId, p);
-  return p;
-}
-
-const rowTicketId = (/** @type {EventTarget | null | undefined} */ el) => Number(/** @type {HTMLElement | null | undefined} */ (/** @type {Element | null | undefined} */ (el)?.closest?.('a.thread-row[data-id]'))?.dataset.id) || null;
-for (const type of ['pointerover', 'touchstart']) {
-  document.addEventListener(
-    type,
-    (e) => {
-      const id = rowTicketId(e.target);
-      if (id && id !== view?.id) prefetchEvents(id);
-    },
-    { passive: true },
-  );
-}
-
-/** Once the page is idle, load the first two minions in the list. Not on data saver. */
-export function prefetchTopRows() {
-  if (navigator.connection?.saveData) return;
-  const whenIdle = window.requestIdleCallback ?? ((fn) => setTimeout(fn, 1500));
-  whenIdle(async () => {
-    const ids = [...document.querySelectorAll('#threads > section a.thread-row[data-id]')]
-      .map(rowTicketId)
-      .filter((id) => id && id !== view?.id)
-      .slice(0, PREFETCH_ROWS);
-    /** @type {() => Promise<unknown> | null} */ const next = () => (ids.length ? prefetchEvents(/** @type {number} */ (ids.shift())).then(next) : null);
-    await Promise.all([next(), next()]);
-  });
-}
 
 /** @param {Ticket} ticket */ export function onTicketUpdate(ticket) {
   stopSeen(ticket);
@@ -1219,59 +764,7 @@ document.addEventListener('click', (e) => {
   openHash(hash);
 });
 
-// A pull request goes to the minion that owns it instead of GitHub: PR links and "PR #186"s are
-// rendered that way once api/prs has loaded. Ones rendered before it are re-pointed when it
-// arrives, and a GitHub link's href is also swapped as the pointer or focus reaches it.
-/** @type {Map<string, PrRepo> | undefined} */ let prRepos;
-/** @type {PrRepo[] | undefined} */ let prList; // the same, as a list: two schemes may share a repo
-let prsAt = 0;
-function loadPrs() {
-  if (Date.now() - prsAt < 5 * 60_000) return;
-  prsAt = Date.now();
-  api('api/prs')
-    .then((r) => {
-      prList = r;
-      prRepos = new Map(r.map((/** @type {PrRepo} */ x) => /** @type {[string, PrRepo]} */ ([x.repo, x])));
-      linkPrRefs();
-      schedulePaintRefs();
-    })
-    .catch(() => {});
-}
-/** Where a GitHub PR link should go instead (see prOwnerRoute); null until api/prs has loaded. */
-const prUrlRoute = (/** @type {string} */ href) => prOwnerRoute(prRepos, href);
-/** Where "PR #n" said in scheme `projectId` goes (see prNumberRoute); one not known yet looks again, at most every 5 minutes. */
-/** @param {number} projectId @param {number} n @returns {PrTarget | null} */ function prRefRoute(projectId, n) {
-  const to = prNumberRoute(prList, projectId, n);
-  if (!to) loadPrs();
-  return to;
-}
-/** Point the PR links, "PR #186"s and "#N"s that are no minion at their owners or GitHub, now that api/prs is known. */
-function linkPrRefs() {
-  for (const a of /** @type {NodeListOf<HTMLAnchorElement>} */ (document.querySelectorAll('a[href^="https://github.com/"]'))) pointPrLink(a);
-  for (const span of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('span.pr-ref'))) {
-    const to = prRefRoute(Number(span.dataset.project), Number(span.dataset.pr));
-    if (to?.hash) span.replaceWith(h('a', { class: 'thread-ref', href: to.hash, title: to.title }, ...span.childNodes));
-    else if (to?.url) span.replaceWith(h('a', { href: to.url, target: '_blank', rel: 'noopener', title: to.title }, ...span.childNodes));
-  }
-}
-/** @param {HTMLAnchorElement} a */ function pointPrLink(a) {
-  if (!a.href.startsWith('https://github.com/') || a.dataset.github != null) return;
-  loadPrs();
-  const to = prOwnerRoute(prRepos, /** @type {string} */ (a.getAttribute('href')));
-  if (!to) return;
-  a.dataset.prUrl = /** @type {string} */ (a.getAttribute('href'));
-  a.setAttribute('href', to.hash);
-  a.removeAttribute('target');
-  a.title = to.title;
-}
 watchRefs();
-for (const type of ['pointerover', 'focusin']) {
-  document.addEventListener(type, (e) => {
-    const a = /** @type {HTMLAnchorElement | null | undefined} */ (/** @type {Element} */ (e.target).closest?.('a[href^="https://github.com/"]'));
-    if (a) pointPrLink(a);
-  });
-}
-
 // ---------- login ----------
 
 setShowLogin(renderLogin);
@@ -1290,7 +783,7 @@ export function clearTopbarMeters() {
 function renderLogin() {
   reconnecting(false); // signed out: the stream's 401s aren't a restart
   stopCatchingUp();
-  eventCache = new Map(); // here, so a sign-in that ran out forgets them as signing out does
+  forgetEvents(); // here, so a sign-in that ran out forgets them as signing out does
   forgetSchemes();
   routeSeq++, undim(); // a page still opening would be drawn over the form
   setView(null);

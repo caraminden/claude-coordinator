@@ -9,7 +9,7 @@ import { ArtifactScanner, ScanTimers } from '../src/artifact-scan.ts';
 import type { BranchStatus } from '../src/branch.ts';
 import { Store } from '../src/db.ts';
 import { MemoryIndexer } from '../src/memory.ts';
-import { DEPLOY_FAILURE } from '../src/routes/tickets.ts';
+import { DEPLOY_FAILURE } from '../src/routes/ticket-calls.ts';
 import { ScheduledRuns } from '../src/schedules.ts';
 import { PR_TTL_MS, ShipStatus } from '../src/ship-status.ts';
 import { projectSharedDir } from '../src/workspace.ts';

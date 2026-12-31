@@ -308,6 +308,7 @@ public/thread-head.js: test/chat-reopen-browser.test.ts
 # alone, and a file named here still takes its importers' rows.
 src/**/mcp*.ts: test/tool-rules-moved.test.ts
 src/routes/**/tickets.ts: test/plan-cards.test.ts test/dismiss-card.test.ts test/machine-notes-cards.test.ts test/question-images.test.ts test/release-key-cards.test.ts
+src/routes/**/ticket-cards.ts: test/plan-cards.test.ts test/dismiss-card.test.ts test/machine-notes-cards.test.ts test/question-images.test.ts test/release-key-cards.test.ts
 src/routes/**/proposals.ts: test/plan-cards.test.ts test/dismiss-card.test.ts test/machine-notes-cards.test.ts test/question-images.test.ts test/release-key-cards.test.ts
 src/**/card-questions.ts: test/plan-cards.test.ts test/dismiss-card.test.ts test/machine-notes-cards.test.ts test/question-images.test.ts test/release-key-cards.test.ts
 src/**/plan-cards.ts: test/plan-cards.test.ts test/dismiss-card.test.ts test/machine-notes-cards.test.ts test/question-images.test.ts test/release-key-cards.test.ts

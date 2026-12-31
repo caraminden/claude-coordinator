@@ -206,8 +206,8 @@
  "src/role-setup.ts": {
   "SHIPPED_IMAGES": ["boot",1,"tools/build-images/images.json read at module load before listen"]
  },
- "src/routes/tickets.ts": {
-  "ticketRoutes": ["rare",1,"POST land route checks tools/land.sh"]
+ "src/routes/ticket-calls.ts": {
+  "ticketCallRoutes": ["rare",1,"POST land route checks tools/land.sh"]
  },
  "src/rule-overlap.ts": {
   "mdFiles": ["rare",2,"Settings instructions save overlap check"],

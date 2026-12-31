@@ -188,13 +188,13 @@ test('a handoff deleted after its minion started still joins its card, from the 
   assert.equal(lost.ticket_id, lone.id);
 });
 
-test('sendsOf finds a Send in any chat of the scheme by the page path, and the minion it went to', () => {
+test('sendsOf finds a Send in any chat of the scheme by the page path, and the minion it went to', async () => {
   const store = newStore();
   const p = store.createProject('Mandate', null);
   const page = join(root, 'm-shared', 'mockups', 'ideas.html');
   const t = store.createTicket({ project_id: p.id, title: 'ideas', permission_mode: 'default', created_by: 'Josh' });
   store.addEvent(t.id, 'user_message', { author: 'Josh', text: 'Picks on "Ideas":\n- A1 One: Go', comment: { path: page, about: 'Ideas' } });
-  const s = store.ideas.sendsOf(p.id, page);
+  const s = await store.ideas.sendsOf(p.id, page);
   assert.match(s.text, /A1 One: Go/);
   assert.equal(s.source, t.number);
 });
@@ -309,7 +309,7 @@ const counting = (store: Store) => {
 };
 
 test("a sync reads the scheme's Send messages once, however many untitled pages it has", async () => {
-  const store = newStore();
+  const store = new Store(':memory:'); // no file for a worker to open, so the read runs here and can be watched
   const p = store.createProject('Mandate', null);
   const shared = join(root, 'once-shared');
   mkdirSync(shared, { recursive: true });
@@ -318,9 +318,21 @@ test("a sync reads the scheme's Send messages once, however many untitled pages 
     store.addEvent(t.id, 'user_message', { author: 'Josh', text: 'Picks on "X":\n- A1 One: Go', comment: { path: join(shared, 'mockups', page), about: 'X' } });
     store.writeArtifactData(p.id, join(shared, 'mockups', page), [{ key: 'db/ideas', value: '{}' }], 'Josh');
   }
-  const seen = counting(store);
+  const db = (store.ideas as unknown as { db: { prepare: (s: string) => { all: (...a: unknown[]) => unknown } } }).db;
+  const real = db.prepare.bind(db);
+  const from: unknown[] = []; // the event id each read of the messages starts after
+  db.prepare = (sql: string) => {
+    const st = real(sql);
+    if (!sql.includes('Picks on')) return st;
+    const all = st.all.bind(st);
+    st.all = (...a: unknown[]) => {
+      from.push(a[0]);
+      return all(...a);
+    };
+    return st;
+  };
   await store.ideas.sync(p.id, shared);
-  assert.ok(seen.filter((s) => s.includes('Picks on')).length <= 1, 'one scan of the messages, not one per page');
+  assert.equal(from.filter((id) => id === 0).length, 1, `one scan of the messages, not one per page: read after ${from.join(', ')}`);
 });
 
 test("restatus rescans a minion's events only when it has new ones, and never once it shipped", async () => {
@@ -347,7 +359,8 @@ test("restatus rescans a minion's events only when it has new ones, and never on
 
 // #1415's stalls (#1414): on today's 2 GB database, one read of every Send held the loop 4-18 s on a cold page cache, and
 // the first restatus after a restart read every linked minion's events at once (30.3 s at 01:34 PST, Nov 20).
-test('the first Send read goes in ranges of event ids, then only past the last one read', async () => {
+// The Send read has since left this thread altogether (#3176, the test at the end).
+test('the Send read finds old and new Sends, then reads only past the last one', async () => {
   const store = newStore();
   const p = store.createProject('Mandate', null);
   const shared = join(root, 'range-shared');
@@ -367,21 +380,7 @@ test('the first Send read goes in ranges of event ids, then only past the last o
     ['A1', 'A2', 'A3'].map((c) => ({ key: `db/ideas/${c}`, value: JSON.stringify({ v: 'go', by: 'Josh', at: '2026-11-20T20:00:00Z' }) })),
     'Josh',
   );
-  const ranges: unknown[][] = [];
-  const real = (db.prepare as Function).bind(db);
-  db.prepare = (sql: string) => {
-    const st = real(sql);
-    if (!sql.includes('Picks on')) return st;
-    const all = st.all.bind(st);
-    st.all = (...a: unknown[]) => {
-      ranges.push(a);
-      return all(...a);
-    };
-    return st;
-  };
   await store.ideas.sync(p.id, shared);
-  assert.ok(ranges.length >= 4, `read in ranges, not in one statement: ${JSON.stringify(ranges)}`);
-  for (const [lo, hi] of ranges) assert.ok(Number(hi) - Number(lo) <= 20_000, `a range of at most 20k ids: ${lo}..${hi}`);
   assert.deepEqual(
     store.ideas
       .list(p.id)
@@ -390,13 +389,13 @@ test('the first Send read goes in ranges of event ids, then only past the last o
     ['A1 One', 'A2 Two', 'A3'],
     'both Sends read; A3 had none yet',
   );
-  ranges.length = 0;
+  // An event already read isn't read again: a change to it in place goes unseen.
+  store.db.prepare("UPDATE events SET data = replace(data, 'A1 One', 'A1 Changed') WHERE data LIKE '%A1 One%'").run();
   store.addEvent(t.id, 'user_message', { author: 'Josh', text: 'Picks on "X":\n- A3 Three: Go', comment: { path: page, about: 'X' } });
-  assert.match(store.ideas.sendsOf(p.id, page).text, /Three[\s\S]*Two[\s\S]*One/, 'newest first, the new one included');
-  assert.equal(ranges.length, 1, 'only the events past the last read');
+  assert.match((await store.ideas.sendsOf(p.id, page)).text, /Three[\s\S]*Two[\s\S]*One/, 'newest first, the new one included');
   const moved = store.createProject('Elsewhere', null);
   store.db.prepare('UPDATE tickets SET project_id = ? WHERE id = ?').run(moved.id, t.id);
-  assert.equal(store.ideas.sendsOf(p.id, page).text, '', 'a minion moved to another scheme takes its Sends along');
+  assert.equal((await store.ideas.sendsOf(p.id, page)).text, '', 'a minion moved to another scheme takes its Sends along');
 });
 
 test('after a restart, restatus leaves the ship scan to a paced pass instead of reading every linked minion at once', async () => {
@@ -461,4 +460,25 @@ test('a ship scan yields between minions, and linking a handoff to a new minion 
   await store.ideas.restatus(p.id);
   done = true;
   assert.ok(asked.size >= 5, `the scan's minions ran in ${asked.size} loop turns`);
+});
+
+// #3081's freeze records: a cold step of the Send read held the server 0.5-1.2 s.
+test("a sync reads the Send messages off the server's thread (#3176)", async () => {
+  const store = newStore();
+  const p = store.createProject('Mandate', null);
+  const shared = join(root, 'off-thread-shared');
+  mkdirSync(join(shared, 'mockups'), { recursive: true });
+  const page = join(shared, 'mockups', 'a.html');
+  writeFileSync(page, "<script>mock.picks({ collection: 'ideas', options: ['go', 'later'] });</script>");
+  const t = store.createTicket({ project_id: p.id, title: 'ideas', permission_mode: 'default', created_by: 'Josh' });
+  store.addEvent(t.id, 'user_message', { author: 'Josh', text: 'Picks on "X":\n- A1 One: Go', comment: { path: page, about: 'X' } });
+  store.writeArtifactData(p.id, page, [{ key: 'db/ideas/A1', value: JSON.stringify({ v: 'go', by: 'Josh' }) }], 'Josh');
+  const seen = counting(store); // this thread's own connection: the worker opens another
+  await store.ideas.sync(p.id, shared);
+  assert.equal(store.ideas.list(p.id)[0].title, 'A1 One', 'the title the Send named');
+  assert.deepEqual(
+    seen.filter((q) => q.includes('Picks on')),
+    [],
+    "read on the server's thread",
+  );
 });

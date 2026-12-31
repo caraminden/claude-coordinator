@@ -487,7 +487,7 @@ export class Store {
       this.lessons = new ShipLessons(this.db);
       this.shipWords = new ShipWords(this.db);
       this.goneLive = new GoneLive(this);
-      this.ideas = new Ideas(this.db);
+      this.ideas = new Ideas(this.db, () => this.allWritten());
       this.usage = new UsageLedger(this.db);
       this.memory = new Memory(this);
       this.minionIndex = new MinionIndex(this);
@@ -521,7 +521,7 @@ export class Store {
     this.lessons = new ShipLessons(this.db);
     this.shipWords = new ShipWords(this.db);
     this.goneLive = new GoneLive(this);
-    this.ideas = new Ideas(this.db);
+    this.ideas = new Ideas(this.db, () => this.allWritten());
     this.usage = new UsageLedger(this.db);
     this.memory = new Memory(this);
     this.minionIndex = new MinionIndex(this);

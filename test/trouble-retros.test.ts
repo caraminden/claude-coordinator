@@ -170,3 +170,21 @@ test('a paused scheme gets no post-mortem until it is resumed (#2860)', async ()
   assert.deepEqual(await s.retros.tick(), []);
   assert.equal(s.made.length, 0);
 });
+
+// #3081's freeze records: the check ran a few queries for every closed minion in one go.
+test('the check yields between closed minions (#3176)', async (t) => {
+  const s = setup();
+  for (let i = 0; i < 5; i++) s.minion();
+  let clock = 0;
+  t.mock.method(performance, 'now', () => (clock += 30)); // every minion looks slow, so the check must yield after each
+  let turns = 0;
+  let done = false;
+  const tick = () => {
+    turns++;
+    if (!done) setImmediate(tick);
+  };
+  setImmediate(tick);
+  await s.retros.tick();
+  done = true;
+  assert.ok(turns >= 4, `the loop got ${turns} turns over 5 minions`);
+});

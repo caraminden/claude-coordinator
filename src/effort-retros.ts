@@ -12,6 +12,7 @@ import { schemePause } from './scheme-pause.ts';
 import { judge, judged, type JudgeMode } from './judges.ts';
 import { budgetKey, family, type BudgetState } from './minion-budget.ts';
 import { thrown } from './thrown.ts';
+import { breather } from './breathe.ts';
 
 export const EFFORT_KEY = 'effortName';
 /** A named effort needs this many minions; an unnamed chain one more (a 3-minion chain is often only ordering). */
@@ -353,9 +354,11 @@ export class TroubleRetros {
       (line, project) => this.d.note(line, project),
       mode,
     );
+    const breathe = breather(); // the closed list only grows, a few queries each: in one go it held the server (#3176)
     for (const project of store.listProjects()) {
       if (schemePause(store, project.id)) continue; // looked at again once it is resumed (#2803)
       for (const t of store.closedSince(project.id, since)) {
+        await breathe();
         // Trouble comes before closing, so a minion closed before the trigger began has none to chase (and the scan stays small).
         if (family(t.model ?? t.last_model) == null) continue;
         if (store.getSetting(postMortemOfKey(t.id)) != null) continue;

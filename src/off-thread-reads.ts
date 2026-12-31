@@ -14,6 +14,8 @@ import { attachEventsIfThere } from './events-db.ts';
 import { ideaRows, type IdeasAsk } from './idea-rows.ts';
 import { replayPlan, type SavedPlan } from './history.ts';
 
+export type SendRow = { ticket: number; data: string; number: number | null; kind: string };
+
 const reads = {
   /** Store.stepRatio, for the readout (#3156): hundreds of scattered pages across two tables. */
   stepRatio(db: DatabaseSync, { projectId, limits }: { projectId: number; limits: Parameters<typeof stepRatio>[2] }): number {
@@ -118,6 +120,22 @@ const reads = {
   /** The Ideas ledger's rows as JSON (src/idea-rows.ts): thousands, each with its links looked up. */
   ideaRows(db: DatabaseSync, ask: IdeasAsk): string {
     return ideaRows(db, ask);
+  },
+
+  /**
+   * The Send messages of a scheme past event `after`, up to the newest, `top` (src/ideas.ts keeps them between passes).
+   * `after` past the newest means the newest were deleted and their ids may come back: `from` 0 says read afresh.
+   */
+  sends(db: DatabaseSync, { projectId, after }: { projectId: number; after: number }): { from: number; top: number; rows: SendRow[] } {
+    // On the primary key, one row: MIN and MAX in one query scan the table (eventIdAt).
+    const top = (db.prepare('SELECT id FROM events ORDER BY id DESC LIMIT 1').get() as { id: number } | undefined)?.id ?? 0;
+    const from = after > top ? 0 : after;
+    // CROSS JOIN keeps events first, on events_asks: from tickets, it read every event of the scheme's minions to check its kind.
+    const rows = db
+      .prepare(`SELECT t.id AS ticket, e.data, t.number, t.kind FROM events e CROSS JOIN tickets t ON t.id = e.ticket_id
+      WHERE e.kind = 'user_message' AND e.id > ? AND e.id <= ? AND t.project_id = ? AND e.data LIKE '%Picks on %' ORDER BY e.id`)
+      .all(from, top, projectId) as SendRow[];
+    return { from, top, rows };
   },
 
   /** The reviews a ship is checked against (reviewRefusal, src/review-gate.ts). */

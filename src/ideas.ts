@@ -9,7 +9,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { pacificDay } from './pacific.ts';
-import { breather, drain, pace } from './breathe.ts';
+import { breather, pace } from './breathe.ts';
+import { readOff, type SendRow } from './off-thread-reads.ts';
 
 export const STATUSES = ['proposed', 'picked', 'later', 'skipped', 'started', 'built', 'declined'] as const;
 export type IdeaStatus = (typeof STATUSES)[number];
@@ -18,8 +19,6 @@ export const LATER_STALE_MS = 14 * 24 * 60 * 60_000;
 export const LATER_NOTE_EVERY_MS = 7 * 24 * 60 * 60_000;
 /** How much of a handoff's head names its page, card and source. */
 const HEAD_LINES = 40;
-/** Event ids per step of the Send read: about 2 ms warm, a few hundred cold (#1414). */
-const SEND_IDS = 20_000;
 
 export interface Idea {
   id: number;
@@ -215,10 +214,10 @@ export class Ideas {
   /** Schemes whose linked minions were all scanned for ship lines this server life: restatus is cheap only after that (#1414). */
   private warm = new Set<number>();
   /**
-   * The Send messages of each scheme, and the last event id read for them: a pass reads only events past it. One read of
-   * every Send per pass still held the loop 4-18 s on a cold page cache (#1414), so the first read goes in id ranges.
+   * The Send messages of each scheme, and the last event id read for them: a pass reads only events past it. The read is
+   * on a worker: on this thread a cold one held the loop 4-18 s whole (#1414), and 0.5-1.2 s a range of ids (#3176).
    */
-  private sends = new Map<number, { mark: number; rows: { ticket: number; data: string; number: number | null; kind: string }[] }>();
+  private sends = new Map<number, { mark: number; rows: SendRow[] }>();
   private pages = new Map<string, { mtime: number; colls: string[] }>();
   private timers = new Map<number, ReturnType<typeof setTimeout>>();
   private running = new Map<number, Promise<void>>();
@@ -226,8 +225,12 @@ export class Ideas {
   private restating = new Map<number, Promise<void>>();
   private waiting = new Map<number, Promise<void>>();
 
-  constructor(db: DatabaseSync) {
+  /** Waits for writes still queued, so a read on a worker sees them (Store.allWritten). */
+  private written: () => unknown;
+
+  constructor(db: DatabaseSync, written: () => unknown = () => null) {
     this.db = db;
+    this.written = written;
   }
 
   list(projectId: number): Idea[] {
@@ -561,8 +564,7 @@ export class Ideas {
         continue;
       }
       this.searched.add(key);
-      await pace(this.sendSteps(projectId));
-      const sends = this.sendsOf(projectId, file);
+      const sends = await this.sendsOf(projectId, file);
       await this.readPage(projectId, file, src?.number ?? sends.source, [], sends.text);
       // A row no Send named keeps its card id as its title, so this chat search runs once per page, not every pass.
       this.db.prepare("UPDATE ideas SET title = card WHERE project_id = ? AND page = ? AND title = ''").run(projectId, file);
@@ -577,31 +579,17 @@ export class Ideas {
     this.restatusWith(projectId, shipped);
   }
 
-  /** Reads the scheme's Sends past the last event read, a range of event ids per step. */
-  private *sendSteps(projectId: number): Generator<void, void> {
-    // On the primary key, one row: MIN and MAX in one query scan the table (eventIdAt).
-    const top = (this.db.prepare('SELECT id FROM events ORDER BY id DESC LIMIT 1').get() as { id: number } | undefined)?.id ?? 0;
-    let held = this.sends.get(projectId);
-    // Past the newest event: the newest were deleted and their ids may come back, so read afresh.
-    if (!held || held.mark > top) this.sends.set(projectId, (held = { mark: 0, rows: [] }));
-    // CROSS JOIN keeps events first, on events_asks: from tickets, it read every event of the scheme's minions to check its kind.
-    const range = this.db.prepare(`SELECT t.id AS ticket, e.data, t.number, t.kind FROM events e CROSS JOIN tickets t ON t.id = e.ticket_id
-      WHERE e.kind = 'user_message' AND e.id > ? AND e.id <= ? AND t.project_id = ? AND e.data LIKE '%Picks on %' ORDER BY e.id`);
-    while (held.mark < top) {
-      const to = Math.min(held.mark + SEND_IDS, top);
-      held.rows.push(...(range.all(held.mark, to, projectId) as { ticket: number; data: string; number: number | null; kind: string }[]));
-      held.mark = to;
-      if (held.mark < top) yield;
-    }
-  }
-
   /** The Send texts posted from a page, newest first, from any chat in the scheme, and the minion they first went to. */
-  sendsOf(projectId: number, file: string): { text: string; source: number | null } {
-    // The Send's comment carries the page's path. Read on the spot when sync didn't read them first (a direct caller).
-    drain(this.sendSteps(projectId));
+  async sendsOf(projectId: number, file: string): Promise<{ text: string; source: number | null }> {
+    const held = this.sends.get(projectId) ?? { mark: 0, rows: [] };
+    await this.written();
+    const read = await readOff(this.db, 'sends', { projectId, after: held.mark });
+    const all = read.from === held.mark ? held.rows.concat(read.rows) : read.rows;
+    this.sends.set(projectId, { mark: read.top, rows: all });
     // The rows outlive passes, so a minion deleted or moved to another scheme since they were read is dropped here.
     const here = this.db.prepare('SELECT 1 FROM tickets WHERE id = ? AND project_id = ?');
-    const rows = this.sends.get(projectId)!.rows.filter((r) => r.data.includes(file) && here.get(r.ticket, projectId));
+    // The Send's comment carries the page's path.
+    const rows = all.filter((r) => r.data.includes(file) && here.get(r.ticket, projectId));
     const texts: string[] = [];
     for (const r of rows) {
       try {

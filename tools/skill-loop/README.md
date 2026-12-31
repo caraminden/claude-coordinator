@@ -24,7 +24,7 @@ A loop is a fair trial: `citadel:fair-trial` holds the general rules, and these 
 
 0. **Is the wording the problem?** Its gate 1. The causes here: unclear wording, no rule, a clear rule missed anyway, a
    fact nobody had. Loop only when wording or a missing rule leads: in the first two loops (bug-fixing, the change reviewer)
-   none of 40 failures was unclear wording. Start later loops only once this and "Room" (3) say yes, not when the first
+   none of 40 failures was unclear wording. Start later loops only once this and "Room" (4) say yes, not when the first
    loop's tool ships.
 1. **Cases**: `cases/<skill>.json`, and `cases/<skill>/<id>.test.txt` for each case's hidden checks. `skill`, `model`
    and `effort` are what real minions get. A case has the commit its bug was fixed from (`base`), the fix (`fix`), the
@@ -37,7 +37,8 @@ A loop is a fair trial: `citadel:fair-trial` holds the general rules, and these 
    case, suspect the check. Read the held-out checks for the same fault before any rewrite runs on them. An old test that
    feeds the code something the app never makes, or pins how a thing is done that people see only the result of, goes in
    the case's `unfair` list. A red counts only when it is red twice, as a busy box makes boots time out. After a change, `rescore` every version.
-3. **Room** (its gate 3): run the unchanged skill once per case (`--version screen=<kit> --runs 1`). A skill that passes everything
+3. **Rules** (its gate 2): commit `RULES.md` before the first run in 4.
+4. **Room** (its gate 3): run the unchanged skill once per case (`--version screen=<kit> --runs 1`). A skill that passes everything
    has nothing to gain here, so swap in harder bugs until a good part fail, and keep a few easy ones to catch a
    rewrite that breaks what worked.
    Then run `orig-a` and `orig-b` alone and read the last line of `report --orig orig-a,orig-b`: the smallest gain the set
@@ -45,7 +46,6 @@ A loop is a fair trial: `citadel:fair-trial` holds the general rules, and these 
    rewrite's runs. In the pilot only 5 of its 12 held-out cases had room, so it could show a gain of 6.5 points where
    7.2 were left. By its spread, 12 cases with room at 3 runs show about 13 points of about 18,
    and 20 cases about 9.
-4. **Rules** (its gate 2): commit `RULES.md` before a rewrite exists, not only before its first scored run.
 5. **Rewrite** a copy of the kit folder (`cp -r kit "$TMPDIR/kit-looped"`), from `waste` and the training runs only.
    `waste` refuses held-out cases. Keep examples in the text unlike any case: the pilot's second draft had one that
    gave a training case's answer away. The kit itself changes only when a person ships the winner.

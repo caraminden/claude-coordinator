@@ -1,11 +1,11 @@
 ---
 name: fair-trial
 description: >
-  Find out by scored runs whether one model, prompt, reviewer, setting or measure beats another, and
-  stop a trial that can't answer before it is paid for. Use for "is A better than B", "did the new
-  prompt help", "benchmark these", and before building a case set. Not for products compared from
-  reading (citadel:research), testing one skill's wording (citadel:writing-for-agents), or picks a
-  person makes by eye or ear.
+  Find out by scored runs whether one model, prompt, reviewer, setting or measure beats another, or is
+  as good for less, and stop a trial that can't answer before it is paid for. Use for "is A better than
+  B", "is the cheap one good enough", "did the new prompt help", and before building a case set. Not for
+  a rerun a ship check asks for, kept app chats (citadel:replay), products compared from reading
+  (citadel:research), one skill's wording (citadel:writing-for-agents), or picks made by eye or ear.
 ---
 
 # Fair trial
@@ -13,6 +13,14 @@ description: >
 Runs both versions on the same cases and scores them, by rules written first. Steps 1 to 3 are
 **gates**: each is cheap and can end the trial, and ending there is a result to report. A tool with
 its own README (a benchmark, a loop) adds its details to these steps.
+
+Name the question first, since the gates ask different things of each:
+
+| Question | Gate 1 | The gap gates 2 and 3 work with |
+|---|---|---|
+| **Is the change better?** | As written | The gain that matters |
+| **Is it as good for less?** (a cheaper model, one review in place of two) | Only its first line: there are no failures to fix | The most loss people would accept. Gate 3 asks that it is larger than the swing, on cases hard enough that a weaker version would fail some; nothing has to be left to win |
+| **Which of these?** (nothing runs today) | Only its first line | The gap that would decide it; the cheapest one stands in for today's version |
 
 ## 1. Gate: is it the cause?
 

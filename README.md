@@ -738,9 +738,10 @@ interrupt turns:
    passes 100 KiB, with the busiest scheme's worktree folders mirrored). If any
    of that fails it puts the checkout back and exits non-zero; nothing restarts.
 2. It sorts what changed since the commit the server booted from (`change_kind`):
-   - all under `public/`: it sends `SIGHUP`. The server re-reads `public/` and tells
+   - all under `public/`, none of them in `SERVER_HELD` (the files the server runs
+     itself, so it must restart for them): it sends `SIGHUP`. The server re-reads `public/` and tells
      open tabs, which reload once nobody is typing. No restart, no interrupted turns.
-   - only `public/`, `kit/` and `tools/`, none of them in `SERVER_HELD`: after the
+   - only `public/`, `kit/` and `tools/`, again none in `SERVER_HELD`: after the
      tests and boot check it sends `SIGHUP`, and the server re-pins the kit and tools
      for new turns (running turns keep theirs).
    - only docs and config no code reads (the light lane) and `test/`: no restart and

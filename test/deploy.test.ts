@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawnSync, type ChildProcess } from 'node:child_process';
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
+import { stripTypeScriptTypes } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 import { after, before, test } from 'node:test';
@@ -283,26 +284,52 @@ test('deploy.sh restarts nothing for a change to test/ alone, and judges test/ w
   assert.equal(kind(git('rev-parse', 'HEAD')), 'server', 'a file moved into test/ counts where it came from too');
 });
 
-test("deploy.sh's SERVER_HELD names every kit/ and tools/ file the server imports itself (#1416)", () => {
-  const held = /^SERVER_HELD="([^"]*)"/m
-    .exec(readFileSync(join(repo, 'tools', 'deploy.sh'), 'utf8'))![1]
-    .split(' ')
-    .sort();
-  const found = new Set<string>();
-  const scan = (dir: string) => {
-    for (const e of readdirSync(join(repo, dir), { withFileTypes: true })) {
-      const rel = `${dir}/${e.name}`;
-      if (e.isDirectory()) scan(rel);
-      else if (/\.(ts|mjs|js)$/.test(e.name)) {
-        for (const [, p] of readFileSync(join(repo, rel), 'utf8').matchAll(/(?:from |import\()'((?:\.\.?\/)+(?:kit|tools)\/[^']+)'/g)) {
-          found.add(relative(repo, join(repo, dir, p)));
-        }
-      }
+test('deploy.sh restarts for a public/ file the server runs too, whatever ships with it (#3173)', () => {
+  // The server keeps the copy it started with: #3170 changed public/progress.js, only the tabs took it, and list rows went by the old rules.
+  const g = join(root, 'held-pages');
+  const git = (...args: string[]) => execFileSync('git', ['-C', g, ...args], { encoding: 'utf8' }).trim();
+  mkdirSync(g);
+  git('init', '-q');
+  git('config', 'user.email', 't@t');
+  git('config', 'user.name', 't');
+  const commit = (...files: string[]) => {
+    for (const file of files) {
+      mkdirSync(dirname(join(g, file)), { recursive: true });
+      writeFileSync(join(g, file), String(Math.random()));
     }
+    git('add', '-A');
+    git('commit', '-qm', files.join(' '));
+    return git('rev-parse', 'HEAD');
   };
-  scan('src');
-  for (const [, p] of readFileSync(join(repo, 'server.ts'), 'utf8').matchAll(/(?:from |import\()'\.\/((?:kit|tools)\/[^']+)'/g)) found.add(p);
-  assert.deepEqual(held, [...found].sort(), 'a server-held kit/ or tools/ file must restart on change: add it to SERVER_HELD');
+  const base = commit('src/a.ts');
+  const kind = (...files: string[]) => {
+    git('checkout', '-q', '--detach', base);
+    return execFileSync('bash', [join(repo, 'tools', 'deploy.sh'), 'change-kind', g, base, commit(...files)], { encoding: 'utf8', env: hostEnv }).trim();
+  };
+  assert.equal(kind('public/progress.js'), 'server', 'a file src/ imports');
+  assert.equal(kind('public/machine-setup.js', 'public/app.js', 'test/a.test.ts'), 'server', 'with other front end files and tests');
+  assert.equal(kind('public/ui/marks.js'), 'server', 'in a folder of public/');
+  assert.equal(kind('public/progress.js', 'kit/a.md'), 'server', 'with kit/: a re-pin would leave the old copy running');
+  assert.equal(kind('public/progress-ui.js', 'public/ui/tip.js'), 'frontend', 'files only the page runs still just reload');
+  assert.equal(kind('public/progress-ui.js', 'tools/x.sh'), 'repin', 'and with tools/ still re-pin');
+});
+
+test("deploy.sh's SERVER_HELD names every kit/, tools/ and public/ file the server runs itself, at any remove (#1416, #3173)", () => {
+  const held = /^SERVER_HELD="([^"]*)"/m
+    .exec(readFileSync(join(repo, 'tools', 'deploy.sh'), 'utf8'))![1]!
+    .split(/\s+/)
+    .sort();
+  const src = readdirSync(join(repo, 'src'), { recursive: true, encoding: 'utf8' }).filter((f) => /\.(ts|mjs|js)$/.test(f));
+  const seen = new Set(['server.ts', ...src.map((f) => join('src', f))]);
+  // A Set's loop also visits what is added on the way. Types are stripped first: a type-only import runs nothing.
+  for (const file of seen) {
+    const text = readFileSync(join(repo, file), 'utf8');
+    const js = file.endsWith('.ts') ? stripTypeScriptTypes(text) : text;
+    for (const m of js.matchAll(/^\s*(?:import|export)\s[^'";]*?from\s*['"](\.[^'"]+)['"]|^\s*import\s*['"](\.[^'"]+)['"]|\bawait import\(['"](\.[^'"]+)['"]\)/gm)) seen.add(join(dirname(file), (m[1] ?? m[2] ?? m[3])!));
+  }
+  const found = [...seen].filter((f) => /^(kit|tools|public)\//.test(f)).sort();
+  assert.ok(found.includes('public/machine-setup.js'), 'the walk follows imports');
+  assert.deepEqual(held, found, 'the server keeps these files as they were when it started, so a change to one must restart it: SERVER_HELD in tools/deploy.sh is this list');
 });
 
 // A command on PATH that notes each call's arguments, then runs the real one: how a test sees which wait deploy.sh asked

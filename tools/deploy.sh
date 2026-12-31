@@ -5,7 +5,7 @@
 #    same commit, DEPLOY_TESTED), and boots the new code on a spare port
 #    against a copy of the database (tools/boot-check.ts). Any failure, or a kill, puts the checkout
 #    back; nothing restarts.
-# 2. A change to public/ only: SIGHUP, and the server reloads its front end. No restart, no killed turns.
+# 2. A change to public/ only, no file of it one the server runs itself (SERVER_HELD): SIGHUP, and the server reloads its front end. No restart, no killed turns.
 # 3. Anything else: queues the fixed-name restart unit, which restarts straight away (running turns
 #    carry on in their own units and the new server re-attaches; it only waits while turns a restart
 #    would cut off are running, see interruptible, or for 60 s on a server that is up but doesn't answer), waits up to 60 s for a healthy server, checks it is still
@@ -86,9 +86,12 @@ retro_log() { (
 ) >/dev/null 2>&1 || true; }
 
 # A field of the running server's /api/health, or nothing if it doesn't answer (or predates it).
-# kit/ and tools/ files the server process imports itself and keeps in memory, so a change to one still restarts (#1416);
-# test/deploy.test.ts checks this list against src/.
-SERVER_HELD="tools/heavy-ci.ts kit/skills/critique/scripts/ui-measure.mjs kit/skills/contraption-ui/new-app/new-app.ts"
+# kit/, tools/ and public/ files the server process imports, itself or through another, and keeps in memory, so a change
+# to one still restarts (#1416, #3173); test/deploy.test.ts checks this list against the imports.
+SERVER_HELD="tools/heavy-ci.ts kit/skills/critique/scripts/ui-measure.mjs kit/skills/contraption-ui/new-app/new-app.ts
+public/approval-words.js public/briefs.js public/eventcut.js public/machine-setup.js public/machine-sync.mjs
+public/model-table.js public/progress.js public/propfilter.js public/reorder.js public/role-setup.js
+public/schemecounts.js public/shipping.js public/ui/markdown.js public/ui/marks.js"
 
 health() {
   curl -fsS --max-time "$HEALTH_TIMEOUT" "$URL/api/health" 2>/dev/null |
@@ -97,10 +100,10 @@ health() {
 
 # frontend if every file changed between two commits is under public/, none if nothing changed, light if every one
 # is in tools/lanes' light lane as <from> has it (#753: no server code reads them; the tests that do run at ship time, #1864), server otherwise (and
-# whenever the running commit is unknown). Files under test/ are judged apart (#1416): the running server never reads
+# whenever the running commit is unknown, or a file is SERVER_HELD). Files under test/ are judged apart (#1416): the running server never reads
 # them, so test/ next to public/ is frontend, and test/ alone or with light files is tests: no boot check and no
 # restart, but the tests run as for any change (land.sh doesn't always test the exact commit). repin: only kit/, tools/
-# (and public/) beyond those, none of them SERVER_HELD: tested and boot-checked, then a SIGHUP re-pins turn files.
+# (and public/) beyond those: tested and boot-checked, then a SIGHUP re-pins turn files.
 change_kind() {
   local dir=$1 from=$2 to=$3 files rest
   if [ -z "$from" ] || ! git -C "$dir" cat-file -e "$from^{commit}" 2>/dev/null; then echo server; return; fi
@@ -109,8 +112,9 @@ change_kind() {
   rest=$(grep -v '^test/' <<<"$files" || true)
   if [ -z "$rest" ] || { [ -x "$dir/tools/lane.sh" ] && [ "$(cd "$dir" && tools/lane.sh "$from" <<<"$rest" | cut -d' ' -f1)" = light ]; }; then
     if [ "$rest" = "$files" ]; then echo light; else echo tests; fi
+  elif grep -qxF -f <(printf '%s\n' $SERVER_HELD) <<<"$rest"; then echo server
   elif ! grep -qv '^public/' <<<"$rest"; then echo frontend
-  elif ! grep -qvE '^(public|kit|tools)/' <<<"$rest" && ! grep -qxF -f <(printf '%s\n' $SERVER_HELD) <<<"$rest"; then echo repin
+  elif ! grep -qvE '^(public|kit|tools)/' <<<"$rest"; then echo repin
   else echo server; fi
 }
 

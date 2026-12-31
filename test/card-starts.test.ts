@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -490,5 +490,78 @@ test("a start's machines are its minion's from the start; one not lent to the sc
     }
   } finally {
     await s.stop();
+  }
+});
+
+test('a pick still starting its minion: the same person sending it again gets its outcome, anyone else is told who is answering (#3187)', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'slow-pick-'));
+  // The server's read of a handoff waits while `<handoff>.hold` exists, as a loaded box made it wait.
+  const slow = join(root, 'slow.mjs');
+  writeFileSync(
+    slow,
+    `import fs from 'node:fs';
+     import { syncBuiltinESMExports } from 'node:module';
+     const real = fs.promises.readFile;
+     fs.promises.readFile = async (path, ...rest) => {
+       if (String(path).endsWith('slow.md') && fs.existsSync(path + '.hold')) {
+         fs.writeFileSync(path + '.waiting', '');
+         await new Promise((r) => fs.watchFile(path + '.hold', { interval: 20 }, (now) => now.nlink === 0 && (fs.unwatchFile(path + '.hold'), r())));
+       }
+       return real(path, ...rest);
+     };
+     syncBuiltinESMExports();`,
+  );
+  const s = await bootServer({ root, env: { NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import ${slow}` } });
+  try {
+    const { data: p } = await s.call('/api/projects', { name: 'Delve' });
+    const made = (await s.call('/api/people', { name: 'Josh' })).data;
+    const res = await fetch(`${s.base}/api/invite/${made.token}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'a-long-password' }) });
+    const josh = res.headers.get('set-cookie')!.split(';')[0];
+    assert.equal((await s.call(`/api/projects/${p.id}/members`, { person: made.person.id })).status, 200);
+    const { data: owner } = await s.call(`/api/projects/${p.id}/tickets`, { title: 'Ideas', message: 'Find ideas.', model: 'claude-sonnet-5-5', effort: 'medium' });
+    await mintedAgentToken(s.data, owner.id);
+    await until('the owner idle', async () => (await s.call(`/api/tickets/${owner.id}`)).data.ticket.status !== 'running');
+    const handoffs = join(s.data, 'projects', String(p.id), 'shared', 'project', 'handoffs');
+    mkdirSync(handoffs, { recursive: true });
+    const handoff = join(handoffs, 'slow.md');
+    writeFileSync(handoff, '# Handoff\n\n## Goal\nDo it.\n');
+    const options = [
+      { label: 'Start it', recommended: true, start: { handoff, title: 'Do slow', type: 'feature' } },
+      { label: 'Not now', why_not: 'Later' },
+    ];
+    const posted = await fetch(`${s.base}/api/tickets/${owner.id}/questions`, { method: 'POST', headers: { Authorization: `Bearer ${agentToken(s.data, owner.id)}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ questions: [{ question: 'Start?', options }] }) });
+    assert.equal(posted.status, 201);
+    const { id } = await json<{ id: string }>(posted);
+
+    writeFileSync(`${handoff}.hold`, '');
+    const send = (sendId: string, pick = 'Start it') => s.call(`/api/tickets/${owner.id}/answer`, { questionId: id, answers: [{ selected: [pick], other: '' }], sendId });
+    const first = send('one');
+    await until('the pick to be starting', () => existsSync(`${handoff}.waiting`));
+    const again = send('one');
+    const reloaded = send('two'); // the page loaded again: the same pick under a new id
+    const other = await fetch(`${s.base}/api/tickets/${owner.id}/answer`, { method: 'POST', headers: { Cookie: josh, 'Content-Type': 'application/json' }, body: JSON.stringify({ questionId: id, answers: [{ selected: ['Not now'] }], sendId: 'three' }) });
+    assert.equal(other.status, 409);
+    const me = (await s.call('/api/me')).data.name;
+    assert.equal((await json<{ error: string }>(other)).error, `${me} is answering this card right now`);
+    const changed = await send('four', 'Not now');
+    assert.equal(changed.status, 409);
+    assert.equal(changed.data.error, 'Your first answer to this card is still going through');
+    rmSync(`${handoff}.hold`);
+    assert.deepEqual(
+      (await Promise.all([first, again, reloaded])).map((r) => r.status),
+      [202, 202, 202],
+    );
+    assert.equal((await send('one')).status, 202, 'a repeat that comes after it went through');
+    const db = new DatabaseSync(join(s.data, 'coordinator.db'), { readOnly: true, timeout: 30_000 });
+    try {
+      assert.equal((db.prepare("SELECT count(*) AS n FROM tickets WHERE title = 'Do slow'").get() as { n: number }).n, 1);
+    } finally {
+      db.close();
+    }
+    const events = (await s.call(`/api/tickets/${owner.id}/events?after=0`)).data as Ev[];
+    assert.equal(events.filter((e) => e.kind === 'user_message' && JSON.parse(e.data).answer?.questionId === id).length, 1, 'answered once');
+  } finally {
+    await s.stop();
+    rmSync(root, { recursive: true, force: true }); // timing-ok: own temp dir
   }
 });

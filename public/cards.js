@@ -924,18 +924,34 @@ export function questionCard(ticketId, card, opts = {}) {
         if (confirmed) return; // a Retry after someone else answered: the card already says who
         unanswer = answerNow(ticketId, card.id);
         lock(true);
+        dismiss.hidden = true;
         status.textContent = `Answered by ${me}`;
         toLatestAfter(el);
       },
-      send: () =>
-        (confirmed ? Promise.reject(new Error('Someone already answered this card')) : api(`api/tickets/${ticketId}/answer`, { method: 'POST', body: { questionId: card.id, answers, sendId, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}) }, ms: CARD_MS })).catch((err) => {
+      send: () => {
+        // Past the page's wait the server may still be at it (a pick can start minions): asked again, the same sendId waits for the
+        // first one's outcome and runs nothing twice (src/routes/answer-once.ts), so the card stays shut until there is one (#3187).
+        const ask = async () => {
+          for (;;) {
+            try {
+              return await api(`api/tickets/${ticketId}/answer`, { method: 'POST', body: { questionId: card.id, answers, sendId, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}) }, ms: CARD_MS });
+            } catch (err) {
+              if (!(/** @type {{ timedOut?: boolean }} */ (err).timedOut)) throw err;
+              if (confirmed) return null; // its reply hung, but the chat already shows the card answered
+              status.textContent = 'Your answer is still going through';
+            }
+          }
+        };
+        return (confirmed ? Promise.reject(new Error('Someone already answered this card')) : ask()).catch((err) => {
           if (!holdOf(err)) throw err;
           return { refused: err };
-        }),
+        });
+      },
       undo: () => {
         if (confirmed) return;
         unanswer();
         lock(false);
+        dismiss.hidden = undismissable;
         status.textContent = '';
         refresh();
         backTo(el);
@@ -943,7 +959,10 @@ export function questionCard(ticketId, card, opts = {}) {
       label: 'send your answer',
     }).then(
       (ticket) => {
+        if (!ticket) return;
+        if (!confirmed) status.textContent = `Answered by ${me}`;
         if (ticket.refused) {
+          dismiss.hidden = undismissable;
           // A page that hadn't heard of the hold: the card shows it now, and the toast says nothing shipped.
           unanswer();
           const hold = /** @type {CardHold} */ (holdOf(ticket.refused));
@@ -962,6 +981,7 @@ export function questionCard(ticketId, card, opts = {}) {
         words = { said: '', sendId: '' };
         unanswer();
         lock(false);
+        dismiss.hidden = undismissable;
         for (const [i, p] of picks.entries()) {
           p.other = '';
           for (const input of /** @type {NodeListOf<HTMLTextAreaElement>} */ (el.querySelectorAll(`[data-q="${i}"] .other`))) input.value = '';
@@ -1116,6 +1136,7 @@ export function questionCard(ticketId, card, opts = {}) {
       drawHold(card.hold);
     },
   );
+  const undismissable = dismiss.hidden; // a ship card and the like never show it
   const row = h('div', { class: 'row' }, attach, status, h('span', { class: 'spacer' }), progress, dismiss, sendBtn);
   const staysEl = h('div', { class: 'stays-open' });
   const drawStays = (/** @type {string | undefined} */ why) => {

@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import type { IncomingMessage } from 'node:http';
+import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { answerableCard, answerText } from '../src/card-answer.ts';
-import { HttpError } from '../src/http.ts';
+import { type Ctx, HttpError } from '../src/http.ts';
+import { answerOnce } from '../src/routes/answer-once.ts';
+import { until } from './wait.ts';
 
 // The card-answer route's checks and wording, called with no server (#2324).
 type Row = { id: number; data: string };
@@ -31,4 +35,25 @@ test('the answer as the minion reads it', () => {
   assert.equal(answerText([{ question: 'Ship?' }], [{ selected: [], other: 'later' }]), 'Ship?\n→ In their own words: later');
   assert.equal(answerText([{ question: 'Ship?' }], [{ selected: [] }]), 'Ship?\n→ (no option picked; see the attachment)');
   assert.equal(answerText([{ question: 'A?' }, { question: 'B?' }], [{ selected: ['x'] }, { selected: ['y'] }]), '1. A?\n→ x\n\n2. B?\n→ y');
+});
+
+test('a repeat of an answer still on its way fails as the first one does, and the next try runs again (#3187)', async () => {
+  let runs = 0;
+  let fail!: (err: Error) => void;
+  const route = answerOnce(() => new Promise<void>((_, no) => (runs++, (fail = no))));
+  const send = () => {
+    const req = Object.assign(Readable.from([Buffer.from(JSON.stringify({ questionId: 'q1', answers: [{ selected: ['Go'] }], sendId: 'one' }))]), { headers: { 'content-type': 'application/json' } }) as Partial<IncomingMessage>;
+    return route({ req, session: { uid: 1, name: 'Cara' }, ticket: { id: 7 } } as Ctx);
+  };
+  const both = [send(), send()].map((p) => assert.rejects(p, /disk full/));
+  await until('the first to run', () => runs === 1);
+  await new Promise(setImmediate); // the second's body read too
+  fail(new Error('disk full'));
+  await Promise.all(both);
+  assert.equal(runs, 1);
+  const retry = assert.rejects(send(), /again/);
+  await until('the retry to run', () => runs === 2);
+  fail(new Error('again'));
+  await retry;
+  assert.equal(runs, 2, 'a failed answer is forgotten');
 });

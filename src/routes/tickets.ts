@@ -55,6 +55,7 @@ import { chatCommands } from '../slash-commands.ts';
 import { afterAllWrites, buildNumber, HttpError, isRecord, json, jsonText, type JsonBody, oneOf, ownWrites, publicOrigin, readJson, replyList, slowJson, str, ticketView, workflowSwitch, machinePicks, mediaSwitch, type App, type Ctx, type Route, type TicketView, untilSaved } from '../http.ts';
 import { SECRET_ENV_PREFIX, secretValue } from '../secrets.ts';
 import { fileUploadsDir, messageFiles, resolveTicketFile, saveImages, ticketRoots } from './files.ts';
+import { answerOnce, stillGoing } from './answer-once.ts';
 import { deciding, onlyTheirs, postPlan } from '../plan-cards.ts';
 
 export { postPlan };
@@ -1011,12 +1012,10 @@ export const ticketRoutes: Route[] = [
     path: '/api/tickets/:ticket/answer',
     who: ['person'],
     refuse: 'Only people answer question cards',
-    async handler(ctx) {
-      const { req, res, app, session, ticket } = ctx;
+    handler: answerOnce(async (ctx, body) => {
+      const { res, app, session, ticket } = ctx;
       const { id } = ticket;
       const { store, runner } = app;
-      // Room for pasted screenshots, as /messages has (the card's box takes images too).
-      const body = await readJson(req, 45_000_000);
       const { card, data } = answerableCard(store, id, body.questionId);
       // A notice (#687): Got it takes it out of the addressee's list, and sends the asker nothing.
       if (data.notice) {
@@ -1027,7 +1026,7 @@ export const ticketRoutes: Route[] = [
         runner.broadcastTicket(id);
         return json(res, 202, ticketView(app, id));
       }
-      if (deciding.has(card.id)) throw new HttpError(409, 'Someone is answering that card right now');
+      if (deciding.has(card.id)) throw stillGoing(ctx, body.questionId);
       const { questions } = data;
       runner.startNow.touch(id, session.uid);
       const answers = cleanAnswers(questions, body.answers, (Array.isArray(body.images) && body.images.length > 0) || (Array.isArray(body.files) && body.files.length > 0));
@@ -1174,7 +1173,7 @@ export const ticketRoutes: Route[] = [
       runner.echoOverlordAnswer(ticket, session.name, text, asker && asker.status !== 'closed' ? asker.id : id, session.uid);
       personWrote(ctx);
       return json(res, 202, ticketView(app, id));
-    },
+    }),
   },
   {
     method: 'POST',

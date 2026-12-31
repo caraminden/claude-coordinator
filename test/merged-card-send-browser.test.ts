@@ -22,7 +22,7 @@ const STUB = pageStub(`
     if (path === 'api/projects/1') return reply(200, { project: { id: 1, name: 'Alpha', instructions: '' }, coordinator, tickets: [minion(7), ...Array.from({ length: 16 }, (_, i) => minion(20 + i))], seen: {}, person_notes: {}, pins: [] });
     if (path === 'api/projects/1/recap') return reply(200, { since: null, turns: {} });
     let m;
-    if ((m = path.match(/^api\\/tickets\\/(\\d+)\\/answer$/))) { sent.push(JSON.parse(init.body)); return window.answers ? reply(200, minion(Number(m[1]))) : new Promise(() => {}); }
+    if ((m = path.match(/^api\\/tickets\\/(\\d+)\\/answer$/))) { sent.push(JSON.parse(init.body)); return window.slow ? slow(init) : window.answers ? reply(200, minion(Number(m[1]))) : new Promise(() => {}); }
     if ((m = path.match(/^api\\/tickets\\/(\\d+)$/))) return reply(200, { ticket: m[1] === '100' ? coordinator : minion(Number(m[1])) });
     if ((m = path.match(/^api\\/tickets\\/(\\d+)\\/events$/))) {
       if (url.search.includes('after=')) return reply(200, []);
@@ -149,4 +149,48 @@ test('a start card answered in words lets go of its picture, so it no longer hol
   assert.equal(await page.eval<number>('sent[0].images.length'), 1, 'the picture went with the words');
   assert.equal(await page.eval<number>(`card.querySelectorAll('.attachments > *').length`), 0, 'the picture is still on the card');
   assert.equal(await page.eval<boolean>('cards.unsentCardWork()'), false, 'the card still holds the reload');
+});
+
+test('an answer slower than the page waits stays shut and says so, then opens again with the reason if it fails (#3187)', { skip }, async () => {
+  const page = await open();
+  await page.eval(`(async () => {
+    window.asks = [];
+    const limit = AbortSignal.timeout;
+    window.slow = (opts) => new Promise((ok, no) => {
+      opts.signal.addEventListener('abort', () => no(opts.signal.reason));
+      asks.push({ sendId: JSON.parse(opts.body).sendId, end: (status, body) => ok(new Response(JSON.stringify(body), { status })) });
+    });
+    // The page's clock on an answer, run out by hand.
+    AbortSignal.timeout = (ms) => {
+      if (ms < 30_000 || ms >= 31_000) return limit.call(AbortSignal, ms);
+      const c = new AbortController();
+      window.timeUp = () => c.abort();
+      return c.signal;
+    };
+    const cards = await import('/cards.js');
+    window.card = cards.questionCard(7, { id: 'slow', questions: [{ question: 'Start it?', options: [{ label: 'Start' }, { label: 'Not now' }] }] });
+    document.body.append(card);
+    card.querySelector('.opt[data-label="Start"]').click();
+    [...card.querySelectorAll('.row button')].find((b) => /^Send/.test(b.textContent)).click();
+  })()`);
+  const shut = `card.classList.contains('answered') && card.querySelector('.opt').disabled`;
+  const toasts = `document.querySelectorAll('.cui-toast').length`;
+  for (let n = 1; n <= 2; n++) {
+    await waitFor(page, `send ${n}`, `asks.length === ${n}`);
+    await page.eval('timeUp()');
+    await waitFor(page, 'the card saying so', `asks.length === ${n + 1} && card.textContent.includes('Your answer is still going through')`);
+    assert.equal(await page.eval(shut), true, 'not open for picking');
+    assert.equal(await page.eval(toasts), 0, 'no error and no Retry');
+  }
+  assert.equal(await page.eval('new Set(asks.map((a) => a.sendId)).size'), 1, 'each is the same answer');
+  await page.eval(`asks.at(-1).end(500, { error: 'the disk is full' })`);
+  await waitFor(page, 'the reason', `document.querySelector('.cui-toast')?.textContent.includes('the disk is full')`);
+  assert.equal(await page.eval(shut), false, 'open again');
+  assert.equal(await page.eval(`card.querySelector('.opt.picked')?.dataset.label`), 'Start', 'with the pick kept');
+  // The Retry goes through this time.
+  await page.eval(`[...document.querySelectorAll('.cui-toast button')].find((b) => b.textContent === 'Retry').click()`);
+  await waitFor(page, 'the retry', 'asks.length === 4');
+  await page.eval(`asks.at(-1).end(202, { id: 7, project_id: 1, kind: 'ticket', number: 7, title: 'Minion 7', status: 'idle', updated_at: 0, created_at: 0 })`);
+  await waitFor(page, 'the retry done', `card.textContent.includes('Answered by')`);
+  assert.equal(await page.eval(shut), true);
 });

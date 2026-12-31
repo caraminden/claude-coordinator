@@ -118,16 +118,16 @@ ssh cara@perigee.tail59477f.ts.net chmod 600 .config/citadel-android/twireader-r
 The shared folders' histories: copy one day's folder to perigee, then make each scheme's history again from it. Take the
 newest day in `apps\shared-history` from **before the loss**: a backup that ran after it copied a new, nearly empty history.
 Do it, or at least copy that day's folder somewhere else, within 14 nightly pulls of the loss, as newer days push it out. In
-**Windows PowerShell** on the desktop, with that day in place of `2026-12-31`:
+**Windows PowerShell** on the desktop, with that day in place of `2026-12-31` in both places:
 
 ```powershell
-scp -r "$env:USERPROFILE\CitadelBackups\apps\shared-history\2026-12-31" cara@perigee.tail59477f.ts.net:shared-history-back
+scp -r "$env:USERPROFILE\CitadelBackups\apps\shared-history\2026-12-31" cara@perigee.tail59477f.ts.net:shared-history-2026-12-31
 ```
 
 Then on perigee, once per scheme (the file's name is the scheme's number):
 
 ```sh
-node ~/claude-coordinator/tools/shared-history.ts restore 2 ~/shared-history-back/2.bundle
+node ~/claude-coordinator/tools/shared-history.ts restore 2 ~/shared-history-2026-12-31/2.bundle
 ```
 
 It refuses when the scheme already has a history, such as one a nightly run started since: move that

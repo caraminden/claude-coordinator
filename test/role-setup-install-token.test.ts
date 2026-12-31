@@ -19,6 +19,7 @@ class FakeNode {
 }
 Object.assign(globalThis, { Node: FakeNode, document: { createElement: () => new FakeNode(), createElementNS: () => new FakeNode(), addEventListener() {}, querySelector: () => null, getElementById: () => null } });
 const { forgetRunnerInstall, runnerInstall } = await import('../public/role-setup-card.js');
+const { installPart } = await import('../public/machine-worker-row.js');
 
 test('forgetRunnerInstall: the next Set up asks again, not from the cache the old token sits in', async () => {
   let asked = 0;
@@ -36,4 +37,14 @@ test('forgetRunnerInstall: the next Set up asks again, not from the cache the ol
   runnerInstall(m, () => {});
   await tick();
   assert.equal(asked, 2, 'forgotten: asked again');
+});
+
+test('the New token advice shows only when the agent cannot install the worker itself (#3172)', () => {
+  const text = (online: boolean, agent: number) => {
+    const el = installPart({ id: 8, online, token_showable: false, report: { os: 'windows', agent }, worker: { host: null } } as Parameters<typeof installPart>[0], () => {});
+    return el?.textContent ?? '';
+  };
+  assert.equal(text(true, 4), '', "Set up's button, under it, is all there is to press");
+  assert.match(text(true, 3), /Press "New token"/);
+  assert.match(text(false, 11), /Press "New token"/);
 });

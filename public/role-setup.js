@@ -10,6 +10,8 @@ import { WORKER_LIMITS } from './machine-setup.js';
 
 /** The roles whose Set up and Test this release runs. */
 export const SETUP_ROLES = ['tools', 'screen', 'turns', 'gpu', 'ci', 'builds'];
+/** The first agent that runs a role's steps (machine-agent.mjs AGENT_VERSION): an older one is asked to Update. */
+export const SETUP_AGENT = 4;
 
 /** What a step needs done as administrator, by key: the words people read and, per package manager, the command. */
 /** @type {Record<string, { what: string, os: 'windows' | 'linux' }>} */

@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { cleanAdmin, SETUP_ROLES } from '../public/role-setup.js';
+import { cleanAdmin, SETUP_AGENT, SETUP_ROLES } from '../public/role-setup.js';
 import { type Listed, onHost, schemeLabels } from './ci-runner.ts';
 import type { Machine, Project, Store } from './db.ts';
 import { schemeRefused } from './ci-runner.ts';
@@ -23,8 +23,6 @@ import { ROLE_NAMES, type Role, roleCannot } from './machine-roles.ts';
 import type { CheckResult } from './machines.ts';
 import type { SelfTest } from './worker-join.ts';
 
-/** The first agent that runs a role's steps (public/machine-agent.mjs AGENT_VERSION): an older one is asked to Update. */
-export const SETUP_AGENT = 4;
 /** A run whose agent has said nothing new for this long has failed: pulling the GPU test's image is its longest step. */
 export const QUIET_MS = 15 * 60_000;
 /** How long Set up for Minion turns waits for the worker its owner installs to come up. */
@@ -89,7 +87,7 @@ export function reasonOf(run: Pick<Run, 'steps'>, why: string | null): { why: st
 }
 
 type Phase = 'server' | 'agent' | 'worker' | 'test' | 'runner';
-type Active = { run: Run; machineId: number; phase: Phase; heard: number; test?: string };
+type Active = { run: Run; machineId: number; phase: Phase; heard: number; test?: string /** It began by hand, and the agent took it over. */; tookOver?: true };
 
 export type RoleSetupDeps = {
   store: Store;
@@ -313,18 +311,40 @@ export class RoleSetups {
     else if (workerInstall) run.steps.push({ text: 'Run the install command below on that PC, as its owner', state: 'running' }, { text: "The worker connects to Citadel (it's waited for up to 30 minutes)", state: 'waiting' });
     this.save(machine.id, run);
     if (phase === 'agent') {
-      // Minion turns' caps go to the worker's install; Builds' threads cap to its self-test.
-      const caps = this.d.store.machineRoles(machine.id).find((r) => r.role === role)?.caps ?? {};
-      const { ticks: _, ...own } = caps;
-      const also = this.waitingOnAdmin(machine.id, role);
-      // The elevate script installs a waiting worker too, with Minion turns' own caps.
-      const turnsCaps = also.includes('turns') ? (({ ticks: _t, ...c }) => c)(this.d.store.machineRoles(machine.id).find((r) => r.role === 'turns')?.caps ?? {}) : null;
-      if (!this.d.send(machine.id, { setup: { id: run.id, role, kind, ...(person.name === CHECK_BY ? { daily: true } : {}), ...(role === 'turns' || role === 'builds' ? { caps: own } : {}), ...(turnsCaps ? { turns_caps: turnsCaps } : {}), ...(images ? { builds: images } : {}), ...(also.length ? { also } : {}) } }))
-        this.finish(a, false, `${machine.name} went offline`);
+      if (!this.ask(run, machine.id, images)) this.finish(a, false, `${machine.name} went offline`);
     } else if (phase === 'test' && role === 'ci') void this.ciTest(a, machine);
     else if (phase === 'test') this.startTest(a, machine);
     else if (role === 'tools') void this.tools(a);
     return { ...run };
+  }
+
+  /** Sends the agent a run's steps to do; false when it isn't connected. */
+  private ask({ id, role, kind, by }: Run, machineId: number, images: BuildImages | null = null): boolean {
+    // Minion turns' caps go to the worker's install; Builds' threads cap to its self-test.
+    const caps = this.d.store.machineRoles(machineId).find((r) => r.role === role)?.caps ?? {};
+    const { ticks: _, ...own } = caps;
+    const also = this.waitingOnAdmin(machineId, role);
+    // The elevate script installs a waiting worker too, with Minion turns' own caps.
+    const turnsCaps = also.includes('turns') ? (({ ticks: _t, ...c }) => c)(this.d.store.machineRoles(machineId).find((r) => r.role === 'turns')?.caps ?? {}) : null;
+    return this.d.send(machineId, { setup: { id, role, kind, ...(by === CHECK_BY ? { daily: true } : {}), ...(role === 'turns' || role === 'builds' ? { caps: own } : {}), ...(turnsCaps ? { turns_caps: turnsCaps } : {}), ...(images ? { builds: images } : {}), ...(also.length ? { also } : {}) } });
+  }
+
+  /**
+   * A run waiting on a pasted command goes on through the PC's agent once one that does Set up is connected (#3172: Update
+   * this PC, while it waits). The same run, so nothing shows as failed, and once: from here it ends as any agent's run does.
+   */
+  private takeOver(a: Active, machine: Machine) {
+    const { role } = a.run;
+    if (!a.run.worker_install || (storedReport(machine)?.agent ?? 0) < SETUP_AGENT || !this.d.online(machine.id)) return;
+    // Switched off meanwhile: nothing installs by itself.
+    if (!this.d.store.machineRoles(machine.id).some((r) => r.role === role && r.on) || !this.ask(a.run, machine.id)) return;
+    Object.assign(a, { phase: 'agent', heard: this.d.now(), tookOver: true });
+    Object.assign(a.run, { worker_install: false, steps: [] });
+    // The update's own Set up of it, queued behind this run, is this one.
+    const queued = this.resumes.get(machine.id)?.filter((r) => r !== role);
+    if (queued?.length) this.resumes.set(machine.id, queued);
+    else this.resumes.delete(machine.id);
+    this.save(machine.id, a.run);
   }
 
   /**
@@ -333,9 +353,10 @@ export class RoleSetups {
    * Update this PC paste, after which every role that is on runs Set up again, which updates its helper (the worker, say).
    */
   resume(machine: Machine, { all = false } = {}): SetupRole[] {
+    const now = this.active.get(machine.id);
     const roles = this.d.store
       .machineRoles(machine.id)
-      .filter((r) => r.on && isSetupRole(r.role) && (all || !storedRun(this.d.store, machine.id, r.role)?.ok))
+      .filter((r) => r.on && isSetupRole(r.role) && !(now?.tookOver && now.run.role === r.role) && (all || !storedRun(this.d.store, machine.id, r.role)?.ok))
       .map((r) => r.role as SetupRole);
     if (roles.length) this.resumes.set(machine.id, roles);
     else this.resumes.delete(machine.id);
@@ -525,12 +546,14 @@ export class RoleSetups {
           }
           this.startTest(a, machine);
         } else if (now - a.heard > WORKER_WAIT_MS) this.finish(a, false, `No worker came up on ${machine.name} in ${WORKER_WAIT_MS / 60_000} minutes: run the install command there, then press Set up again`);
+        else this.takeOver(a, machine);
       } else if (a.phase === 'runner') {
         if (this.d.ci?.agents(a.machineId).length) {
           a.run.steps = a.run.steps.map((s) => (s.text.startsWith('The runner agent connects') ? { text: 'The runner agent connected to Citadel', state: 'ok' } : { ...s, state: s.state === 'fail' ? 'fail' : 'ok' }));
           a.run.worker_install = false;
           void this.ciTest(a, machine);
         } else if (now - a.heard > WORKER_WAIT_MS) this.finish(a, false, `No runner agent connected to ${machine.name} in ${WORKER_WAIT_MS / 60_000} minutes: run the install command there as administrator, then press Set up again`);
+        else this.takeOver(a, machine);
       } else if (a.phase === 'test' && a.run.role !== 'ci') this.mirror(a, machine);
     }
     this.nextResume();
@@ -600,6 +623,15 @@ export class RoleSetups {
   }
 
   private finish(a: Active, ok: boolean, why: string | null) {
+    // What the pasted command installed connected while the agent's own install failed: it wins, and the next tick tests it.
+    if (!ok && a.tookOver && a.phase === 'agent') {
+      const turns = a.run.role === 'turns';
+      if (turns ? this.d.workers?.here(a.machineId) : this.d.ci?.agents(a.machineId).length) {
+        a.phase = turns ? 'worker' : 'runner';
+        Object.assign(a.run, { admin: null, steps: [{ text: `The ${turns ? 'worker' : 'runner agent'} connects to Citadel`, state: 'running' }] });
+        return this.save(a.machineId, a.run);
+      }
+    }
     for (const runs of [this.active, this.selfTests]) if (runs.get(a.machineId) === a) runs.delete(a.machineId);
     // Steps still going when it ended didn't finish.
     for (const s of a.run.steps) if (s.state === 'running' || s.state === 'waiting') s.state = ok ? 'ok' : 'fail';

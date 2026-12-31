@@ -663,3 +663,73 @@ test('an Update this PC paste sets up again every role that is on, passed ones t
   t.store.setMachineRole(id, 'gpu', { on: false });
   assert.deepEqual(t.setups.resume(t.machine(), { all: true }).sort(), ['ci', 'tools']);
 });
+
+/** A by-hand run of `role` waiting on a PC whose agent is too old, and that agent's update. */
+function byHand(role: 'turns' | 'ci', o: Parameters<typeof world>[0] = {}) {
+  const t = world({ os: 'windows', agent: 3, ...o });
+  t.store.setMachineRole(t.machine().id, role, { on: true });
+  const run = t.setups.start(t.machine(), role, 'setup', t.josh);
+  assert.equal(run.worker_install, true);
+  const connect = () => (role === 'turns' ? (t.w.here = true) : (t.ci.agents = [{ os: 'windows', host: 'pc' }]));
+  return { ...t, id: run.id, connect, update: (agent = 11) => t.store.updateMachine(t.machine().id, { report: report('windows', agent) }), last: () => t.run(role)! };
+}
+
+for (const role of ['turns', 'ci'] as const) {
+  test(`${role}: a by-hand run goes on through the agent once it is updated, once, with the update's own Set up queued behind it (#3172)`, async () => {
+    const t = byHand(role);
+    t.tick(3 * 60_000);
+    assert.deepEqual(t.sent, []);
+    t.update();
+    t.setups.resume(t.machine(), { all: true });
+    t.tick(5000);
+    const kept = t.last();
+    assert.deepEqual([kept.done, kept.worker_install, kept.steps.length], [null, false, 0], 'still going, with no command to paste');
+    assert.equal(t.sent.length, 1);
+    assert.equal((t.sent[0] as { setup: { role: string } }).setup.role, role);
+    assert.equal(t.setups.resume(t.machine(), { all: true }).includes(role), false, "an update that ends later doesn't queue it again");
+    assert.equal(t.setups.heard(t.machine(), { id: kept.id, step: { n: 0, text: 'Installing', state: 'fail' }, done: { ok: false, why: 'No disk space' } }), true);
+    assert.deepEqual([t.last().ok, t.last().why], [false, 'No disk space']);
+    for (let i = 0; i < 3; i++) t.tick(5000);
+    assert.equal(t.sent.length, 1, 'a failure ends it: nothing starts it again');
+  });
+
+  test(`${role}: a by-hand run keeps waiting its 30 minutes while the agent is old, offline or can't be reached, or the role is off (#3172)`, () => {
+    const worlds = { old: byHand(role), offline: byHand(role, { online: false }), unsent: byHand(role), off: byHand(role) };
+    worlds.offline.update();
+    worlds.unsent.update();
+    worlds.unsent.deps.send = () => false;
+    worlds.off.update();
+    worlds.off.store.setMachineRole(worlds.off.machine().id, role, { on: false });
+    for (const [what, t] of Object.entries(worlds)) {
+      t.tick(WORKER_WAIT_MS - 1000);
+      assert.deepEqual([t.last().done, t.last().worker_install, t.last().steps.length, t.sent.length], [null, true, 2, 0], what);
+      t.tick(2000);
+      assert.match(t.last().why!, /in 30 minutes/, what);
+    }
+  });
+
+  test(`${role}: what the pasted command installed wins, connected before the agent takes over or while its own install fails (#3172)`, async () => {
+    const before = byHand(role);
+    before.update();
+    before.connect();
+    before.tick(5000);
+    await settle();
+    assert.deepEqual(before.sent, []);
+    assert.match(before.last().steps[1]!.text, /connected to Citadel/);
+
+    const during = byHand(role);
+    during.update();
+    during.tick(5000);
+    during.connect();
+    during.setups.heard(during.machine(), { id: during.last().id, step: { n: 0, text: 'The distro is there already', state: 'fail' }, done: { ok: false, why: 'exit 1' } });
+    assert.equal(during.last().done, null, "the agent's failure doesn't end it");
+    during.tick(5000);
+    await settle();
+    assert.match(during.last().steps[0]!.text, /connected to Citadel/);
+    assert.equal(
+      during.last().steps.some((s) => s.state === 'fail'),
+      false,
+    );
+    assert.equal(role === 'turns' ? during.w.test?.id : during.last().ok, role === 'turns' ? 'tst' : true, 'its self-test runs');
+  });
+}

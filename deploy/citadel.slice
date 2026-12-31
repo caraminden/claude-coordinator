@@ -1,11 +1,12 @@
-# perigee is shared (29.1G of RAM, 29.1G of zram swap, 16 cores): this caps Citadel and everything it runs, so a
+# perigee is shared (29.1G of RAM, 29.1G of zram swap, 16 cores): this caps everything Citadel runs, so a
 # runaway turn is throttled or OOM-killed in here instead of the kernel picking victims box-wide (#1214).
-# Inside: the server (claude-coordinator.service, its own MemoryMax=8G), host turns
+# The server is not in here since #3199: it has citadelserver.slice, so a full slice stalls the turns and never the page.
+# Inside: host turns
 # (citadel-turns.slice, a child by its name), lands, kit-sync and fast-verify (citadel-builds.slice, #1280), each person's container (citadel-claude-N.service, its own
 # MemoryMax=14G: src/claude-link.ts CONTAINER_MEMORY; its Taskmaster container sits in citadel-taskmasters.slice, #1882) and landing test scopes (tools/run-tests.sh).
 #
 # Measured 2026-11-19/20 (journal "memory peak" lines and the units' cgroups):
-#   server            peak 6.5G, average 3.9G, no swap (priority.conf MemorySwapMax=0)
+#   server            peak 6.5G, average 3.9G, no swap (priority.conf MemorySwapMax=0); counted in here until #3199
 #   citadel-turns     peak 19.8G + 11.2G swap: land units up to 4.3G each (average 1.6G, up to 6 at once),
 #                     fast-verify 2.5G, host turns 1.1G (average 0.13G)
 #   containers        1.6G and 3.4G on a normal day; citadel-claude-2 ran to 22.3G + 21.6G swap
@@ -22,16 +23,13 @@
 # Cara, 2026-11-20: "Looks like we are still running out of memory for minions? can we take more steps to fix that?",
 # then picked "Raise to 12G" on the Taskmaster's card: a squeeze should slow minions, not kill them. Costs about 4G of
 # RAM the cgroup isn't charged for (up from 2G), so the rest of the box has less room when Citadel is full.
+# The server moved out in #3199 and these stayed: Cara, 2026-12-31, picked "Own room, limits unchanged" ("The same move, but
+# turns keep all 19 GB."), so Citadel as a whole can now take the server's few GB more of the shared box. Cap harder if it hurts.
 # No CPUQuota: the old 800% was never installed, and installing it would newly halve Citadel's cores.
 [Unit]
 Description=Citadel and its turns
 
 [Slice]
 MemoryHigh=19G
-# Both pass the server's floors down (priority.conf, #1458) when the reclaim starts above this slice: there a child's floor
-# holds only up to its parent's. Reclaim this slice starts itself gives each child its own floor in full, these lines aside.
-# Only the server claims MemoryMin (what it leaves unused shields the other groups); MemoryLow is split three ways.
-MemoryMin=3G
-MemoryLow=3G
 MemoryMax=22G
 MemorySwapMax=12G

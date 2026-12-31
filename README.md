@@ -282,7 +282,7 @@ uses the built-in `node:sqlite`. Nothing in `src/` imports a package: the devDep
 | `public/` | Front end (vanilla JS, no build); its files are in the rows below |
 | `kit/` | The Citadel kit: a Claude Code plugin (skills, agents, hooks) every turn of every scheme loads |
 | `public/progress.js` | Task-list and step tracking, shared with the server |
-| `deploy/claude-coordinator.service` | systemd user unit, with drop-ins in `.service.d/`; `citadel.slice` caps it and its turns, `claude-coordinator.socket` holds the port across restarts |
+| `deploy/claude-coordinator.service` | systemd user unit, with drop-ins in `.service.d/`; `citadelserver.slice` is its own memory room, `citadel.slice` caps what it runs, `claude-coordinator.socket` holds the port across restarts |
 | `deploy/citadel-embed.service`, `deploy/embed-install.sh` | Semantic memory's embedding model (llama-server with Qwen3-Embedding-0.6B on localhost:21434) and its installer |
 | `deploy/host-tools.json`, `tools/host-tools.ts` | The tools minions asked for and a Citadel member approved (#1147, ADR 0019); `node tools/host-tools.ts install` puts them on a fresh box, `check` names what it lacks |
 | `tools/move-databases.sh` | Moves the live databases to another drive, or back, inside one restart (#3186); a person runs it |
@@ -397,9 +397,9 @@ journalctl --user -u claude-coordinator -f
 ```
 
 The service runs with `UMask=0077`, so the database and everything it writes are
-private (mode 600). `citadel.slice` caps the service and everything it runs (host turns, lands,
+private (mode 600). `citadel.slice` caps everything the service runs (host turns, lands,
 each person's container) at `MemoryMax=22G` and `MemorySwapMax=12G` of perigee's 29G, which is shared
-(`resources.conf` puts the service in it; the numbers behind it are in the file). `citadel-turns.slice` gives host turns no cap of their own and protects their first 8G from reclaim (`MemoryLow=8G`, #1338: turns slow down rather than being killed at their own slice's line), `citadel-builds.slice` another 10G beside it for ships, kit-sync and fast-verify, `citadel-heavy.slice` the heavy commands a turn runs itself, each in a scope of its own (`tools/heavy-unit`: throttled from 8G, and past 10G the kernel kills only that command, never its turn), `citadel-taskmasters.slice` 6G (2G of it kept from reclaim) and more CPU for Taskmaster turns, on the host and in each person's Taskmaster container, and the shared tools pool, which oomd passes over, and each person's other container's own unit caps it at 14G (throttled from 12G). `contraptions.slice` caps the apps at 5G, once their units name it. systemd-oomd's rules for these slices (who it kills first, and when) are drop-ins installed apart: `deploy/oomd.md`. `claude-coordinator.socket` holds port
+(the numbers behind it are in the file). The service itself has `citadelserver.slice` (`resources.conf`, at most 8G), so a full `citadel.slice` never stalls the page (#3199). `citadel-turns.slice` gives host turns no cap of their own and protects their first 8G from reclaim (`MemoryLow=8G`, #1338: turns slow down rather than being killed at their own slice's line), `citadel-builds.slice` another 10G beside it for ships, kit-sync and fast-verify, `citadel-heavy.slice` the heavy commands a turn runs itself, each in a scope of its own (`tools/heavy-unit`: throttled from 8G, and past 10G the kernel kills only that command, never its turn), `citadel-taskmasters.slice` 6G (2G of it kept from reclaim) and more CPU for Taskmaster turns, on the host and in each person's Taskmaster container, and the shared tools pool, which oomd passes over, and each person's other container's own unit caps it at 14G (throttled from 12G). `contraptions.slice` caps the apps at 5G, once their units name it. systemd-oomd's rules for these slices (who it kills first, and when) are drop-ins installed apart: `deploy/oomd.md`. `claude-coordinator.socket` holds port
 8573 while the server restarts, so requests then wait instead of failing
 (`socket.conf` makes the service use it). `priority.conf` keeps the server out of swap and
 ahead of the turns for CPU; it and the host settings that go with it are in `deploy/priority.md`:
@@ -407,7 +407,7 @@ ahead of the turns for CPU; it and the host settings that go with it are in `dep
 ```sh
 mkdir -p ~/.config/systemd/user/claude-coordinator.service.d
 # link only files the live checkout has: a link to a missing unit file breaks every new turn's unit (#504)
-for f in citadel.slice citadel-turns.slice citadel-builds.slice citadel-heavy.slice citadel-taskmasters.slice contraptions.slice; do test -e ~/claude-coordinator/deploy/$f && ln -sf ~/claude-coordinator/deploy/$f ~/.config/systemd/user/ || echo "missing: $f, land it first"; done
+for f in citadel.slice citadelserver.slice citadel-turns.slice citadel-builds.slice citadel-heavy.slice citadel-taskmasters.slice contraptions.slice; do test -e ~/claude-coordinator/deploy/$f && ln -sf ~/claude-coordinator/deploy/$f ~/.config/systemd/user/ || echo "missing: $f, land it first"; done
 ln -s ~/claude-coordinator/deploy/claude-coordinator.socket ~/.config/systemd/user/
 ln -s ~/claude-coordinator/deploy/claude-coordinator.service.d/resources.conf ~/.config/systemd/user/claude-coordinator.service.d/
 ln -s ~/claude-coordinator/deploy/claude-coordinator.service.d/socket.conf ~/.config/systemd/user/claude-coordinator.service.d/

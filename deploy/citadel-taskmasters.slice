@@ -8,7 +8,7 @@
 # Sized from the journal's "memory peak" lines, 2026-11-18 to 20: 68 Taskmaster turns, p50 404M, p90 463M, max 572M.
 # MemoryHigh 6G (4G until #1882, which host turns alone had reached) holds about ten at their largest at once, on the host
 # and in containers, and keeps a runaway from crowding the server.
-# CPUWeight 400 against 100 for minion turns and containers (the server has 1000): at load 70 even hooks timed out.
+# CPUWeight 400 against 100 for minion turns and containers (the server's own slice has 1000, against all of citadel.slice): at load 70 even hooks timed out.
 # ManagedOOMPreference=omit, as the server has (#1257): when oomd acts on user@.service's pressure it passes them over
 # for a minion turn. Each unit sets it too. Uninstalled, the slice still keeps them apart, with no limits of its own.
 # MemoryLow 2G (#1882): what Taskmasters use up to that is the last reclaimed when citadel.slice passes its MemoryHigh (measured

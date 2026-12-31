@@ -1,0 +1,20 @@
+# The server (claude-coordinator.service) alone, beside citadel.slice and not in it (#3199). No dash in the name on purpose:
+# "citadel-server.slice" would sit under citadel.slice.
+#
+# Over a slice's MemoryHigh the kernel makes every process in it wait when it asks for memory, the server too, however little
+# it uses itself. On 2026-12-30 one turn filled citadel.slice's RAM and swap, and the server stood still for about 10 minutes
+# until its watchdog killed it. src/growth-stop.ts now holds such a turn, but it reads every 5 s, from inside the server: a
+# faster burst still gets there first. In a trial at 1/48 scale that burst froze a neighbour in the same slice and cost
+# one in a slice of its own at most 0.05 s. Cara, 2026-12-31: "Own room, limits unchanged" (ADR 0082).
+#
+# No MemoryHigh or MemoryMax: resources.conf caps the server at 8G.
+[Unit]
+Description=Citadel's server
+
+[Slice]
+# Both pass the server's floors down (priority.conf, #1458) when the reclaim starts above this slice: there a child's floor
+# holds only up to its parent's.
+MemoryMin=3G
+MemoryLow=3G
+# Against citadel.slice, the apps and the desktop's app.slice, all at the default 100: only when CPUs are short.
+CPUWeight=1000

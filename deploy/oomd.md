@@ -16,6 +16,14 @@ The drop-ins here carry the same file name, so in each of these slices they repl
 | `citadel-turns.slice`, `citadel-builds.slice`, `citadel-taskmasters.slice` | never, for their own pressure | n/a |
 | `citadel.slice`, and the user root `-.slice` (`user@1002.service`) | stalled > 90% for 60 s | one leaf below, most reclaim first: ships and heavy commands, people's containers among them; then `avoid` (minion turns, ultra reviews) only once nothing else is left; never `omit` (the server, Taskmasters, the tools pool) |
 
+The server sits in `citadelserver.slice`, outside `citadel.slice` (#3199). CachyOS's rule applies to that slice, and its
+only unit is `omit`, so there is nothing in it to pick.
+
+oomd should rarely get this far. `src/growth-stop.ts` reads `citadel.slice`'s own RAM and swap every 5 s, and once less than
+6 GB is left it holds the turn that fills it, low enough to bring the slice back under its `MemoryHigh` (#3199). On
+2026-12-30 nothing did, and what oomd killed was a ship, which freed almost nothing. A burst faster than the 5 s reading,
+or one inside a person's container, still gets here.
+
 The swap rule (`ManagedOOMSwap=kill`: the box's swap and its memory both over 90% used) stays as CachyOS has it. Note that it ignores `avoid`
 and `omit` on cgroups a user owns.
 

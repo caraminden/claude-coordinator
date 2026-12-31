@@ -26,6 +26,21 @@ test('citadelSliceDir finds citadel.slice above this process, and null outside i
   assert.equal(await citadelSliceDir(f), null);
 });
 
+test("the server in its own slice (#3199) still finds the turns' citadel.slice beside it, there or not yet", async () => {
+  const root = mkdtempSync(join(tmpdir(), 'own-slice-'));
+  const f = join(root, 'cgroup');
+  const mgr = 'user.slice/user-1002.slice/user@1002.service';
+  try {
+    writeFileSync(f, `0::/${mgr}/citadelserver.slice/claude-coordinator.service\n`);
+    // Not there yet, too: after a reboot the server is up before the first turn makes it, and memory-ease asks once.
+    assert.equal(await citadelSliceDir(f, root), join(root, mgr, 'citadel.slice'));
+    writeFileSync(f, `0::/${mgr}/app.slice/dev-copy.service\n`);
+    assert.equal(await citadelSliceDir(f, root), null, "a dev copy or an app never reads the live turns' slice");
+  } finally {
+    rmSync(root, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
+});
+
 test('readGroups reads citadel.slice, its slices and containers, not the server; largestUnit walks to the biggest unit', async () => {
   const c = join(root, 'tree', 'citadel.slice');
   group(c, { current: 9 });

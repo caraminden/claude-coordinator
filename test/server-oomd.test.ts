@@ -36,3 +36,13 @@ test('oomd leaves the server out of its candidates', () => {
 test('the server keeps a hard memory cap of its own, since oomd no longer stops it', () => {
   assert.match(serviceSettings().get('MemoryMax') ?? '', /^\d+[KMGT]?$/);
 });
+
+test("the server runs in a slice of its own, outside the turns' limit, which carries its memory floor (#3199)", () => {
+  const slice = serviceSettings().get('Slice')!;
+  assert.ok(!/^citadel(-.*)?\.slice$/.test(slice), `${slice}: a slice named citadel-… sits under citadel.slice, whose MemoryHigh stalls everything in it`);
+  const text = (f: string) => readFileSync(join(dir, '..', f), 'utf8');
+  const min = (t: string) => t.match(/^MemoryMin=(.*)$/m)?.[1];
+  assert.equal(min(text(slice)), serviceSettings().get('MemoryMin'), "a floor holds only up to its parent's");
+  assert.equal(min(text('citadel.slice')), undefined, 'nothing in citadel.slice claims one now');
+  assert.doesNotMatch(text(slice), /^Memory(High|Max)=/m);
+});

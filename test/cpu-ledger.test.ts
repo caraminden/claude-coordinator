@@ -70,6 +70,19 @@ test('the remainders come from each step: the rest of the account, other apps an
   assert.equal(sec('others'), 20);
 });
 
+test('the server in its own slice (#3199) is still the server, and part of Citadel', async () => {
+  const apart = (k: number) => {
+    const { [`${M}/citadel.slice/claude-coordinator.service`]: server, ...rest } = base(k);
+    return { ...rest, [`${M}/citadel.slice`]: [50e6 * k, 8e6 * k] as [number, number], [`${M}/citadelserver.slice`]: server, [`${M}/citadelserver.slice/claude-coordinator.service`]: server };
+  };
+  const [inside, own] = [tree(base()), tree(apart(1))];
+  try {
+    assert.deepEqual(await readLedger({ ...own, uid: UID }), await readLedger({ ...inside, uid: UID }));
+  } finally {
+    for (const t of [inside, own]) rmSync(t.root, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
+});
+
 test('a restarted named unit does not show as a burst in the remainders', async () => {
   const a = await readLedger({ ...tree(base(1)), uid: UID });
   const after = base(1);

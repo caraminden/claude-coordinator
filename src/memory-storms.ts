@@ -123,14 +123,17 @@ export function stormDetail(storm: Storm): string {
   return out;
 }
 
-/** The cgroup dir named citadel.slice above (or at) this process's own, from /proc/self/cgroup; null when there is none. */
+/** The live server's own slice (deploy/citadelserver.slice, #3199), beside citadel.slice. */
+export const SERVER_SLICE = 'citadelserver.slice';
+
+/** citadel.slice's cgroup dir: above (or at) this process's own, from /proc/self/cgroup, or beside it for the server in its own slice (there or not yet); null for anything else. */
 export async function citadelSliceDir(cgroupFile = SELF_CGROUP, root = CGROUP_ROOT): Promise<string | null> {
   try {
     const path = (await hostText(cgroupFile)).match(/^0::(\/.*)$/m)?.[1];
     if (!path) return null;
     const parts = path.split('/');
-    const at = parts.indexOf('citadel.slice');
-    return at < 0 ? null : join(root, ...parts.slice(0, at + 1));
+    const at = parts.findIndex((p) => p === 'citadel.slice' || p === SERVER_SLICE);
+    return at < 0 ? null : join(root, ...parts.slice(0, at), 'citadel.slice');
   } catch {
     return null;
   }

@@ -11,6 +11,7 @@
 // (test/cpu-ledger.test.ts times it on the real tree).
 import { CGROUP_ROOT, hostDir, hostText, PROC_STAT } from './host-signals.ts';
 import { join } from 'node:path';
+import { SERVER_SLICE } from './memory-storms.ts';
 
 /** Stored readings: `s` is source key → [usage_usec, system_usec] (cumulative); `h` is the host's [busy_ms, kernel_ms, iowait_ms, processes started]. */
 export interface CpuLedger {
@@ -96,8 +97,10 @@ export async function readLedger(o: ReadOptions = {}): Promise<CpuLedger> {
   const mgr = join(mineSlice, `user@${uid}.service`);
   const citadel = join(mgr, 'citadel.slice');
   const app = join(mgr, 'app.slice');
+  const own = join(mgr, SERVER_SLICE);
   const named: [string, string][] = [
-    ['server', join(citadel, 'claude-coordinator.service')],
+    ['server', join(citadel, 'claude-coordinator.service')], // until its restart into its own slice (#3199); that one wins
+    ['server', join(own, 'claude-coordinator.service')],
     ['turns', join(citadel, 'citadel-turns.slice')],
     ['taskmasters', join(citadel, 'citadel-taskmasters.slice')],
     ['builds', join(citadel, 'citadel-builds.slice')],
@@ -108,16 +111,18 @@ export async function readLedger(o: ReadOptions = {}): Promise<CpuLedger> {
     // godot-ai's bridges, which the server starts in scopes there (src/server-tools.ts, #2179): a source of its own, as the slice goes when the last one ends.
     ['godot-mcp', join(app, 'app-godot.slice')],
   ];
-  const [dirs, hostUsers, mine, mgrTotal, citadelTotal, appTotal, host, ...reads] = await Promise.all([
+  const [dirs, hostUsers, mine, mgrTotal, turnsTotal, ownTotal, appTotal, host, ...reads] = await Promise.all([
     hostDir(citadel).catch(() => [] as string[]),
     readStat(join(userSlice, 'cpu.stat')),
     readStat(join(mineSlice, 'cpu.stat')),
     readStat(join(mgr, 'cpu.stat')),
     readStat(join(citadel, 'cpu.stat')),
+    readStat(join(own, 'cpu.stat')),
     readStat(join(app, 'cpu.stat')),
     readHost(o.procStat ?? PROC_STAT),
     ...named.map(([, dir]) => readStat(join(dir, 'cpu.stat'))),
   ]);
+  const citadelTotal: typeof turnsTotal = turnsTotal && ownTotal ? [turnsTotal[0] + ownTotal[0], turnsTotal[1] + ownTotal[1]] : (turnsTotal ?? ownTotal);
   const s: Record<string, [number, number]> = {};
   named.forEach(([k], i) => {
     if (reads[i]) s[k] = reads[i]!;

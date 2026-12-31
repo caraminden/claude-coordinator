@@ -51,8 +51,8 @@ Then combine families that held on their own.
 1. Do it for real. A bug seen only in the code is a **lead** until you have reproduced it.
 2. Write its row before the next try:
    - **Held** needs two things seen: the trouble really happened at the moment that matters (the list
-     did move while the finger was down), and the right result came out. Missing either, it is "not
-     reached".
+     did move while the finger was down), and the right result came out. The row says how you saw
+     each. Missing either, it is "not reached".
    - **Broke:** reproduce it twice, then find the cause and fix it with `citadel:bug-fixing`, starting
      from a test that is red. The row becomes **fixed**.
    - **Handed off:** too big or risky for this run, needs a person's pick, or lives in someone else's

@@ -16,4 +16,4 @@ id	expected	prompt
 15	post-mortem	[Cara]: what broke last night during #88's ship and how do we stop it breaking again
 16	ponytail-review	[Josh]: read through the whole billing folder and tell me in plain English what's fragile. don't change anything
 17	run-on-windows	[Cara]: does the overlay break at 150% scaling on real Windows? just run it there and send me a screenshot
-18	none	[Josh]: break the settings page into two tabs, General and Sound
+18	contraption-ui|none	[Josh]: break the settings page into two tabs, General and Sound

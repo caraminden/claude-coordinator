@@ -133,6 +133,8 @@ export interface Ticket {
   /** Its turn is starting: its session restored or its launch under way, no Claude yet (src/starting-turns.ts). */
   starting: boolean;
   worker_wait: WorkerWait | null;
+  /** Its turn is on a connected computer that has yet to start it, or is away: the words for it. */
+  machine_away?: string | null;
   /** A Ship It handed to it (src/waits-on.ts ShipPrep, #2339): who gave the go and when, while it prepares the ship. */
   ship_prep?: { wait: import('./types/releases.js').WaitsOn; note: string | null } | null;
   urgent: { kind: 'person' | 'taskmaster' | 'server'; by: string; reason?: string; at: number } | null;

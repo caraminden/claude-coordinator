@@ -251,7 +251,7 @@ export function renderProgress() {
   const alert = running && (view.ticket.approvals || state.quiet);
   const idle = !running && !server;
   // While its turn runs, a wait takes the step's place.
-  const step = server ? '' : view.ticket.worker_wait ? workerWaitLabel(view.ticket.worker_wait, view.ticket.start_now) : idle || alert ? headState(view.ticket) : w ? '' : view.ticket.starting ? 'Starting…' : live ? stepName(p, running) : stripped;
+  const step = server ? '' : view.ticket.worker_wait ? workerWaitLabel(view.ticket.worker_wait, view.ticket.start_now) : idle || alert ? headState(view.ticket) : w ? '' : view.ticket.machine_away ? view.ticket.machine_away : view.ticket.starting ? 'Starting…' : live ? stepName(p, running) : stripped;
   // What the last turn came to, after an idle chat's state.
   const rest = !idle || view.ticket.worker_wait || !stripped || stripped === 'Finished' || stripped === 'Waiting on you' || (p.turnFailed && view.ticket.status === 'error') ? '' : ` · ${stripped}`;
   const doing = !w && live ? nowDoing(view.turnActions, Date.now()) : '';

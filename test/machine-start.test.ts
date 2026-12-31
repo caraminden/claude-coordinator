@@ -112,15 +112,22 @@ test("this server's own wait, a big checkout, a slow container and a computer ba
 
 test('the minion says what its computer is doing until the turn runs there', async () => {
   const dir = await placed(4);
+  let told = 0;
+  machineStarts.moved = (d) => void (d === dir && told++);
   assert.equal(awayLine(dir), 'Waiting for laptop to start it');
   await sync(4, { [dir]: 'files' });
   assert.equal(awayLine(dir), 'Waiting for laptop to start it: copying files');
   filesSent(dir, 340e6, 1.06e9);
   assert.equal(awayLine(dir), 'Waiting for laptop to start it: copying files, 340 MB of 1.4 GB');
+  assert.equal(told, 2, 'open pages hear of it');
+  filesSent(dir, 1, 1.06e9);
+  await sync(4, { [dir]: 'files' });
+  assert.equal(told, 2, 'but not at every file');
   await sync(4, { [dir]: 'line' });
   assert.equal(awayLine(dir), "Waiting for laptop to start it: copying another minion's files first");
   await sync(4, { [dir]: undefined }, { put: { 'pid.json': '{"claude":1}' } });
   assert.equal(awayLine(dir), null);
+  assert.equal(told, 4);
   // A worker from before the steps: until its process is there, the plain words.
   const old = await placed(4);
   await sync(4, { [old]: undefined });

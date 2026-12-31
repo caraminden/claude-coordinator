@@ -1101,6 +1101,7 @@ const workers = new WorkerJoin({
   now: Date.now,
 });
 machineStarts.failed = (id, step) => workers.startFailed(id, step);
+machineStarts.moved = (dir) => runner.broadcastTicket(Number.parseInt(basename(dir), 10)); // turns/<minion>-<time>
 machines.workers = workers;
 if (!BOOT_CHECK)
   every('worker rows', 1000, () => {

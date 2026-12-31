@@ -45,6 +45,11 @@ test("an open Grunt call shows the Grunt's own latest call", () => {
   assert.match(text, /\(Grunt\) Grep: liveState → ok/);
 });
 
+test('a turn its computer has yet to start waits on that computer, not on the model (#3198)', () => {
+  const text = liveState({ ...minion, machine_away: 'Waiting for desk to start it: copying files' }, [], T0 + 5_000).join('\n');
+  assert.match(text, /^waiting on: its computer: Waiting for desk to start it: copying files$/m);
+});
+
 test('with every call answered it waits on the model, and queued messages and waits are named', () => {
   const events = [init(0), use(5, 'a', 'Bash', { command: 'false' }), result(8, 'a', 'exit 1', true)];
   const wait = { kind: 'land', text: '2nd in line, behind #513 (testing)', since: T0 + 20_000 };

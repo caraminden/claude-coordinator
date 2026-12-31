@@ -89,6 +89,7 @@ interface LiveMinion {
   worker_wait?: WorkerWait | null;
   queued?: number;
   approvals?: number;
+  machine_away?: string | null;
   server_work?: { kind: string; text?: string; since?: number } | null;
 }
 
@@ -145,6 +146,8 @@ export function liveState(ticket: LiveMinion, events: EventRow[], now = Date.now
         const latest = inner.at(-1);
         waits.push(latest ? `its Grunt's latest call, ${ago(now - latest.at)} ago: ${latest.name} (${inputText(latest)})${latest.result ? '' : ', still running'}` : "its Grunt hasn't called a tool yet");
       }
+    } else if (ticket.machine_away) {
+      waits.push(`its computer: ${ticket.machine_away}`);
     } else if (!ticket.approvals) {
       waits.push(`the model: ${lastAt ? `${ago(now - lastAt)} since the turn's last event` : 'no events from this turn yet'}`);
     }

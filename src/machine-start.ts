@@ -20,6 +20,8 @@ interface Line {
   calls: Set<{ req: IncomingMessage; res: ServerResponse; bytes: number }>;
 }
 const lines = new Map<string, Line>();
+/** A copy's line goes to open pages at most this often. */
+const TELL_MS = 3000;
 
 interface Start {
   line: string;
@@ -30,6 +32,8 @@ interface Start {
   /** Of the folder being copied: bytes sent, and still to send after them. */
   got: number;
   left: number;
+  /** When its line last went to open pages. */
+  told: number;
 }
 const starts = new Map<string, Start>();
 
@@ -39,20 +43,25 @@ const bytesOf = (req: IncomingMessage) => req.socket.bytesRead + req.socket.byte
 
 /** A turn was given to machine `machineId`. */
 export function startPlaced(machineId: number, name: string, dir: string, key: string, now = startTimes.now()) {
-  starts.set(dir, { line: lineOf(machineId, key), name, step: null, since: now, got: 0, left: 0 });
+  starts.set(dir, { line: lineOf(machineId, key), name, step: null, since: now, got: 0, left: 0, told: 0 });
+  machineStarts.moved(dir);
 }
 
 /** The turn runs, has ended, or is no longer that machine's. */
-export const startOver = (dir: string) => void starts.delete(dir);
+export const startOver = (dir: string) => void (starts.delete(dir) && machineStarts.moved(dir));
 
 /** What its worker says of the turn's start: a step, or nothing once it is past it (and from a worker that can't say). */
 export function startSaid(machineId: number, name: string, dir: string, key: string, said: unknown, now = startTimes.now()) {
   const step = stepOf(said);
   const s = starts.get(dir);
   if (!step) {
-    if (s?.step) starts.delete(dir);
-  } else if (!s) starts.set(dir, { line: lineOf(machineId, key), name, step, since: now, got: 0, left: 0 });
-  else if (s.step !== step) Object.assign(s, { step, since: now });
+    if (s?.step) startOver(dir);
+    return;
+  }
+  if (s?.step === step) return;
+  if (!s) starts.set(dir, { line: lineOf(machineId, key), name, step, since: now, got: 0, left: 0, told: 0 });
+  else Object.assign(s, { step, since: now });
+  machineStarts.moved(dir);
 }
 
 /** A call of a sync on that machine began: until it ends, its line moves as its bytes do. */
@@ -76,6 +85,10 @@ export function filesSent(dir: string, bytes: number, left: unknown) {
   if (!s) return;
   s.got += bytes;
   s.left = typeof left === 'number' && left > 0 ? left : 0;
+  const now = startTimes.now();
+  if (now - s.told < TELL_MS) return;
+  s.told = now;
+  machineStarts.moved(dir);
 }
 
 /** Since when nothing has moved in a line, asked of its open calls: one still to be answered here is this server's wait, not the machine's. */
@@ -128,4 +141,8 @@ const STUCK_ON: Record<StartStep, string> = {
 export const stuckOn = (step: unknown) => STUCK_ON[stepOf(step) ?? 'launch'];
 
 /** Set at start (server.ts): a machine that took a turn and could not start it gets no more until it proves it can (src/worker-join.ts). */
-export const machineStarts = { failed: (_machineId: number, _step: StartStep): void => {} };
+export const machineStarts = {
+  failed: (_machineId: number, _step: StartStep): void => {},
+  /** What startLine says of the turn in `dir` changed. */
+  moved: (_dir: string): void => {},
+};

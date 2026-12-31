@@ -1455,7 +1455,7 @@ export function outFiles(out) {
   return files;
 }
 
-// WSL's own Direct3D libraries and the driver they load. NVIDIA's device list passes compute only, so a job couldn't draw (#3195).
+// WSL's own Direct3D libraries and the drivers they load. NVIDIA's device list passes only libdxcore.so of the first, so a browser in a job couldn't draw (#3195).
 const WSL_GRAPHICS = ['/usr/lib/wsl/lib', '/usr/lib/wsl/drivers'];
 
 /** The podman arguments that run a job: the whole wall in one list. `graphics`: the WSL_GRAPHICS folders this machine has. */

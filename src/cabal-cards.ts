@@ -2,7 +2,7 @@
 // Read per scheme, cached, polled with the build headers and again on every board write, and broadcast when it
 // changes, so opening a card asks the server nothing. A cabal is open while its lead is.
 import { setTimeout as sleep } from 'node:timers/promises';
-import { type BoardDeps, type BoardMember, openAsks, overseerOf, readBoard } from './cabal-board.ts';
+import { type BoardDeps, type BoardMember, doneWord, openAsks, overseerOf, readBoard } from './cabal-board.ts';
 import type { Store } from './db.ts';
 
 export interface CabalCardMember {
@@ -28,8 +28,8 @@ export interface CabalCard {
   overseer: string;
   /** The lead's build, whose section the card takes the place of; null for a goal cabal without one. */
   build: number | null;
-  /** What finished work is called: "merged" into a build branch, else "shipped". */
-  done: 'merged' | 'shipped';
+  /** What finished work is called: "merged" into a build branch, else "done". */
+  done: 'merged' | 'done';
   members: CabalCardMember[];
   finished: number;
   next: number;
@@ -69,7 +69,7 @@ export async function cabalCards(store: Store, projectId: number, deps: BoardDep
       name: board.name,
       overseer: overseerOf(board),
       build: store.getTicket(leadId)?.build ?? null,
-      done: board.kind === 'build' ? 'merged' : 'shipped',
+      done: doneWord(board),
       members: board.members.map((m) => ({ id: ids.get(m.row) ?? null, number: m.number, label: m.label, title: m.title, state: m.state, word: m.word, scheme: m.scheme })),
       finished: board.counts.merged,
       next: nextUp(board.members),

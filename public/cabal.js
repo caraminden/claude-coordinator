@@ -8,7 +8,7 @@ import { emptyCard, schemeTag, toneChip } from './look.js';
 import { loadingLine } from './ui/state.js';
 
 /**
- * @typedef {'roster' | 'sealed' | 'running' | 'idle' | 'shipping' | 'blocked' | 'merged' | 'shipped' | 'closed'} MemberState
+ * @typedef {'roster' | 'sealed' | 'running' | 'idle' | 'shipping' | 'blocked' | 'merged' | 'shipped' | 'done' | 'closed'} MemberState
  * @typedef {{ row: number, label: string, title: string, number: number | null, project_id: number | null, scheme: string | null, open: boolean, lane: string, role: string, state: MemberState, word: string, after: string | null, note: string, note_at: number | null, spend: number, risk: string | null, claims: string[], files: string[], doubled: string[] }} BoardMember
  * @typedef {{ id: number, from: string, number: number | null, scheme: string | null, text: string, blocking: boolean, opened_at: number, answer: string | null, answered_at: number | null }} BoardAsk
  * @typedef {{ lead: { id: number, number: number | null, title: string, spend: number, project_id: number, open: boolean }, name: string, kind: 'build' | 'goal', build: number | null, members: BoardMember[], asks: BoardAsk[], log: { at: number, by: string, text: string }[], red: { text: string, at: number } | null, counts: { members: number, started: number, merged: number, open: number, running: number, spend: number } }} Board
@@ -17,8 +17,10 @@ import { loadingLine } from './ui/state.js';
  */
 
 /** @type {Record<MemberState, string>} the chip's tone (public/ui/base.css) */
-const TONE = { roster: 'neutral', sealed: 'neutral', running: 'info', idle: 'warn', shipping: 'ok', blocked: 'danger', merged: 'ok', shipped: 'ok', closed: 'neutral' };
-const DONE = new Set(['merged', 'shipped', 'closed']);
+const TONE = { roster: 'neutral', sealed: 'neutral', running: 'info', idle: 'warn', shipping: 'ok', blocked: 'danger', merged: 'ok', shipped: 'ok', done: 'ok', closed: 'neutral' };
+const DONE = new Set(['merged', 'shipped', 'done', 'closed']);
+/** What a Plot calls its finished members: without a branch, some ship nothing (#3193). @param {Board} b */
+const doneWord = (b) => (b.kind === 'build' ? 'merged' : 'done');
 export const money = (/** @type {number} */ n) => `$${n < 100 ? n.toFixed(2) : n.toFixed(0)}`;
 const clock = (/** @type {number} */ ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
@@ -28,16 +30,15 @@ export const cabalHref = (projectId, number) => `#/p/${projectId}/cabal/${number
 /** "Build 7 cabal" and "Build 7's Overseer #1935": the names people read (code says lead). */
 const overseer = (/** @type {Board} */ b) => `${b.name}${/s$/i.test(b.name) ? "'" : "'s"} Overseer${b.lead.number ? ` #${b.lead.number}` : ''}`;
 
-/** Where a segment sits in a meter: 0 finished, 0.5 shipping (nearly done, #2444), 1 at work, 2 not started. Both meters (the Plot card's and the chat strip's) sort by it. */
-export const stage = (/** @type {string} */ state) => (state === 'merged' || state === 'shipped' ? 0 : state === 'shipping' ? 0.5 : ['running', 'blocked', 'idle'].includes(state) ? 1 : 2);
+/** Where a segment sits in a meter: 0 finished, 0.5 shipping (nearly done, #2444), 1 at work, 2 not started, 3 closed without finishing (dropped, replaced, or it never said). Both meters (the Plot card's and the chat strip's) sort by it. */
+export const stage = (/** @type {string} */ state) => (['merged', 'shipped', 'done'].includes(state) ? 0 : state === 'shipping' ? 0.5 : ['running', 'blocked', 'idle'].includes(state) ? 1 : state === 'closed' ? 3 : 2);
 
-/** Items in the meter's fill order, finished then at work then not started, roster order within each (Cara, 2026-11-28: "both should have the green on the left"). @template T @param {T[]} items @param {(item: T) => string} state */
+/** Items in the meter's fill order, finished then at work then not started then dropped, roster order within each (Cara, 2026-11-28: "both should have the green on the left"). @template T @param {T[]} items @param {(item: T) => string} state */
 export const inMeterOrder = (items, state) => [...items].sort((a, b) => stage(state(a)) - stage(state(b)));
 
 /** The header line and the meter: one segment a member, in its state's colour. @param {Board} b @param {number} projectId */
 function boardHead(b, projectId) {
   const k = b.counts;
-  const done = b.kind === 'build' ? 'merged' : 'shipped';
   return [
     h(
       'div',
@@ -47,7 +48,7 @@ function boardHead(b, projectId) {
         'span',
         { class: 'cabal-sub' },
         b.lead.open === false ? h('span', {}, overseer(b)) : h('a', { href: threadHref({ id: b.lead.id, project_id: b.lead.project_id ?? projectId, number: b.lead.number, kind: 'ticket' }) }, overseer(b)),
-        ` · ${k.merged} ${done} · ${k.open} open · ${k.running} running · ${money(k.spend)} spent`,
+        ` · ${k.merged} ${doneWord(b)} · ${k.open} open · ${k.running} running · ${money(k.spend)} spent`,
       ),
     ),
     h('div', { class: 'cabal-meter', 'aria-hidden': 'true' }, ...inMeterOrder(b.members, (m) => m.state).map((m) => h('i', { 'data-s': m.state }))),
@@ -157,7 +158,7 @@ const noteOf = (m) => m.note || (m.after ? `after ${m.after}` : DONE.has(m.state
 function ledger(b, s, projectId, redraw) {
   if (b.counts.started === 0 && b.members.length) return [emptyCard(`Roster of ${b.members.length}, nobody started yet.`, `${overseer(b)} starts the first ones once the go lands, then chains the rest.`, { mark: '▦', hue: 'running' }), table(b.members, b, s, projectId, redraw)];
   const rows = b.members.filter((m) => s.filter === 'all' || (s.filter === 'done') === DONE.has(m.state));
-  if (!rows.length) return emptyCard(s.filter === 'done' ? `Nothing ${b.kind === 'build' ? 'merged' : 'shipped'} yet.` : 'Nobody open.', '', { mark: '·' });
+  if (!rows.length) return emptyCard(s.filter === 'done' ? `Nothing ${doneWord(b)} yet.` : 'Nobody open.', '', { mark: '·' });
   return table(rows, b, s, projectId, redraw);
 }
 
@@ -223,7 +224,7 @@ function filters(b, s, redraw) {
   const tabs = [
     ['open', 'Open'],
     ['all', 'All'],
-    ['done', b.kind === 'build' ? 'Merged' : 'Shipped'],
+    ['done', b.kind === 'build' ? 'Merged' : 'Done'],
   ];
   return h(
     'span',

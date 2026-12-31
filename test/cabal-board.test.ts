@@ -6,8 +6,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { inMeterOrder } from '../public/cabal.js';
 import { cabalBoardFor } from '../src/access.ts';
 import { boardText, doubledFiles, parseClaims, readBoard, timelineText } from '../src/cabal-board.ts';
+import { cabalCards } from '../src/cabal-cards.ts';
 import { Store } from '../src/db.ts';
 import { git, makeRepo } from './git.ts';
 
@@ -299,4 +301,34 @@ test('a member whose ship is handed off (queued, in CI, deploying) is shipping, 
   store.updateTicket(waiting.id, { status: 'running' });
   const again = (await readBoard(store, lead.id, { ...deps, shipping: (id: number) => handed.has(id) }))!;
   assert.equal(again.members.find((m) => m.number === store.getTicket(waiting.id)!.number)!.state, 'running');
+});
+
+test('a member closed as done with no ship is done and counted; dropped, replaced and unsaid are not (#3193)', async () => {
+  const lead = minion('Art lead', null, null, 0);
+  for (const as of ['done', 'dropped', 'replaced', null]) {
+    const t = minion(`Closed ${as}`, null, null, 0);
+    store.joinCabal(t.id, lead.id, p.id, t.title);
+    store.updateTicket(t.id, { status: 'closed' });
+    if (as) store.props.set('minion', t.id, p.id, { closedAs: as }, 'Cara');
+  }
+  const b = (await readBoard(store, lead.id, deps))!;
+  assert.deepEqual(
+    b.members.map((m) => [m.title, m.state, m.word]),
+    [
+      ['Closed done', 'done', 'done'],
+      ['Closed dropped', 'closed', 'dropped'],
+      ['Closed replaced', 'closed', 'replaced'],
+      ['Closed null', 'closed', 'dismissed'],
+    ],
+  );
+  assert.equal(b.counts.merged, 1);
+  assert.equal(b.counts.open, 0);
+  assert.match(boardText(b), /· 1 done ·/);
+  const card = (await cabalCards(store, p.id, deps)).find((c) => c.lead === lead.id)!;
+  assert.deepEqual([card.finished, card.done, card.members.map((m) => m.word)], [1, 'done', ['done', 'dropped', 'replaced', 'dismissed']]);
+  assert.deepEqual(
+    inMeterOrder(['closed', 'roster', 'done', 'running', 'shipped'], (s) => s),
+    ['done', 'shipped', 'running', 'roster', 'closed'],
+    'done sits with the finished, a dropped one after the not started',
+  );
 });

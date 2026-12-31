@@ -6,7 +6,7 @@ import type { SeedCtx } from './dev-seeds.ts';
 
 type Scene = 'mid' | 'formed' | 'red';
 // label, piece, state, spend, risk, lane, waits on
-const CREW: [string, string, 'shipped' | 'blocked' | 'roster' | 'sealed', number, string, string, string?][] = [
+const CREW: [string, string, 'shipped' | 'done' | 'dropped' | 'blocked' | 'roster' | 'sealed', number, string, string, string?][] = [
   ['T1', 'Running turn: one interface', 'shipped', 4.62, 'low', 'Turns'],
   ['T2', 'Machine agent runs a turn', 'shipped', 25.67, 'high', 'Turns'],
   ['T3', 'Minion state syncs to a machine', 'shipped', 27.6, 'high', 'Turns'],
@@ -21,6 +21,8 @@ const CREW: [string, string, 'shipped' | 'blocked' | 'roster' | 'sealed', number
   ['M4', 'Setup and self-test per role', 'sealed', 0, '', 'Roles', 'M2'],
   ['M5', 'Pooled Windows and GPU jobs', 'sealed', 0, '', 'Roles', 'M4'],
   ['A', 'Every linked Claude account', 'sealed', 0, '', 'Roles', 'M4'],
+  ['Art', 'Machine icons, art only', 'done', 3.1, '', 'Roles'],
+  ['X', 'Shared GPU queue', 'dropped', 1.2, '', 'Roles'],
   ['CI', 'CI runners join schemes', 'sealed', 0, '', 'Roles', 'M4'],
   ['M6', 'One balancer per machine', 'sealed', 0, '', 'Pools', 'M2'],
   ['H', 'Heavy jobs across machines', 'sealed', 0, '', 'Pools', 'M6'],
@@ -50,6 +52,7 @@ function scene(c: SeedCtx, kind: Scene): string {
     store.updateCabalRow(store.cabalRowOf(t.id)!.id, { label, lane, after: after ?? '', files: label === 'M1' ? 'src/machine-roles.ts\nsrc/machine-lend.ts' : '' });
     if (spend) cost(t, spend);
     if (state === 'shipped') store.addEvent(t.id, 'note', { text: `Shipped #${t.number}: ${title}. Risk ${risk}: seeded.` });
+    if (state === 'done' || state === 'dropped') store.props.set('minion', t.id, project.id, { closedAs: state }, c.who);
     if (state === 'blocked') {
       store.updateCabalRow(store.cabalRowOf(t.id)!.id, { note: 'Go given. Needs a lend of src/machines.ts to merge.', note_at: Date.now() });
       if (kind === 'mid') store.addCabalAsk(lead.id, t.id, 'Lend src/machines.ts and src/routes/machines.ts for one merge', true);
@@ -136,8 +139,8 @@ function listCard(c: SeedCtx, waits: boolean): string {
 export const cabalSeeds: Record<string, { about: string; seed: (c: SeedCtx) => string }> = {
   'cabal-list': { about: "Build 10's cabal as one card in the minions list (#2181): its Overseer and three members building", seed: (c) => listCard(c, false) },
   'cabal-list-waits': { about: "Build 10's cabal card with one member's question card waiting on people (#2181)", seed: (c) => listCard(c, true) },
-  cabal: { about: "a cabal's lead chat (#2090): Build 7's 18 members mid-build, a blocking ask pinned over the composer, its ledger panel", seed: (c) => scene(c, 'mid') },
-  'cabal-formed': { about: "a cabal's board page just formed (#2090): a roster of 18, nobody started yet", seed: (c) => scene(c, 'formed') },
+  cabal: { about: "a cabal's lead chat (#2090): Build 7's 20 members mid-build, a blocking ask pinned over the composer, its ledger panel", seed: (c) => scene(c, 'mid') },
+  'cabal-formed': { about: "a cabal's board page just formed (#2090): a roster of 20, nobody started yet", seed: (c) => scene(c, 'formed') },
   'cabal-red': { about: "a cabal's lead chat with the red-run bar and its fixer on the board (#2090)", seed: (c) => scene(c, 'red') },
   'cabal-card': { about: "a cabal lead's forming card (#2185): a 6-row roster drawn as a list", seed: formingCard },
 };

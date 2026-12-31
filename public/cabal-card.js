@@ -19,7 +19,7 @@ export const plainTitle = (/** @type {string} */ title) => title.replace(/^\s*(?
 function liveMember(m, t) {
   // An open blocking question isn't "stuck" while the turn works: blue with a question dot, red only once it has stopped to wait (Cara, 2026-11-28: "Blue, plus a question dot").
   if (t && m.state === 'blocked') return t.status === 'running' ? { state: 'running', word: 'building, with a question open with the Overseer', ask: true } : { state: 'blocked', word: "waiting on the Overseer's answer" };
-  if (t && (m.state === 'idle' || m.state === 'shipping' || m.state === 'shipped') && t.status === 'running') return { state: 'running', word: 'building' };
+  if (t && (m.state === 'idle' || m.state === 'shipping' || m.state === 'shipped' || m.state === 'done') && t.status === 'running') return { state: 'running', word: 'building' };
   if (t && m.state === 'running' && t.status !== 'running') return { state: 'idle', word: 'open' };
   return m;
 }
@@ -54,7 +54,7 @@ export function cabalCard(c, { rows, mine, tickets, build, preview, row, badge, 
   // Open also lists the members dismissed since, under the not-started ones (Cara, 2026-11-27: "below the not started minions,
   // you also see the dismissed minions from that build"): finished or closed, and no longer open. Read from every minion
   // the page holds, not the rows a filter left: a merged member the filter hides is still open, not dismissed.
-  const gone = c.members.filter((m) => m.id != null && !m.scheme && m.id !== c.lead && ['merged', 'shipped', 'closed'].includes(m.state) && (tickets.get(m.id)?.status ?? 'closed') === 'closed');
+  const gone = c.members.filter((m) => m.id != null && !m.scheme && m.id !== c.lead && ['merged', 'shipped', 'done', 'closed'].includes(m.state) && (tickets.get(m.id)?.status ?? 'closed') === 'closed');
   const project = leadTicket?.project_id;
   const started = c.members.some((m) => m.state !== 'roster');
   const toggle = () => {
@@ -131,7 +131,7 @@ export function cabalCard(c, { rows, mine, tickets, build, preview, row, badge, 
           (open ? unstarted : []).map((m) => h('p', { class: `cabal-planned${fresh ? ' opening' : ''}`, title: 'Planned: not started yet' }, [m.label, m.title].filter(Boolean).join(' '), h('span', { class: 'muted' }, m.scheme ? ` ${m.scheme}${m.number ? ` #${m.number}` : ''} · ${m.word}` : ' not started'))),
           (open ? gone : []).map((m) => {
             const name = h('span', {}, [m.number != null ? `#${m.number}` : '', m.label, m.title].filter(Boolean).join(' '));
-            const word = h('span', { class: 'muted' }, m.state === 'closed' ? 'dismissed' : m.word);
+            const word = h('span', { class: 'muted' }, m.word);
             const cls = `cabal-gone${fresh ? ' opening' : ''}`;
             return project != null ? h('a', { class: cls, href: threadHref({ id: /** @type {number} */ (m.id), project_id: project, number: m.number, kind: 'ticket' }), title: 'Dismissed: open its chat' }, name, word) : h('p', { class: cls }, name, word);
           }),

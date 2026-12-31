@@ -16,7 +16,7 @@ import { pacific } from './schedules.ts';
 import { tierLabel } from '../public/model-table.js';
 import { parseShipNote, type Risk } from './ship-risk.ts';
 
-export type MemberState = 'roster' | 'sealed' | 'running' | 'idle' | 'shipping' | 'blocked' | 'merged' | 'shipped' | 'closed';
+export type MemberState = 'roster' | 'sealed' | 'running' | 'idle' | 'shipping' | 'blocked' | 'merged' | 'shipped' | 'done' | 'closed';
 /** The word people read for each state. */
 export const STATE_WORD: Record<MemberState, string> = {
   roster: 'not started',
@@ -27,11 +27,16 @@ export const STATE_WORD: Record<MemberState, string> = {
   blocked: 'blocked',
   merged: 'merged',
   shipped: 'shipped',
+  done: 'done',
   closed: 'dismissed',
 };
 /** Open ones first, the blocked on top (the picked ledger's order). */
-const ORDER: Record<MemberState, number> = { blocked: 0, running: 1, shipping: 2, idle: 3, sealed: 4, roster: 5, merged: 6, shipped: 7, closed: 8 };
-const DONE = new Set<MemberState>(['merged', 'shipped', 'closed']);
+const ORDER: Record<MemberState, number> = { blocked: 0, running: 1, shipping: 2, idle: 3, sealed: 4, roster: 5, merged: 6, shipped: 7, done: 8, closed: 9 };
+const DONE = new Set<MemberState>(['merged', 'shipped', 'done', 'closed']);
+/** Finished work, which the bar fills green and the count counts: a member closed as done with nothing to ship too (#3193). */
+const FINISHED = new Set<MemberState>(['merged', 'shipped', 'done']);
+/** What a Plot calls its finished members: without a branch, some ship nothing. */
+export const doneWord = (b: Pick<Board, 'kind'>) => (b.kind === 'build' ? 'merged' : 'done');
 /** At work: what a cabal's width counts (#2091). */
 const AT_WORK = new Set<MemberState>(['running', 'idle', 'shipping', 'blocked']);
 
@@ -90,6 +95,7 @@ export interface Board {
   asks: BoardAsk[];
   log: CabalLogLine[];
   red: { text: string; at: number } | null;
+  /** `merged`: every finished member, however it finished (FINISHED). */
   counts: { members: number; started: number; merged: number; open: number; working: number; running: number; spend: number };
   /** How many members may be at work at once (#2091). */
   width: number;
@@ -152,7 +158,8 @@ export async function readBoard(store: Store, leadId: number, deps: BoardDeps): 
     const scheme = where === lead.project_id ? null : (store.getProject(where)?.name ?? `scheme ${where}`);
     // A Plot's branch that shipped to main is deleted: its members' merges can't be read from git, but their own Merged notes still say so (#2327).
     const branchGone = !scheme && lead.build != null && !!repoDir && !ref;
-    const state = await stateOf(t, ship?.kind ?? null, scheme ? null : ref, repoDir, asks, deps, branchGone);
+    const closedAs = t?.status === 'closed' ? store.props.forTarget('minion', t.id).closedAs : undefined;
+    const state = await stateOf(t, ship?.kind ?? null, scheme ? null : ref, repoDir, asks, deps, branchGone, closedAs === 'done');
     members.push({
       row: r.id,
       label: r.label,
@@ -164,7 +171,8 @@ export async function readBoard(store: Store, leadId: number, deps: BoardDeps): 
       lane: r.lane,
       role: r.role,
       state,
-      word: state === 'idle' && t?.state && t.state !== 'parked' ? t.state : state === 'roster' && r.asked_at != null ? `asked ${scheme}` : state === 'roster' && r.next_at != null ? 'next up' : state === 'roster' && r.approved_at != null ? 'approved' : STATE_WORD[state],
+      word:
+        state === 'idle' && t?.state && t.state !== 'parked' ? t.state : state === 'roster' && r.asked_at != null ? `asked ${scheme}` : state === 'roster' && r.next_at != null ? 'next up' : state === 'roster' && r.approved_at != null ? 'approved' : state === 'closed' && closedAs ? String(closedAs) : STATE_WORD[state],
       plan: t ? '' : [r.handoff, r.model && tierLabel(r.model, r.effort), r.cost != null && money(r.cost), r.approved_at != null && `approved by ${r.approved_by}`].filter(Boolean).join(' · '),
       after: (t && afterOf(store, t)) || r.after || null,
       note: r.note,
@@ -192,7 +200,7 @@ export async function readBoard(store: Store, leadId: number, deps: BoardDeps): 
     counts: {
       members: members.length,
       started: members.filter((m) => m.state !== 'roster').length,
-      merged: members.filter((m) => m.state === 'merged' || m.state === 'shipped').length,
+      merged: members.filter((m) => FINISHED.has(m.state)).length,
       open: members.filter((m) => !DONE.has(m.state)).length,
       working: members.filter((m) => AT_WORK.has(m.state)).length,
       running: members.filter((m) => m.state === 'running').length,
@@ -201,7 +209,7 @@ export async function readBoard(store: Store, leadId: number, deps: BoardDeps): 
   };
 }
 
-async function stateOf(t: Ticket | undefined, ship: 'shipped' | 'merged' | null, ref: string | null, repoDir: string | null, asks: CabalAsk[], deps: BoardDeps, branchGone = false): Promise<MemberState> {
+async function stateOf(t: Ticket | undefined, ship: 'shipped' | 'merged' | null, ref: string | null, repoDir: string | null, asks: CabalAsk[], deps: BoardDeps, branchGone = false, closedDone = false): Promise<MemberState> {
   if (!t) return 'roster';
   const merged = !!(ref && repoDir && (await mergedInto(repoDir, t, ref)));
   const open = t.status !== 'closed';
@@ -209,7 +217,7 @@ async function stateOf(t: Ticket | undefined, ship: 'shipped' | 'merged' | null,
   const live = open && asks.some((a) => a.ticket_id === t.id && a.blocking) ? 'blocked' : open && t.status === 'running' ? 'running' : open && deps.parked(t) ? 'sealed' : null;
   if (merged && !live) return 'merged';
   if (!live && (ship === 'shipped' || (branchGone && ship === 'merged'))) return 'shipped';
-  if (t.status === 'closed') return 'closed';
+  if (t.status === 'closed') return closedDone ? 'done' : 'closed';
   if (live) return live;
   if (deps.shipping?.(t.id)) return 'shipping';
   return 'idle';
@@ -303,7 +311,7 @@ export function timelineText(store: Store, seen: Board): string {
 export function boardText(b: Board, me: Pick<TicketFields, 'number' | 'project_id'> | null = null): string {
   const c = b.counts;
   const out = [
-    `${/^Plot \d/.test(b.name) ? b.name : `${b.name} Plot`} (${b.kind === 'build' ? `build/${b.build}` : 'goal, no branch'}) · ${overseerOf(b)} #${b.lead.number} · ${c.members} on the roster, ${c.started} started · ${c.merged} ${b.kind === 'build' ? 'merged' : 'shipped'} · ${c.open} open · ${c.working} at work, up to ${b.width} at once · ${c.running} building · ${money(c.spend)} spent`,
+    `${/^Plot \d/.test(b.name) ? b.name : `${b.name} Plot`} (${b.kind === 'build' ? `build/${b.build}` : 'goal, no branch'}) · ${overseerOf(b)} #${b.lead.number} · ${c.members} on the roster, ${c.started} started · ${c.merged} ${doneWord(b)} · ${c.open} open · ${c.working} at work, up to ${b.width} at once · ${c.running} building · ${money(c.spend)} spent`,
   ];
   if (b.red) out.push(`RED (${pacificClock(b.red.at)}): ${b.red.text}`);
   const open = openAsks(b);

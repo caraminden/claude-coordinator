@@ -86,7 +86,7 @@ details.orders-group[open] > summary::after { content: '▾'; }
 .cabal-name .num { color: var(--muted); font-size: 0.8rem; }
 /* The meter is the board's (project.css), a little taller so a segment is easier to point at. */
 .sidebar .cabal-card .cabal-meter { order: 0; flex: none; margin: 0; height: 8px; }
-.sidebar .cabal-card .cabal-meter i:is([data-s="roster"], [data-s="sealed"], [data-s="closed"]) { background: color-mix(in srgb, var(--muted) 35%, var(--panel)); }
+.sidebar .cabal-card .cabal-meter i:is([data-s="roster"], [data-s="sealed"]) { background: color-mix(in srgb, var(--muted) 35%, var(--panel)); }
 .cabal-foot { display: flex; flex-wrap: wrap; gap: 0 var(--space-2); font-size: 0.75rem; color: var(--muted); }
 .cabal-asks { color: var(--error); }
 .cabal-build { margin: 0; padding: 0 var(--space-2) var(--space-2); font-size: 0.75rem; color: var(--muted); }

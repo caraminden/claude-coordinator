@@ -1051,12 +1051,12 @@ test("a container turn's claude that starts just after the stop is still signall
     await until('the stop to write its exit.json, which ends the turn at its next poll', () => existsSync(join(turnDir, 'exit.json')));
     await until("existsSync(join(turnDir, 'pid.json'))", () => existsSync(join(turnDir, 'pid.json')));
     const before = jsonLines(calls).length;
-    (r as any).poll(id);
+    (r as any).following.poll(id);
     assert.equal(r.isRunning(id), true, 'its claude runs, so the turn is not cut loose');
     await until('jsonLines(calls).length > before', () => jsonLines(calls).length > before);
     assert.match(jsonLines(calls)[before].join(' '), /^exec citadel-claude-test-2 sh -c kill -INT/); // SIGINT first, so claude records its result (AG-04)
-    await until('{ (r as any).poll(id); return !r.isRunning(id); }', () => {
-      (r as any).poll(id);
+    await until('{ (r as any).following.poll(id); return !r.isRunning(id); }', () => {
+      (r as any).following.poll(id);
       return !r.isRunning(id);
     });
     assert.equal(status(id), 'idle');

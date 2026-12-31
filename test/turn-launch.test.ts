@@ -433,7 +433,7 @@ test('a pooled turn gets its Citadel tools: the wrapper starts its pool and Clau
           if (spec.pool) pool = readPool(spec.pool.dir);
           seen = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : null;
         } finally {
-          live.timer = setInterval(() => (runner as any).poll(id), runner.pollMs).unref();
+          live.timer = setInterval(() => (runner as any).following.poll(id), runner.pollMs).unref();
         }
       },
     });

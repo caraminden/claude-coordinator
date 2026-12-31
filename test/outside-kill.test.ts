@@ -92,8 +92,8 @@ test('a claude that exits while a poll is between its exit and liveness checks s
   // Under load: the poll finds no exit.json, then the wrapper writes it and exits before the poll's
   // every-20th liveness check, which then took the turn for one killed without a record (idle).
   const r = runner as any;
-  const readStream = r.readStream;
-  r.readStream = function (this: unknown, id: number, live: { dir: string; ticks: number }, toEnd: boolean) {
+  const readStream = r.following.readStream;
+  r.following.readStream = function (this: unknown, id: number, live: { dir: string; ticks: number }, toEnd: boolean) {
     if (!toEnd && !existsSync(join(live.dir, 'exit.json'))) {
       const sleeper = new Int32Array(new SharedArrayBuffer(4));
       for (let i = 0; i < 250 && wrapperAlive(live.dir) !== false; i++) Atomics.wait(sleeper, 0, 0, 20);
@@ -106,7 +106,7 @@ test('a claude that exits while a poll is between its exit and liveness checks s
     assert.equal(ticket.status, 'error');
     assert.match(errors[0] ?? '', /^Killed by SIGTERM \(exit 143\) from outside Citadel\./);
   } finally {
-    r.readStream = readStream;
+    r.following.readStream = readStream;
   }
 });
 

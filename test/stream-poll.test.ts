@@ -51,7 +51,7 @@ function setup() {
   };
   /** One tick, to its end: a poll waits on the disk off the thread. */
   const tick = (id: number): Promise<void> => {
-    r.poll(id);
+    r.following.poll(id);
     return r.turns.get(id)?.polling ?? Promise.resolve();
   };
   const live = (id: number) => r.turns.get(id);

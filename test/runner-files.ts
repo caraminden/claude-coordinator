@@ -12,6 +12,7 @@ export const RUNNER_FILES = [
   'src/stream-events.ts',
   'src/closing.ts',
   'src/turn-events.ts',
+  'src/turn-follow.ts',
   'src/launch-build.ts',
   'src/turn-refs.ts',
   'src/turn-progress.ts',

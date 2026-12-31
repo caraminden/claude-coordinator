@@ -217,8 +217,8 @@
   "Runner.noteStrays": ["boot",3,"Runner.recover at startup"],
   "Runner.recover": ["boot",4,"runner.recover() at startup, server.ts:488"],
   "Runner.reattach": ["boot",1,"Runner.recover re-attach at startup"],
-  "Runner.spawnWrapper": ["rare",1,"writeFileSync only if the wrapper spawn errors; turn start path"],
-  "Runner.readStreamAtBoot": ["boot",3,"Runner.reattach at startup, for a turn found ended; the poll reads off the thread (#2134)"]
+  "TurnFollow.spawnWrapper": ["rare",1,"writeFileSync only if the wrapper spawn errors; turn start path"],
+  "TurnFollow.readStreamAtBoot": ["boot",3,"Runner.reattach at startup, for a turn found ended; the poll reads off the thread (#2134)"]
  },
  "src/running-turn.ts": {
   "pids": ["rare",1,"the \"still going?\" chip (ChildTurn.look); the stop and the poll read pid.json off the thread (pidsOff, #2134)"],

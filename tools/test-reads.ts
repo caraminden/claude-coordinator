@@ -153,6 +153,10 @@ if (import.meta.main) {
     const missing = everyTest().length - parts.length;
     // Half a record would quietly unpick the other half's tests, so the last whole one stays.
     if (missing > everyTest().length / 50) throw new Error(`${missing} test files have no record`);
+    // The same for a recorder that ran but saw nothing: a few tests are always red under coverage, never one in twenty.
+    const blind = parts.filter((r) => !r.ok || !Object.keys(r.all).length).length;
+    if (blind > parts.length / 20) throw new Error(`${blind} of ${parts.length} test files failed or ran nothing while recorded`);
+    if (!parts.some((r) => r.own.length)) throw new Error('no test read a file, so tools/test-reads-hook.cjs is not noting them');
     const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
     writeFileSync(out, gzipSync(JSON.stringify(merge(parts, sha, Date.now()))));
     process.exit(0);

@@ -64,8 +64,8 @@ if [ -n "$affected" ]; then
   done <<<"$alist"
   # And the tests that really reach what changed (tools/reach.ts, #3209), from the nightly record: a minion's own run only, not
   # land.sh's (CITADEL_TEST_FILES=0) or CI's, which pick by the map. No record, or a failed read, costs a line, never the run.
-  if [ -z "$wide" ] && [ -f "$root/tools/reach.ts" ] && [ "${CITADEL_TEST_FILES:-4}" != 0 ] && [ -z "${RUNNER_TEMP:-}${GITHUB_ACTIONS:-}" ]; then
-    rlist=$("$root/tools/citadel-node" "$root/tools/reach.ts" --root "$root" --base "$base" 2>&1) || rlist=$'note\t'"tools/reach.ts failed, so the pick goes by the map and names alone: $(tail -n 1 <<<"$rlist")"
+  if [ -f "$root/tools/reach.ts" ] && [ "${CITADEL_TEST_FILES:-4}" != 0 ] && [ -z "${RUNNER_TEMP:-}${GITHUB_ACTIONS:-}" ]; then
+    rlist=$("$root/tools/citadel-node" "$root/tools/reach.ts" --root "$root" --base "$base" 2>&1) || rlist=$'note\t'"tools/reach.ts failed, so the pick goes by the map and names alone: $(grep -m 1 Error <<<"$rlist")"
     always=" $(tr '\n' ' ' <"${CITADEL_TEST_ALWAYS:-$root/tools/always-tests.txt}") "
     while IFS=$'\t' read -r kind a b; do
       case $kind in

@@ -1,5 +1,5 @@
 # What each test file really reaches (#3209): tools/test-reads.ts runs every one under V8's coverage and notes what it
-# reads, for the quick test pick (tools/affected.ts). It judges nothing: a red test is recorded as far as it got.
+# reads, for the quick test pick (tools/reach.ts). It judges nothing: a red test is recorded as far as it got.
 name: test reads
 on:
   schedule:
@@ -60,4 +60,8 @@ jobs:
           pattern: reach-*
           path: ${{ runner.temp }}/reach
       - run: node tools/test-reads.ts merge "$RUNNER_TEMP/test-reads.json.gz" "$RUNNER_TEMP"/reach/*/reach.jsonl
-      - run: tools/ci-upload.sh --kind build "$RUNNER_TEMP/test-reads.json.gz"
+      # Only main's record is the one tools/reach.ts reads: a trial's goes under a name and target of its own.
+      - if: github.ref == 'refs/heads/main'
+        run: tools/ci-upload.sh --kind build "$RUNNER_TEMP/test-reads.json.gz"
+      - if: github.ref != 'refs/heads/main'
+        run: tools/ci-upload.sh --kind build --target trial --name test-reads-trial.json.gz "$RUNNER_TEMP/test-reads.json.gz"

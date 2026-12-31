@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import { after, test } from 'node:test';
+import { gzipSync } from 'node:zlib';
 import { git, makeRepo } from './git.ts';
 import { procsUnder, tempRoot, until } from './helpers.ts';
 import { scriptEnv } from './script-env.ts';
@@ -224,6 +225,42 @@ test('files named by hand: one line names the tests the wide pick adds for the c
     assert.equal(r.code, 0, r.out);
     assert.doesNotMatch(r.out, /^skipped:/m, "land.sh's own runs (CITADEL_TEST_FILES=0) and CI leave it out");
   }
+});
+
+// #3209: --affected also runs the tests a record says reach the change (tools/reach.ts), once each, in a minion's own run.
+test('--affected adds the tests the record says reach the change, and a bad record costs a line, not the run', async () => {
+  const dir = makeRepo(join(tmp, 'reach-repo'));
+  for (const f of ['citadel-node', 'citadel-node.cjs', 'citadel-test-reporter.ts', 'affected.ts', 'reach.ts']) cpSync(join(repo, 'tools', f), join(dir, 'tools', f));
+  for (const f of ['leak-guard.ts', 'leak-file.ts']) cpSync(join(repo, 'test', f), join(dir, 'test', f));
+  writeFileSync(join(dir, 'tools', 'affected-map.txt'), '@tests test/*.test.ts\n@pinned test/thing.test.ts\nsrc/**: test/thing.test.ts\n');
+  for (const t of ['thing', 'reads', 'listed']) writeFileSync(join(dir, 'test', `${t}.test.ts`), "import { test } from 'node:test';\ntest('ok', () => {});\n");
+  mkdirSync(join(dir, 'src'), { recursive: true });
+  writeFileSync(join(dir, 'src', 'thing.ts'), 'export const x = 1;\n');
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-qm', 'tools');
+  const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
+  writeFileSync(join(dir, 'src', 'thing.ts'), 'export const x = 2;\n');
+  const reads = join(tmp, 'reads.json.gz');
+  writeFileSync(reads, gzipSync(JSON.stringify({ sha, at: Date.now(), tests: ['test/thing.test.ts', 'test/reads.test.ts', 'test/listed.test.ts'], secs: [1, 1, 1], files: { 'src/thing.ts': { read: [0, 1, 2], child: [], fns: [] } } })));
+  const always = join(tmp, 'reach-always.txt');
+  writeFileSync(always, 'test/listed.test.ts\n');
+  const env = { CITADEL_TEST_FILES: '4', CITADEL_HEAVY_HELD: '1', RUNNER_TEMP: undefined, GITHUB_ACTIONS: undefined, CITADEL_TEST_READS: reads };
+  const go = (more: Record<string, string | undefined> = {}, ...args: string[]) => run(['--affected', ...args, '--base', 'HEAD'], always, { ...env, ...more }, dir);
+  const named = (out: string) => [...out.matchAll(/^citadel-test: affected: (test\/\S+)/gm)].map((m) => m[1]);
+  let r = await go();
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(named(r.out), ['test/thing.test.ts', 'test/reads.test.ts'], `the map's and the list's own are not added again: ${r.out}`);
+  assert.match(r.out, /✔ 3 passed/);
+  r = await go({}, '--wide');
+  assert.ok(named(r.out).includes('test/reads.test.ts'), `--wide leaves out nothing the quick pick runs: ${r.out}`);
+  for (const theirs of [{ CITADEL_TEST_FILES: '0' }, { GITHUB_ACTIONS: 'true' }]) {
+    r = await go(theirs);
+    assert.deepEqual(named(r.out), ['test/thing.test.ts'], `land.sh's and CI's runs pick by the map: ${r.out}`);
+  }
+  r = await go({ CITADEL_TEST_READS: join(tmp, 'gone.json.gz') });
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^citadel-test: affected: tools\/reach\.ts failed, .*ENOENT/m);
+  assert.deepEqual(named(r.out), ['test/thing.test.ts']);
 });
 
 test('workers follow the memory room: a short room says so and runs fewer files at once (#1340)', async () => {

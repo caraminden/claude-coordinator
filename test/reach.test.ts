@@ -8,7 +8,7 @@ import { affected, parseMap } from '../tools/affected.ts';
 import { back, changesOf, hunks, reach, type Change, type Reads } from '../tools/reach.ts';
 import { merge, type Reach } from '../tools/test-reads.ts';
 import { scriptEnv } from './script-env.ts';
-import { tempRoot } from './helpers.ts';
+import { jsonLines, tempRoot } from './helpers.ts';
 
 // tools/reach.ts (#3209): citadel-test's picks from what each test really runs and reads, as the nightly record has it.
 const repo = join(import.meta.dirname, '..');
@@ -110,6 +110,18 @@ test('recorded and picked for real: a run function, a text read, an untracked fi
   const out = scratch.path('reads.json.gz');
   node({}, 'tools/test-reads.ts', 'record', parts, '0/1');
   node({}, 'tools/test-reads.ts', 'merge', out, parts);
+  // A recorder that broke is refused, so the last good record stays.
+  const lines: Record<string, unknown>[] = jsonLines(parts);
+  const refused = (change: Record<string, unknown>) => {
+    const bad = scratch.path('bad.jsonl');
+    writeFileSync(bad, lines.map((l) => JSON.stringify({ ...l, ...change })).join('\n'));
+    const r = spawnSync(process.execPath, ['tools/test-reads.ts', 'merge', scratch.path('bad.json.gz'), bad], { cwd: root, encoding: 'utf8', env });
+    assert.equal(r.status, 1, r.stdout);
+    return r.stderr;
+  };
+  assert.match(refused({ ok: false }), /failed or ran nothing while recorded/);
+  assert.match(refused({ all: {}, fn: {} }), /failed or ran nothing while recorded/);
+  assert.match(refused({ own: [] }), /no test read a file/);
   git('checkout', '-qb', 'work');
   const pick = (more = { CITADEL_TEST_READS: out } as Record<string, string>) =>
     node(more, 'tools/reach.ts', '--root', root)

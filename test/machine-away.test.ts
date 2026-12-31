@@ -248,7 +248,7 @@ test('a machine being removed goes once its copies are cleared or kept, or after
     jobs: { drop() {} },
     runner: { turnLine: { forget() {} } },
     ciLoad: { forget() {} },
-    machines: { disconnect() {}, list: () => [] },
+    machines: { disconnect() {}, list: () => [], links: { forget() {} } },
     broadcast() {},
   } as never;
   const real = Date.now;

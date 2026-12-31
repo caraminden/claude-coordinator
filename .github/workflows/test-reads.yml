@@ -2,10 +2,14 @@
 # reads, for the quick test pick (tools/affected.ts). It judges nothing: a red test is recorded as far as it got.
 name: test reads
 on:
+  schedule:
+    - cron: '30 11 * * *' # two hours before tests.yml's daily run, when hardly anything ships
+  workflow_dispatch:
   push:
-    branches: ['test-reads/**']
+    branches: ['test-reads/**'] # a change to the recorder, tried from its own branch
 permissions:
   contents: read
+  id-token: write # tools/ci-upload.sh's run token
 concurrency:
   group: test-reads
 jobs:
@@ -40,3 +44,20 @@ jobs:
           name: reach-${{ matrix.part }}
           path: ${{ runner.temp }}/reach.jsonl
           retention-days: 1
+
+  # GitHub's runners can't reach Citadel's CI store (citadel:ci-store), so a small job on the desktop packs and sends it.
+  keep:
+    needs: record
+    runs-on: ["self-hosted", "citadel-ci-linux", "citadel-ci-linux-side"]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: reach-*
+          path: ${{ runner.temp }}/reach
+      - run: node tools/test-reads.ts merge "$RUNNER_TEMP/test-reads.json.gz" "$RUNNER_TEMP"/reach/*/reach.jsonl
+      - run: tools/ci-upload.sh --kind build "$RUNNER_TEMP/test-reads.json.gz"

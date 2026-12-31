@@ -1,0 +1,1248 @@
+[
+ {
+  "ship": 3059,
+  "test": "test/coordinator-access.test.ts",
+  "secs": 0.7,
+  "change": {
+   "path": "src/turn-launch.ts",
+   "added": false,
+   "lines": [
+    [
+     753,
+     0
+    ]
+   ],
+   "newImport": false
+  },
+  "files": {
+   "src/turn-launch.ts": {
+    "read": {
+     "me": false,
+     "n": 14
+    },
+    "fns": [
+     [
+      1,
+      1311,
+      429
+     ],
+     [
+      694,
+      762,
+      {
+       "me": true,
+       "n": 40
+      }
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "ship": 3073,
+  "test": "test/github-link.test.ts",
+  "secs": 13.4,
+  "change": {
+   "path": "src/runner.ts",
+   "added": false,
+   "lines": [
+    [
+     2850,
+     1
+    ]
+   ],
+   "newImport": false
+  },
+  "files": {
+   "src/runner.ts": {
+    "read": {
+     "me": false,
+     "n": 16
+    },
+    "fns": [
+     [
+      1,
+      4166,
+      302
+     ],
+     [
+      367,
+      4156,
+      266
+     ],
+     [
+      2849,
+      2854,
+      {
+       "me": true,
+       "n": 10
+      }
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "ship": 3082,
+  "test": "test/worker-tla.test.ts",
+  "secs": 13.4,
+  "change": {
+   "path": "server.ts",
+   "added": false,
+   "lines": [
+    [
+     57,
+     1
+    ]
+   ],
+   "newImport": true
+  },
+  "files": {
+   "server.ts": {
+    "read": {
+     "me": false,
+     "n": 12
+    },
+    "fns": [
+     [
+      1,
+      4155,
+      {
+       "me": true,
+       "n": 195
+      }
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "ship": 3084,
+  "test": "test/chat-in-sight-browser.test.ts",
+  "secs": 39.8,
+  "change": {
+   "path": "public/core.js",
+   "added": false,
+   "lines": [
+    [
+     535,
+     1
+    ]
+   ],
+   "newImport": true
+  },
+  "files": {
+   "public/core.js": {
+    "read": {
+     "me": false,
+     "n": 12
+    },
+    "fns": [
+     [
+      1,
+      1575,
+      {
+       "me": true,
+       "n": 67
+      }
+     ],
+     [
+      420,
+      537,
+      {
+       "me": true,
+       "n": 39
+      }
+     ],
+     [
+      528,
+      536,
+      {
+       "me": true,
+       "n": 2
+      }
+     ],
+     [
+      420,
+      539,
+      {
+       "me": false,
+       "n": 24
+      }
+     ],
+     [
+      529,
+      539,
+      {
+       "me": false,
+       "n": 9
+      }
+     ],
+     [
+      535,
+      535,
+      {
+       "me": false,
+       "n": 0
+      }
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "ship": 3084,
+  "test": "test/question-gallery-browser.test.ts",
+  "secs": 6.6,
+  "change": {
+   "path": "public/cards.js",
+   "added": false,
+   "lines": [
+    [
+     915,
+     1
+    ]
+   ],
+   "newImport": false
+  },
+  "files": {
+   "public/cards.js": {
+    "read": {
+     "me": false,
+     "n": 12
+    },
+    "fns": [
+     [
+      1,
+      1451,
+      {
+       "me": true,
+       "n": 67
+      }
+     ],
+     [
+      817,
+      1245,
+      {
+       "me": true,
+       "n": 12
+      }
+     ],
+     [
+      916,
+      1004,
+      {
+       "me": true,
+       "n": 5
+      }
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "ship": 3092,
+  "test": "test/schedules-api.test.ts",
+  "secs": 8.5,
+  "change": {
+   "path": "src/minion-queue.ts",
+   "added": false,
+   "lines": [
+    [
+     119,
+     1
+    ],
+    [
+     120,
+     1
+    ],
+    [
+     121,
+     1
+    ],
+    [
+     122,
+     1
+    ],
+    [
+     123,
+     1
+    ],
+    [
+     124,
+     1
+    ],
+    [
+     125,
+     1
+    ],
+    [
+     126,
+     1
+    ],
+    [
+     127,
+     1
+    ],
+    [
+     128,
+     1
+    ],
+    [
+     129,
+     1
+    ]
+   ],
+   "newImport": false
+  },
+  "files": {
+   "src/minion-queue.ts": {
+    "read": {
+     "me": false,
+     "n": 15
+    },
+    "fns": [
+     [
+      1,
+      498,
+      304
+     ],
+     [
+      119,
+      121,
+      212
+     ],
+     [
+      124,
+      127,
+      {
+       "me": true,
+       "n": 157
+      }
+     ],
+     [
+      130,
+      133,
+      {
+       "me": false,
+       "n": 10
+      }
+     ],
+     [
+      126,
+      126,
+      {
+       "me": true,
+       "n": 7
+      }
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "ship": 3180,
+  "test": "test/schedules-api.test.ts",
+  "secs": 8.5,
+  "change": {
+   "path": "src/schedules.ts",
+   "added": false,
+   "lines": [
+    [
+     856,
+     1
+    ],
+    [
+     857,
+     1
+    ],
+    [
+     858,
+     1
+    ],
+    [
+     859,
+     1
+    ],
+    [
+     860,
+     1
+    ]
+   ],
+   "newImport": false
+  },
+  "files": {
+   "src/schedules.ts": {
+    "read": {
+     "me": false,
+     "n": 10
+    },
+    "fns": [
+     [
+      1,
+      1108,
+      605
+     ],
+     [
+      85,
+      85,
+      {
+       "me": true,
+       "n": 18
+      }
+     ],
+     [
+      165,
+      184,
+      {
+       "me": true,
+       "n": 186
+      }
+     ],
+     [
+      186,
+      191,
+      {
+       "me": true,
+       "n": 186
+      }
+     ],
+     [
+      194,
+      233,
+      {
+       "me": true,
+       "n": 186
+      }
+     ],
+     [
+      236,
+      236,
+      {
+       "me": true,
+       "n": 15
+      }
+     ],
+     [
+      238,
+      238,
+      {
+       "me": true,
+       "n": 5
+      }
+     ],
+     [
+      241,
+      268,
+      {
+       "me": true,
+       "n": 18
+      }
+     ],
+     [
+      271,
+      273,
+      {
+       "me": true,
+       "n": 2
+      }
+     ],
+     [
+      305,
+      307,
+      {
+       "me": true,
+       "n": 7
+      }
+     ],
+     [
+      349,
+      370,
+      {
+       "me": true,
+       "n": 175
+      }
+     ],
+     [
+      381,
+      389,
+      {
+       "me": true,
+       "n": 177
+      }
+     ],
+     [
+      392,
+      396,
+      {
+       "me": true,
+       "n": 18
+      }
+     ],
+     [
+      399,
+      402,
+      {
+       "me": true,
+       "n": 13
+      }
+     ],
+     [
+      422,
+      438,
+      {
+       "me": true,
+       "n": 175
+      }
+     ],
+     [
+      446,
+      449,
+      {
+       "me": true,
+       "n": 177
+      }
+     ],
+     [
+      478,
+      481,
+      {
+       "me": true,
+       "n": 186
+      }
+     ],
+     [
+      530,
+      532,
+      {
+       "me": true,
+       "n": 176
+      }
+     ],
+     [
+      534,
+      536,
+      {
+       "me": true,
+       "n": 186
+      }
+     ],
+     [
+      539,
+      548,
+      {
+       "me": true,
+       "n": 186
+      }
+     ],
+     [
+      550,
+      583,
+      {
+       "me": true,
+       "n": 186
+      }
+     ],
+     [
+      590,
+      631,
+      {
+       "me": true,
+       "n": 76
+      }
+     ],
+     [
+      682,
+      685,
+      {
+       "me": true,
+       "n": 76
+      }
+     ],
+     [
+      716,
+      719,
+      {
+       "me": true,
+       "n": 9
+      }
+     ],
+     [
+      783,
+      785,
+      {
+       "me": true,
+       "n": 3
+      }
+     ],
+     [
+      788,
+      790,
+      {
+       "me": true,
+       "n": 2
+      }
+     ],
+     [
+      798,
+      801,
+      {
+       "me": true,
+       "n": 44
+      }
+     ],
+     [
+      804,
+      807,
+      {
+       "me": true,
+       "n": 25
+      }
+     ],
+     [
+      826,
+      828,
+      {
+       "me": true,
+       "n": 10
+      }
+     ],
+     [
+      836,
+      838,
+      {
+       "me": true,
+       "n": 8
+      }
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "ship": 3106,
+  "test": "test/machine-signin-browser.test.ts",
+  "secs": 40.3,
+  "change": {
+   "path": "public/settings-machines.js",
+   "added": false,
+   "lines": [
+    [
+     125,
+     1
+    ],
+    [
+     126,
+     1
+    ],
+    [
+     127,
+     1
+    ],
+    [
+     128,
+     1
+    ],
+    [
+     129,
+     1
+    ]
+   ],
+   "newImport": true
+  },
+  "files": {
+   "public/settings-machines.js": {
+    "read": {
+     "me": false,
+     "n": 13
+    },
+    "fns": [
+     [
+      1,
+      866,
+      {
+       "me": true,
+       "n": 67
+      }
+     ],
+     [
+      59,
+      141,
+      {
+       "me": true,
+       "n": 8
+      }
+     ],
+     [
+      113,
+      139,
+      {
+       "me": true,
+       "n": 8
+      }
+     ],
+     [
+      128,
+      128,
+      {
+       "me": true,
+       "n": 1
+      }
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "ship": 3125,
+  "test": "test/settings-registry.test.ts",
+  "secs": 0.9,
+  "change": {
+   "path": "public/card-hold.js",
+   "added": true,
+   "lines": [],
+   "newImport": true
+  },
+  "files": {
+   "public/artifact-bridge.js": {
+    "read": {
+     "me": true,
+     "n": 14
+    },
+    "fns": []
+   },
+   "public/ai-use.js": {
+    "read": {
+     "me": true,
+     "n": 13
+    },
+    "fns": []
+   },
+   "public/annotate.js": {
+    "read": {
+     "me": true,
+     "n": 13
+    },
+    "fns": []
+   },
+   "public/app.js": {
+    "read": {
+     "me": true,
+     "n": 11
+    },
+    "fns": []
+   },
+   "public/approval-body.js": {
+    "read": {
+     "me": true,
+     "n": 13
+    },
+    "fns": []
+   },
+   "public/appswitch.js": {
+    "read": {
+     "me": true,
+     "n": 13
+    },
+    "fns": []
+   }
+  }
+ },
+ {
+  "ship": 3131,
+  "test": "test/off-thread-reads.test.ts",
+  "secs": 1.4,
+  "change": {
+   "path": "src/checkpoint.ts",
+   "added": false,
+   "lines": [
+    [
+     13,
+     1
+    ]
+   ],
+   "newImport": true
+  },
+  "files": {
+   "src/checkpoint.ts": {
+    "read": {
+     "me": false,
+     "n": 16
+    },
+    "fns": [
+     [
+      1,
+      96,
+      {
+       "me": false,
+       "n": 196
+      }
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "ship": 3142,
+  "test": "test/no-style-attribute.test.ts",
+  "secs": 0.1,
+  "change": {
+   "path": "public/base.js",
+   "added": false,
+   "lines": [
+    [
+     306,
+     1
+    ],
+    [
+     307,
+     1
+    ]
+   ],
+   "newImport": false
+  },
+  "files": {
+   "public/base.js": {
+    "read": {
+     "me": true,
+     "n": 11
+    },
+    "fns": [
+     [
+      1,
+      943,
+      {
+       "me": false,
+       "n": 82
+      }
+     ],
+     [
+      1,
+      941,
+      {
+       "me": false,
+       "n": 24
+      }
+     ],
+     [
+      307,
+      319,
+      {
+       "me": false,
+       "n": 16
+      }
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "ship": 3158,
+  "test": "test/chat-place-browser.test.ts",
+  "secs": 45.3,
+  "change": {
+   "path": "public/chat-place.js",
+   "added": false,
+   "lines": [
+    [
+     3,
+     1
+    ],
+    [
+     5,
+     1
+    ],
+    [
+     6,
+     1
+    ],
+    [
+     7,
+     1
+    ],
+    [
+     8,
+     1
+    ]
+   ],
+   "newImport": true
+  },
+  "files": {
+   "public/chat-place.js": {
+    "read": {
+     "me": false,
+     "n": 12
+    },
+    "fns": [
+     [
+      1,
+      157,
+      {
+       "me": true,
+       "n": 67
+      }
+     ],
+     [
+      10,
+      10,
+      {
+       "me": true,
+       "n": 27
+      }
+     ],
+     [
+      12,
+      12,
+      {
+       "me": true,
+       "n": 5
+      }
+     ],
+     [
+      17,
+      17,
+      {
+       "me": true,
+       "n": 26
+      }
+     ],
+     [
+      20,
+      26,
+      {
+       "me": true,
+       "n": 26
+      }
+     ],
+     [
+      29,
+      35,
+      {
+       "me": true,
+       "n": 4
+      }
+     ],
+     [
+      39,
+      56,
+      {
+       "me": true,
+       "n": 9
+      }
+     ],
+     [
+      66,
+      73,
+      {
+       "me": true,
+       "n": 32
+      }
+     ],
+     [
+      79,
+      89,
+      {
+       "me": true,
+       "n": 4
+      }
+     ],
+     [
+      92,
+      92,
+      {
+       "me": true,
+       "n": 67
+      }
+     ],
+     [
+      94,
+      94,
+      {
+       "me": true,
+       "n": 33
+      }
+     ],
+     [
+      98,
+      101,
+      {
+       "me": true,
+       "n": 4
+      }
+     ],
+     [
+      105,
+      105,
+      {
+       "me": true,
+       "n": 17
+      }
+     ],
+     [
+      106,
+      106,
+      {
+       "me": true,
+       "n": 63
+      }
+     ],
+     [
+      113,
+      118,
+      {
+       "me": true,
+       "n": 24
+      }
+     ],
+     [
+      119,
+      123,
+      {
+       "me": true,
+       "n": 57
+      }
+     ],
+     [
+      138,
+      144,
+      {
+       "me": true,
+       "n": 64
+      }
+     ],
+     [
+      147,
+      156,
+      {
+       "me": true,
+       "n": 36
+      }
+     ],
+     [
+      22,
+      22,
+      {
+       "me": true,
+       "n": 26
+      }
+     ],
+     [
+      82,
+      86,
+      {
+       "me": true,
+       "n": 2
+      }
+     ],
+     [
+      41,
+      43,
+      {
+       "me": true,
+       "n": 9
+      }
+     ],
+     [
+      46,
+      49,
+      {
+       "me": true,
+       "n": 7
+      }
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "ship": 3184,
+  "test": "test/frontmatter-strict.test.ts",
+  "secs": 0.1,
+  "change": {
+   "path": "kit/skills/briefing/SKILL.md",
+   "added": false,
+   "lines": [
+    [
+     201,
+     1
+    ],
+    [
+     202,
+     1
+    ]
+   ],
+   "newImport": false
+  },
+  "files": {
+   "kit/skills/briefing/SKILL.md": {
+    "read": {
+     "me": true,
+     "n": 9
+    },
+    "fns": []
+   }
+  }
+ },
+ {
+  "ship": 3196,
+  "test": "test/deploy.test.ts",
+  "secs": 72,
+  "change": {
+   "path": "public/cabal.js",
+   "added": false,
+   "lines": [
+    [
+     5,
+     1
+    ]
+   ],
+   "newImport": true
+  },
+  "files": {
+   "public/cabal.js": {
+    "read": {
+     "me": false,
+     "n": 13
+    },
+    "fns": [
+     [
+      1,
+      469,
+      {
+       "me": false,
+       "n": 70
+      }
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "ship": 3110,
+  "test": "test/off-thread-reads.test.ts",
+  "secs": 1.4,
+  "change": {
+   "path": "server.ts",
+   "added": false,
+   "lines": [
+    [
+     116,
+     1
+    ]
+   ],
+   "newImport": true
+  },
+  "files": {
+   "server.ts": {
+    "read": {
+     "me": false,
+     "n": 12
+    },
+    "fns": [
+     [
+      1,
+      4155,
+      {
+       "me": false,
+       "n": 195
+      }
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "ship": 3117,
+  "test": "test/ci-health.test.ts",
+  "secs": 10.1,
+  "change": {
+   "path": "src/ci-health.ts",
+   "added": false,
+   "lines": [
+    [
+     592,
+     1
+    ]
+   ],
+   "newImport": false
+  },
+  "files": {
+   "src/ci-health.ts": {
+    "read": {
+     "me": false,
+     "n": 15
+    },
+    "fns": [
+     [
+      1,
+      1651,
+      354
+     ],
+     [
+      290,
+      1227,
+      {
+       "me": true,
+       "n": 196
+      }
+     ],
+     [
+      573,
+      684,
+      {
+       "me": true,
+       "n": 1
+      }
+     ],
+     [
+      592,
+      592,
+      {
+       "me": true,
+       "n": 1
+      }
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "ship": 3117,
+  "test": "test/runner-fallback.test.ts",
+  "secs": 0.6,
+  "change": {
+   "path": "src/runner-pool.ts",
+   "added": false,
+   "lines": [
+    [
+     424,
+     0
+    ]
+   ],
+   "newImport": false
+  },
+  "files": {
+   "src/runner-pool.ts": {
+    "read": {
+     "me": false,
+     "n": 10
+    },
+    "fns": [
+     [
+      1,
+      1139,
+      605
+     ],
+     [
+      417,
+      438,
+      {
+       "me": true,
+       "n": 35
+      }
+     ]
+    ]
+   }
+  }
+ }
+]

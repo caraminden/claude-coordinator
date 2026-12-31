@@ -20,7 +20,7 @@
 # test/land-verdicts.test.ts ends with a guard that fails when a new tools/land/ function reads CI's log unbenched; it is pinned so a
 # ship-script change meets it before CI does (effort retro #2294: #2244 was refused at CI on it, a whole queue and CI cycle).
 # The last eight pin text or a route they import none of, and were first seen red on CI (#3056, ship lessons #3044).
-@pinned test/access-matrix.test.ts test/list-reads.test.ts test/boot-check.test.ts test/exit-with-parent.test.ts test/ci-leftovers.test.ts test/land-verdicts.test.ts test/pinned-mcp.test.ts test/turn-setup.test.ts test/launch-plan.test.ts test/chat-reopen-browser.test.ts test/show-parts.test.ts test/hand-built-parts.test.ts test/tool-rules-moved.test.ts test/plan-cards.test.ts test/dismiss-card.test.ts test/machine-notes-cards.test.ts test/question-images.test.ts test/release-key-cards.test.ts
+@pinned test/access-matrix.test.ts test/list-reads.test.ts test/boot-check.test.ts test/exit-with-parent.test.ts test/ci-leftovers.test.ts test/land-verdicts.test.ts test/pinned-mcp.test.ts test/turn-setup.test.ts test/launch-plan.test.ts test/chat-reopen-browser.test.ts test/show-parts.test.ts test/hand-built-parts.test.ts test/tool-rules-moved.test.ts test/plan-cards.test.ts test/dismiss-card.test.ts test/machine-notes-cards.test.ts test/question-images.test.ts test/release-key-cards.test.ts test/secrets.test.ts
 
 # The database: its schema, its secrets list, and the first-run commit budget.
 src/db.ts: test/db-setup.test.ts test/host-check.test.ts test/db-areas.test.ts
@@ -84,6 +84,8 @@ src/turn-spend.ts: test/list-reads.test.ts test/front.test.ts
 src/plan-usage.ts: test/list-reads.test.ts test/front.test.ts
 # view() and views() themselves (#2866); boot-check because the server calls them at boot.
 src/turn-view.ts: test/list-reads.test.ts test/front.test.ts test/boot-check.test.ts
+# Which message stays queued also decides whose secrets its turn gets (#3159: red only in the ship's CI).
+src/minion-queue.ts: test/secrets.test.ts
 src/runner.ts: test/pinned-mcp.test.ts test/turn-person-env.test.ts test/turn-asker.test.ts test/closed-cleanup.test.ts test/background-jobs.test.ts
 
 # The server boots from server.ts, src/ and public/ alone (tests and previews copy only those).

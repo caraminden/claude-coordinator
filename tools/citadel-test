@@ -14,7 +14,7 @@
 # Rebase onto main first: the picks and the repo-wide guards then match what the ship's CI will run.
 # --affected [--base <ref>] adds the files your change touched (#1112, narrowed by #1928): the test files you changed since
 # the base (default main, committed or not) and the ones named after a source file you changed (src/x.ts -> test/x.test.ts),
-# each printed with what picked it, plus the repo-wide list. The tests that merely use a changed file are CI's, and one line at
+# each printed with what picked it, plus the repo-wide list, plus the few tests that really run or read what you changed (tools/reach.ts, #3209). The tests that merely use a changed file are CI's, and one line at
 # the end names them, here or with files named by hand (#2532). You may name files too (they run as named, however many); with --affected none are needed.
 # --wide is the whole pick, as before #1928: every test tools/affected-map.txt maps your changed paths to and every test
 # that imports one (format: specs/affected-tests-map.md). The light check on CI's side runner and the ship's gate use it.
@@ -62,6 +62,18 @@ if [ -n "$affected" ]; then
       empty) say "affected: nothing has changed from $base" ;;
     esac
   done <<<"$alist"
+  # And the tests that really reach what changed (tools/reach.ts, #3209), from the nightly record: a minion's own run only, not
+  # land.sh's (CITADEL_TEST_FILES=0) or CI's, which pick by the map. No record, or a failed read, costs a line, never the run.
+  if [ -z "$wide" ] && [ -f "$root/tools/reach.ts" ] && [ "${CITADEL_TEST_FILES:-4}" != 0 ] && [ -z "${RUNNER_TEMP:-}${GITHUB_ACTIONS:-}" ]; then
+    rlist=$("$root/tools/citadel-node" "$root/tools/reach.ts" --root "$root" --base "$base" 2>&1) || rlist=$'note\t'"tools/reach.ts failed, so the pick goes by the map and names alone: $(tail -n 1 <<<"$rlist")"
+    always=" $(tr '\n' ' ' <"${CITADEL_TEST_ALWAYS:-$root/tools/always-tests.txt}") "
+    while IFS=$'\t' read -r kind a b; do
+      case $kind in
+        run) case " ${files[*]-} $always" in *" $a "*) ;; *) say "affected: $a  <- $b"; files+=("$a") ;; esac ;;
+        note) say "affected: $a" ;;
+      esac
+    done <<<"$rlist"
+  fi
 fi
 for f in "${files[@]}"; do
   [ -d "$f" ] && { say "$f is a folder; $full_suite"; exit 2; }

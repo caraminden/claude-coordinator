@@ -1,11 +1,15 @@
-// What each test file really reaches (#3209): node tools/test-reads.ts record <out.jsonl> <test file>...
+// What each test file really reaches (#3209), recorded nightly by .github/workflows/test-reads.yml for tools/reach.ts:
+//   node tools/test-reads.ts record <out.jsonl> <part>/<parts> | <test file>...
+//   node tools/test-reads.ts merge <out.json.gz> <jsonl>...
 // Runs each file and writes a line for it: its seconds, the repo files its processes opened as text, and the functions
 // they ran, from V8's coverage (node writes it for every process it starts; test/browser.ts writes the page's).
-import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
+import type { Reads } from './reach.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const SOURCE = /^(server\.ts|(src|public|tools)\/.*\.(ts|mjs|cjs|js))$/;
@@ -50,6 +54,36 @@ function repoPath(url: string): string | null {
     p = `public/${parts.join('/')}`;
   } else return null;
   return SOURCE.test(p) && existsSync(join(ROOT, p)) ? p : null;
+}
+
+/** The parts as one record, by source file. A set of more than MOST tests keeps only its size: no pick would take it. */
+const MOST = 200;
+export function merge(parts: Reach[], sha: string, at: number): Reads {
+  const tests = parts.map((r) => r.test);
+  const files: Reads['files'] = {};
+  const file = (p: string) => (files[p] ??= { read: [], child: [], fns: [] });
+  const fns = new Map<string, Map<string, number[]>>();
+  parts.forEach((r, i) => {
+    // A file the test also ran is one it loaded or served to a page, not text it checks.
+    for (const p of r.own) if (!r.fn[p]) file(p).read.push(i);
+    for (const p of r.child) if (!r.fn[p]) file(p).child.push(i);
+    for (const [p, keys] of Object.entries(r.all)) {
+      const ran = new Set(r.fn[p]);
+      const m = fns.get(p) ?? new Map<string, number[]>();
+      fns.set(p, m);
+      for (const k of keys) {
+        const by = m.get(k) ?? [];
+        if (ran.has(k)) by.push(i);
+        m.set(k, by);
+      }
+    }
+  });
+  for (const [p, m] of fns)
+    for (const [k, by] of m) {
+      const [first, last] = k.split('-').map(Number);
+      file(p).fns.push([first, last, by.length > MOST ? by.length : by]);
+    }
+  return { sha, at, tests, secs: parts.map((r) => r.secs), files };
 }
 
 const everyTest = () =>
@@ -108,10 +142,24 @@ async function recordOne(test: string): Promise<Reach> {
 
 if (import.meta.main) {
   const [cmd, out, ...named] = process.argv.slice(2);
+  if (cmd === 'merge' && named.length) {
+    const parts = named.flatMap((f) =>
+      readFileSync(f, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => JSON.parse(l) as Reach),
+    );
+    const missing = everyTest().length - parts.length;
+    // Half a record would quietly unpick the other half's tests, so the last whole one stays.
+    if (missing > everyTest().length / 50) throw new Error(`${missing} test files have no record`);
+    const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
+    writeFileSync(out, gzipSync(JSON.stringify(merge(parts, sha, Date.now()))));
+    process.exit(0);
+  }
   const part = /^(\d+)\/(\d+)$/.exec(named[0] ?? '');
   const files = part ? everyTest().filter((_, i) => i % Number(part[2]) === Number(part[1])) : named;
   if (cmd !== 'record' || !files.length) {
-    console.error('usage: node tools/test-reads.ts record <out.jsonl> <part>/<parts> | <test file>...');
+    console.error('usage: node tools/test-reads.ts record <out.jsonl> <part>/<parts> | <test file>..., or merge <out.json.gz> <jsonl>...');
     process.exit(2);
   }
   const queue = [...files];

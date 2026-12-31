@@ -184,11 +184,13 @@ test('an answer slower than the page waits stays shut and says so, then opens ag
     await waitFor(page, 'the card saying so', `asks.length === ${n + 1} && card.textContent.includes('Your answer is still going through')`);
     assert.equal(await page.eval(shut), true, 'not open for picking');
     assert.equal(await page.eval(toasts), 0, 'no error and no Retry');
+    assert.equal(await page.eval(`card.querySelector('.other').hidden && card.querySelector('.dismiss').hidden`), true, 'nothing left to press or type in');
   }
   assert.equal(await page.eval('new Set(asks.map((a) => a.sendId)).size'), 1, 'each is the same answer');
   await page.eval(`asks.at(-1).end(500, { error: 'the disk is full' })`);
   await waitFor(page, 'the reason', `document.querySelector('.cui-toast')?.textContent.includes('the disk is full')`);
   assert.equal(await page.eval(shut), false, 'open again');
+  assert.equal(await page.eval(`card.querySelector('.other').hidden`), false, 'its box is back');
   assert.equal(await page.eval(`card.querySelector('.opt.picked')?.dataset.label`), 'Start', 'with the pick kept');
   // The Retry goes through this time.
   await page.eval(`[...document.querySelectorAll('.cui-toast button')].find((b) => b.textContent === 'Retry').click()`);

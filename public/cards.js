@@ -906,6 +906,12 @@ export function questionCard(ticketId, card, opts = {}) {
     sendBtn.style.scrollMarginBottom = `${(box?.offsetHeight || 0) + 12}px`;
     sendBtn.scrollIntoView({ block: 'nearest' });
   };
+  /** Shut while its answer is on its way: no Dismiss, and no empty box that looks ready to type in. @param {boolean} on */
+  const sending = (on) => {
+    lock(on);
+    dismiss.hidden = on || undismissable;
+    for (const box of /** @type {NodeListOf<HTMLTextAreaElement>} */ (el.querySelectorAll('.other'))) box.hidden = on && !box.value.trim();
+  };
   let words = { said: '', sendId: '' }; // the same words sent again after no answer keep their id (#3084)
   const send = () => {
     if (answered || !ready()) return;
@@ -925,8 +931,7 @@ export function questionCard(ticketId, card, opts = {}) {
       apply: () => {
         if (confirmed) return; // a Retry after someone else answered: the card already says who
         unanswer = answerNow(ticketId, card.id);
-        lock(true);
-        dismiss.hidden = true;
+        sending(true);
         status.textContent = `Answered by ${me}`;
         toLatestAfter(el);
       },
@@ -953,8 +958,7 @@ export function questionCard(ticketId, card, opts = {}) {
       undo: () => {
         if (confirmed) return;
         unanswer();
-        lock(false);
-        dismiss.hidden = undismissable;
+        sending(false);
         status.textContent = '';
         refresh();
         backTo(el);
@@ -965,7 +969,7 @@ export function questionCard(ticketId, card, opts = {}) {
         if (!ticket) return;
         if (!confirmed) status.textContent = `Answered by ${me}`;
         if (ticket.refused) {
-          dismiss.hidden = undismissable;
+          sending(false);
           // A page that hadn't heard of the hold: the card shows it now, and the toast says nothing shipped.
           unanswer();
           const hold = /** @type {CardHold} */ (holdOf(ticket.refused));
@@ -983,8 +987,7 @@ export function questionCard(ticketId, card, opts = {}) {
         if (!wordsOnly || confirmed) return;
         words = { said: '', sendId: '' };
         unanswer();
-        lock(false);
-        dismiss.hidden = undismissable;
+        sending(false);
         for (const [i, p] of picks.entries()) {
           p.other = '';
           for (const input of /** @type {NodeListOf<HTMLTextAreaElement>} */ (el.querySelectorAll(`[data-q="${i}"] .other`))) input.value = '';

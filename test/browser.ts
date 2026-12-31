@@ -86,6 +86,9 @@ export async function launch(bin: string, args: string[] = []): Promise<Browser>
       const s = (method: string, params: object = {}) => send(method, params, sessionId);
       await s('Runtime.enable');
       await s('Page.enable');
+      // A page lists only its first 250 requests, and the app makes about that many opening: the next one to finish, which a
+      // test may be looking for, was silently left out (#3202).
+      await s('Page.addScriptToEvaluateOnNewDocument', { source: 'performance.setResourceTimingBufferSize(100_000)' });
       // base.js reloadQuietly's stamp, before each document's own scripts (a data: or sandboxed page has no storage).
       if (!splash) await s('Page.addScriptToEvaluateOnNewDocument', { source: "try { sessionStorage.setItem('cc-no-splash', String(Date.now())); } catch {}" });
       await s('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: touch });

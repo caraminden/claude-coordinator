@@ -168,9 +168,24 @@ test('signing out forgets the kept chat, and what was asked, so the next person 
   const asked = `import(new URL('base.js', location.href)).then((m) => Object.keys(m.keptAnswers(${ticket.project_id}, ${ticket.id})).length)`;
   assert.ok((await page.eval(asked)) > 0);
   // Your computers' problems reach an open page by its stream, so the one asked for is old by the next open (#3106).
-  assert.deepEqual(await page.eval(`import(new URL('base.js', location.href)).then((m) => [performance.getEntriesByType('resource').some((r) => r.name.endsWith('/api/machine-problems')), 'api/machine-problems' in m.keptAnswers(${ticket.project_id}, ${ticket.id})])`), [true, false]);
+  // The page asks after its stream's hello, which openOnce doesn't wait for (#3202).
+  await waitFor(page, "the page to ask for your computers' problems", `performance.getEntriesByType('resource').some((r) => r.name.endsWith('/api/machine-problems'))`);
+  // Asked again here, so an answer has been through the keeping by the time the kept ones are read.
+  assert.equal(await page.eval(`import(new URL('base.js', location.href)).then(async (m) => (await m.api('api/machine-problems'), 'api/machine-problems' in m.keptAnswers(${ticket.project_id}, ${ticket.id})))`), false);
+  // An answer still on its way at the sign-out, which comes after it (#3202).
+  await page.eval(`import(new URL('base.js', location.href)).then((m) => {
+    const real = window.fetch;
+    window.fetch = async (url, opts) => {
+      const res = await real(url, opts);
+      if (String(url).endsWith('api/projects')) await new Promise((ok) => (window.letGo = ok));
+      return res;
+    };
+    window.late = m.api('api/projects');
+  })`);
+  await waitFor(page, 'the held answer', '!!window.letGo');
   await page.eval(`import(new URL('core.js', location.href)).then((m) => m.logout())`);
   assert.equal(await page.eval(`localStorage.getItem('cc-last-chat')`), null);
+  await page.eval(`(window.letGo(), window.late.then(() => undefined))`);
   assert.equal(await page.eval(asked), 0);
 });
 

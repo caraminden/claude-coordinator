@@ -182,7 +182,6 @@ test('a hidden tab stops reading the live numbers, and reads them once shown aga
     source: `(() => {
       const wait = window.setTimeout;
       window.ticks = 0;
-      performance.setResourceTimingBufferSize(100_000); // it keeps 250 by default, which the shortened timer fills
       Object.defineProperty(window, 'reads', { get: () => performance.getEntriesByType('resource').filter((r) => r.name.includes('api/ci/pool')).length });
       window.setTimeout = (fn, ms, ...a) => (ms === 30_000 ? wait(() => (window.ticks++, fn()), 50) : wait(fn, ms, ...a));
       window.hide = (on) => (Object.defineProperty(document, 'hidden', { configurable: true, get: () => on }), document.dispatchEvent(new Event('visibilitychange')));

@@ -67,7 +67,7 @@ export function setAccount(who) {
   account = who;
   me = who?.name ?? null;
   setAvatars(who?.avatars);
-  if (!who) forgetKept(), forgetHome(), answers.clear(); // signing out leaves nothing of theirs on the device, or for the next to keep
+  if (!who) forgetKept(), forgetHome(), (answers = new Map()); // signing out leaves nothing of theirs on the device, or for the next to keep
 }
 // The shell's login page (core.js renderLogin), shown when the server says you're signed out.
 let showLogin = () => {};
@@ -255,6 +255,7 @@ export async function api(path, opts = {}) {
     if (path in replay.answers) return JSON.parse(replay.answers[path]);
     throw Object.assign(new Error('Catching up'), { status: 0 });
   }
+  const mine = answers; // a sign-out before this answer comes starts another: this one is not the next person's to keep (#3202)
   let sent = get ? inflight.get(path) : null;
   if (!sent) {
     if (!get) inflight.clear();
@@ -272,14 +273,14 @@ export async function api(path, opts = {}) {
   const data = structuredClone(body);
   // A copy, as callers change what they're given; histories are kept from the chat's own page (core.js keepOpenChat).
   if (get && res.ok && !/events/.test(path) && replayable(path)) {
-    answers.delete(path); // newest last, so the cap drops the longest unasked
-    answers.set(path, JSON.stringify(data));
-    if (answers.size > ANSWERS_MAX) answers.delete(answers.keys().next().value);
+    mine.delete(path); // newest last, so the cap drops the longest unasked
+    mine.set(path, JSON.stringify(data));
+    if (mine.size > ANSWERS_MAX) mine.delete(mine.keys().next().value);
   }
   if (res.status === 401 && path !== 'api/login') {
     me = null;
     forgetKept();
-    answers.clear();
+    answers = new Map();
     showLogin();
     throw new Error('Not logged in');
   }
@@ -318,7 +319,7 @@ export function cutToKeep(page, v, place) {
   return { events: page.events.slice(from), more: true, tasks: p.tasks, plan: planPlace(p) };
 }
 /** Every GET answer this session, newest per path, as text: what a chat's opening asked for. Histories are kept apart. */
-const answers = new Map();
+let answers = new Map();
 const ANSWERS_MAX = 200;
 /** Only these can be part of a chat's opening: a search or a filtered list never is, and your computers' problems reach an open page by its stream, so the answer kept here is an old one (#3106). */
 /** @param {string} path */

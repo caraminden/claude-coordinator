@@ -17,13 +17,16 @@
 //                 or mcp.json names a variable the env lacks (#1272)
 import { appendFileSync, closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { keepTurn } from './pool-client.mjs';
+import { healthy, keepTurn } from './pool-client.mjs';
 
 /** @typedef {{ command: string, args: string[], cwd: string, env: Record<string, string>, pool?: import('./pool-client.mjs').PoolSpec, needs?: string[] }} TurnSpec `needs`: its minion's, checked just before Claude starts (src/needs-probe.mjs) */
 /** @typedef {{ spec: import('./pool-client.mjs').PoolSpec, token: string, reg: import('./pool-client.mjs').TurnReg, dir: string, said?: string }} PoolTurn `said`: its last toolsLine */
 
 /** Starts each stderr.log line about the turn's tool server going away or coming back; the server logs those at the turn's end (src/runner.ts). */
 export const TOOLS_LINE = 'Citadel tools: ';
+
+/** What a toolsLine says of a pool that serves the turn. `own`: it answers on the port the turn's Claude calls, its for good. @param {import('./pool-client.mjs').PoolInfo} pool @param {number | undefined} port @param {boolean} own */
+const servedBy = (pool, port, own) => `served by pool ${pool.pid} on port ${pool.port}; the turn's port ${port} ${own ? 'answers' : "doesn't answer yet"}`;
 
 /** Write a file the runner may read at any moment: renamed into place, so it never sees it half-written. @param {string} dir @param {string} name @param {string} data */
 export function put(dir, name, data) {
@@ -75,7 +78,7 @@ export async function prepare(dir, spec) {
     try {
       const p = await keepTurn(spec.pool, token, reg);
       spec.env = { ...spec.env, CITADEL_POOL_PORT: String(p.port) };
-      pooled = { spec: spec.pool, token, reg: { ...reg, port: p.port }, dir, said: `served by pool ${p.pid} on port ${p.port}` };
+      pooled = { spec: spec.pool, token, reg: { ...reg, port: p.port }, dir, said: servedBy(p, p.port, true) };
     } catch (err) {
       appendFileSync(join(dir, 'stderr.log'), `The shared tool server didn't start (${/** @type {Error} */ (err).message}); this turn runs its own helpers.\n`);
       stdio();
@@ -99,18 +102,18 @@ export async function prepare(dir, spec) {
   return pooled;
 }
 
-/** One beat of a pooled turn: re-registered, its pool started again if it died, each change of pool noted. Never throws. @param {PoolTurn} p */
+/** One beat of a pooled turn: re-registered, its pool started again if it died, each change of pool or port noted. Never throws. @param {PoolTurn} p */
 export async function keepPooled(p) {
+  const { port } = p.reg;
   const said = await keepTurn(p.spec, p.token, p.reg).then(
-    (pool) => `served by pool ${pool.pid} on port ${pool.port}`,
+    async (pool) => servedBy(pool, port, pool.port === port || (!!port && (await healthy({ ...pool, port }, p.spec.version)))),
     (err) => `gone (${/** @type {Error} */ (err).message})`,
   );
-  const before = p.said;
+  // A turn a new supervisor took over has said nothing yet, so it always notes one: its pool may have died with the old supervisor.
+  if (said === p.said) return;
   p.said = said;
-  // A turn a new supervisor took over has none yet: that is no change.
-  if (!before || said === before) return;
   try {
-    appendFileSync(join(p.dir, 'stderr.log'), `${TOOLS_LINE}${new Date().toISOString()} ${said}; the turn calls port ${p.reg.port}\n`);
+    appendFileSync(join(p.dir, 'stderr.log'), `${TOOLS_LINE}${new Date().toISOString()} ${said}\n`);
   } catch {}
 }
 

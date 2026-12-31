@@ -10,6 +10,7 @@ import { promptMessage } from './prompts.ts';
 import type { Runner } from './runner.ts';
 import { projectSlug, validSessionId } from './sessions.ts';
 import type { ClaudeEvent } from './claude-events.ts';
+import { splitToolsLines } from './turn-files.ts';
 
 /** One side thread: its fork, once the first answer named it, and the ask running in it, if any. */
 export interface SideThread {
@@ -205,7 +206,7 @@ export class SideAsks {
     const run = t.run!;
     // Asked before anything is changed, so the rest runs in one go.
     const stderr = await readFile(join(run.dir, 'stderr.log'), 'utf8').then(
-      (text) => text.trim().split('\n').slice(-3).join('\n'),
+      (text) => splitToolsLines(text)[1].slice(-3).join('\n').trim(),
       () => '',
     );
     const { forkId, result } = this.found.get(run.ask) ?? {};

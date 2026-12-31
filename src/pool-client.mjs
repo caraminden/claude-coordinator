@@ -46,7 +46,7 @@ export function readPool(dir) {
 }
 
 /** @param {PoolInfo} p @param {string} version @returns {Promise<boolean>} */
-async function healthy(p, version) {
+export async function healthy(p, version) {
   try {
     const r = await call(p.port, 'GET', '/health');
     const h = r.status === 200 ? JSON.parse(r.text) : null;

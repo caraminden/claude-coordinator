@@ -266,3 +266,18 @@ test('an answer printed just before the deadline counts, not a timeout (#1619)',
   assert.equal(a.ok, true, a.text);
   assert.match(a.text, /answer to/);
 });
+
+test("a side question that failed gives Claude's own error, not the log's lines about its tool server (#3211)", async () => {
+  const m = await minion();
+  const hand = new SideAsks(store, runner, (msg) => sent.push(msg), 60_000); // polled by hand below
+  const ev = await hand.ask(m.id, cara.id, 'Cara', 'who is asking?');
+  const { dir } = (Reflect.get(hand, 'threads') as Map<number, { run: { dir: string } }>).get(ev.thread)!.run;
+  await until('the fork to exit', () => existsSync(join(dir, 'exit.json')));
+  writeFileSync(join(dir, 'stream.jsonl'), '');
+  writeFileSync(join(dir, 'exit.json'), '{"code":1,"signal":null}');
+  writeFileSync(join(dir, 'stderr.log'), 'one\ntwo\nthree\nCitadel tools: 2026-12-31T19:25:32.124Z served by pool 2 on port 3\n');
+  await hand.poll();
+  const a = answers(m.id).at(-1)!;
+  assert.equal(a.ok, false);
+  assert.equal(a.text, 'one\ntwo\nthree');
+});

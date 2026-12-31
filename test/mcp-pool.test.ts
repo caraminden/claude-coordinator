@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { ensurePool, keepTurn, readPool, registerTurn, type PoolInfo, type PoolSpec } from '../src/pool-client.mjs';
+import { keepPooled } from '../src/turn-run.mjs';
 import { splitToolsLines } from '../src/turn-files.ts';
 import { REPO, tempRoot, until } from './helpers.ts';
 import { json } from './typed.ts';
@@ -420,7 +421,7 @@ test("a pool that takes over mid-turn on another port answers on the running tur
   // The stand-in keeps to the port it started with, as Claude does, and calls a tool once another pool answers there.
   writeFileSync(
     fake,
-    `import { writeFileSync } from 'node:fs';
+    `import { readFileSync, writeFileSync } from 'node:fs';
     const base = 'http://127.0.0.1:' + process.env.CITADEL_POOL_PORT;
     const pid = () => fetch(base + '/health').then(async (x) => (await x.json()).pid, () => null);
     const first = await pid();
@@ -430,6 +431,8 @@ test("a pool that takes over mid-turn on another port answers on the running tur
     for (const end = Date.now() + 15000; (now === first || !now) && Date.now() < end; ) { await new Promise((x) => setTimeout(x, 100)); now = await pid(); } // timing-ok: its polling pace
     const status = await fetch(base + '/mcp', { method: 'POST', headers: { Authorization: 'Bearer ' + process.env.COORDINATOR_TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'set_thread_status', arguments: { note: 'back' } } }) }).then((x) => x.status, (e) => e.cause.code);
     writeFileSync(${JSON.stringify(join(r, 'out.json'))}, JSON.stringify({ first, now, status }));
+    // poll-ok: its deadline reaches the asserts as a log with no such line
+    for (const end = Date.now() + 10000; !/ answers$/m.test(readFileSync(${JSON.stringify(join(dir, 'stderr.log'))}, 'utf8')) && Date.now() < end; ) await new Promise((x) => setTimeout(x, 100)); // timing-ok: its polling pace
     console.log(JSON.stringify({ type: 'result' }));`,
   );
   writeFileSync(join(dir, 'prompt.jsonl'), '{}\n');
@@ -451,8 +454,13 @@ test("a pool that takes over mid-turn on another port answers on the running tur
   assert.ok(app.calls.some((c) => c.path === '/api/tickets/55' && c.token === 'tok-m'));
   // Its log keeps the move, which the server puts in the journal at the turn's end, apart from what a failure quotes.
   const [moves, rest] = splitToolsLines(`${readFileSync(join(dir, 'stderr.log'), 'utf8')}Claude's own words\n`);
-  assert.match(moves.join('\n'), new RegExp(`^Citadel tools: \\S+Z served by pool ${pool?.pid} on port ${pool?.port}; the turn calls port \\d+$`, 'm'));
+  assert.match(moves.join('\n'), new RegExp(`^Citadel tools: \\S+Z served by pool ${pool?.pid} on port ${pool?.port}; the turn's port \\d+ answers$`, 'm'));
   assert.deepEqual(rest, ["Claude's own words"]);
+  // A new supervisor that takes the turn over doesn't know what served it before: it notes that once, not at every beat.
+  const taken = { spec: s, token: 'tok-m', reg: { ...turn(app.base, 55, 1), port: pool!.port }, dir };
+  await keepPooled(taken);
+  await keepPooled(taken);
+  assert.equal(splitToolsLines(readFileSync(join(dir, 'stderr.log'), 'utf8'))[0].length, moves.length + 1);
 });
 
 // #1272: the runner once left the pool out of spec.json, and Claude Code ran the turn with no Citadel tools at all.

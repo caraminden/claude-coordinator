@@ -1455,9 +1455,10 @@ export function outFiles(out) {
   return files;
 }
 
-// WSL's own Direct3D, which a browser draws with. NVIDIA's device list passes the driver and libdxcore.so but not these (#3195).
+// WSL's own Direct3D, which a browser draws with, and the shader compiler NVIDIA's Direct3D driver opens by this exact path.
+// NVIDIA's device list passes the driver and libdxcore.so but not these (#3195).
 // Never their whole folder or the driver's: read-only, they would stop the toolkit making its libcuda link there.
-const WSL_GRAPHICS = ['/usr/lib/wsl/lib/libd3d12.so', '/usr/lib/wsl/lib/libd3d12core.so'];
+const WSL_GRAPHICS = ['/usr/lib/wsl/lib/libd3d12.so', '/usr/lib/wsl/lib/libd3d12core.so', '/usr/lib/wsl/lib/libnvidia-gpucomp.so'];
 
 /** The podman arguments that run a job: the whole wall in one list. `graphics`: the WSL_GRAPHICS files this machine has. */
 export function podmanRunArgs(job, block, resume, graphics = []) {

@@ -278,15 +278,15 @@ test('the podman argv: the whole wall, for a GPU kind and a plain one', () => {
   assert.ok(!plain.includes('--network') && !plain.includes('--device') && !plain.some((a: string) => a.includes('/private/')));
   assert.deepEqual(plain.slice(plain.indexOf('CITADEL_JOB_RESUME=1') - 1, plain.indexOf('CITADEL_JOB_RESUME=1') + 1), ['-e', 'CITADEL_JOB_RESUME=1']);
   assert.ok(!podmanRunArgs(job, block({ gpu: false }), false).includes('--device'));
-  // Where WSL has its Direct3D libraries a GPU job gets both, read-only (#3195); a job without the GPU gets neither.
-  const wsl = ['/usr/lib/wsl/lib/libd3d12.so', '/usr/lib/wsl/lib/libd3d12core.so'];
+  // Where WSL has its Direct3D libraries a GPU job gets them, read-only (#3195); a job without the GPU gets neither.
+  const wsl = ['/usr/lib/wsl/lib/libd3d12.so', '/usr/lib/wsl/lib/libd3d12core.so', '/usr/lib/wsl/lib/libnvidia-gpucomp.so'];
   const draws = podmanRunArgs(job, block(), false, wsl);
   const at = draws.indexOf('nvidia.com/gpu=all') + 1;
   assert.deepEqual(
-    draws.slice(at, at + 4),
+    draws.slice(at, at + 6),
     wsl.flatMap((f) => ['--mount', `type=bind,src=${f},dst=${f},ro`]),
   );
-  assert.deepEqual(draws.toSpliced(at, 4), podmanRunArgs(job, block(), false), 'nothing else in the wall changes');
+  assert.deepEqual(draws.toSpliced(at, 6), podmanRunArgs(job, block(), false), 'nothing else in the wall changes');
   for (const args of [podmanRunArgs({ ...job, kind: { ...job.kind, gpu: false } }, block(), false, wsl), podmanRunArgs(job, block({ gpu: false }), false, wsl)]) assert.ok(!args.some((a: string) => a.includes('wsl')));
   for (const args of [draws, plain]) assert.ok(!args.some((a: string) => /privileged|cap-add|host/.test(a)));
 });
@@ -1284,7 +1284,7 @@ test('in the citadel-workers distro: podman goes through wsl.exe (a stop too, on
     const linux = `/home/citadel-worker/jobs/${msg.id}`;
     assert.equal(
       readFileSync(join(root, 'wsl.log'), 'utf8'),
-      `-d citadel-workers -u root --exec chown citadel-worker:citadel-worker ${linux} ${linux}/in ${linux}/out ${linux}/state /home/citadel-worker/jobs/cache/whisperx\n-d citadel-workers -u root --exec ls /usr/lib/wsl/lib/libd3d12.so /usr/lib/wsl/lib/libd3d12core.so\n`,
+      `-d citadel-workers -u root --exec chown citadel-worker:citadel-worker ${linux} ${linux}/in ${linux}/out ${linux}/state /home/citadel-worker/jobs/cache/whisperx\n-d citadel-workers -u root --exec ls /usr/lib/wsl/lib/libd3d12.so /usr/lib/wsl/lib/libd3d12core.so /usr/lib/wsl/lib/libnvidia-gpucomp.so\n`,
     );
     const run = podmanCalls().find(([cmd, ...a]) => cmd === 'run' && a.includes(`citadel-job-${msg.id}`))!;
     for (const want of [`path=${linux}/job.log`, `type=bind,src=${linux}/in,dst=/in,ro`, `type=bind,src=${linux}/out,dst=/out`, `type=bind,src=${linux}/state,dst=/state`, 'type=bind,src=/home/citadel-worker/jobs/cache/whisperx,dst=/cache']) assert.ok(run.includes(want), `${want} in ${run.join(' ')}`);

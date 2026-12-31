@@ -228,6 +228,7 @@ test('words dragged over at the end while a reply streams in are the ones select
   await mouse('mouseReleased', at.to, at.y, 0);
   const picked = await page.eval<At & { words: string }>(`(async () => { chat.push(text('\\n\\n' + long(20))); return { ...(await at()), words: getSelection().toString() }; })()`);
   assert.equal(picked.words, 'Pick these words');
+  assert.ok(picked.latest, 'Latest says there is more');
   assert.ok(picked.end > 500, `moved while the words were selected: ${JSON.stringify(picked)}`);
   atEnd(await page.eval<At>(`(async () => { getSelection().removeAllRanges(); return at(); })()`), 'let go of');
 });

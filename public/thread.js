@@ -12,7 +12,7 @@ import { chatFindBox } from './chat-find.js';
 import { catchUpCard, pausedScheme } from './scheme-pause.js';
 import { drawLive, liveSlot } from './live-card.js';
 import { toast } from './ui/status.js';
-import { cachedEvents, catchUpEvents, chatScroller, eventsUrl, forgetGrown, loadEvents, followChat, keptOpen, loadEarlier, markdown, scrollToBottom, scrollToUnread, sending, setSending, jumpWaits, takeJump, threadRefs, usage } from './core.js';
+import { atBottom, cachedEvents, catchUpEvents, chatScroller, eventsUrl, forgetGrown, loadEvents, followChat, keptOpen, loadEarlier, markdown, scrollToBottom, scrollToUnread, sending, setSending, jumpWaits, takeJump, threadRefs, usage } from './core.js';
 import { markSeen } from './seen.js';
 import { alertNote, composer, outbox } from './composer.js';
 import { arrivedInChat } from './unsent-words.js';
@@ -424,6 +424,7 @@ export function chatSection(chatId, ticket) {
   const latest = h('button', { type: 'button', class: 'small secondary to-latest', title: 'Jump to the latest', 'aria-label': 'Jump to the latest', hidden: true }, h('span', { 'aria-hidden': 'true' }, '↓'), h('span', { class: 'wide-only' }, ' Latest'));
   latest.addEventListener('click', () => {
     getSelection()?.removeAllRanges(); // words still selected would hold the chat still (heldByPick)
+    releaseReply();
     scrollToBottom();
   });
   // A card still waiting on people, out of sight (#382): this takes you to it, oldest first.
@@ -541,8 +542,12 @@ export function afterLiveDraw() {
   liveDrawn = true;
   requestAnimationFrame(() => {
     liveDrawn = false;
-    if (heldByPick()) return; // drawn again once it's let go
     replyHold?.align();
+    if (heldByPick()) {
+      // drawn again once it's let go; until then, Latest says there's more
+      document.querySelector('.to-latest')?.toggleAttribute('hidden', atBottom());
+      return renderCardJump();
+    }
     if (!replyHold && (followChat || followOn)) scrollToBottom();
     followOn = false;
     renderCardJump();
@@ -562,17 +567,19 @@ let followOn = false;
 function holdReply(el) {
   releaseReply();
   const scroller = /** @type {Element} */ (chatScroller() ?? document.scrollingElement);
-  let placed = false;
+  /** @type {number | null} */
+  let waiting = null; // where the chat stood when words being picked first kept it from the reply
   const align = () => {
     if (!el.isConnected) return releaseReply();
-    if (heldByPick()) return;
-    placed = true;
+    if (heldByPick()) return void (waiting ??= scroller.scrollTop);
+    if (waiting !== null && Math.abs(scroller.scrollTop - waiting) > 1) return releaseReply(); // you scrolled meanwhile
+    waiting = null;
     const head = document.getElementById('ticket-head')?.getBoundingClientRect().bottom ?? 0;
     scroller.scrollTop += el.getBoundingClientRect().top - head - 8;
   };
   const settle = new ResizeObserver(align);
   /** @param {Event} e */
-  const stop = (e) => void ((e.type === 'pointerdown' && !placed) || releaseReply()); // a press on Reply (selectact.js) isn't a scroll away from a reply not shown yet
+  const stop = (e) => void ((waiting !== null && (e.type === 'pointerdown' || e.type === 'keydown')) || releaseReply()); // Reply (selectact.js) or Ctrl+C on the picked words doesn't scroll
   const hold = { align, settle, stop };
   replyHold = hold;
   for (const type of USER_SCROLL) addEventListener(type, stop, { capture: true, passive: true });

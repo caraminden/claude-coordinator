@@ -570,7 +570,8 @@ export function mountChat(el, opts = {}) {
     // At the top of a tall block that is the newest thing, "Latest ↓" would only cover the block's own words.
     const n = nodes.at(-1);
     const newest = tall && n?.reply.lastChild === tall.node && !n.choices;
-    latest.hidden = follow || (!!tall && !!newest && Math.abs(offTop(tall.node)) < 2);
+    const behind = missed && el.scrollHeight - el.clientHeight - el.scrollTop > BOTTOM_SLACK; // held still for the words being picked
+    latest.hidden = (follow && !behind) || (!!tall && !!newest && Math.abs(offTop(tall.node)) < 2);
     left = { top: el.scrollTop, end: el.scrollHeight - el.clientHeight }; // after "Latest ↓", which takes up room
   };
   let width = 0;

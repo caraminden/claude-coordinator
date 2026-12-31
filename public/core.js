@@ -233,7 +233,7 @@ export function markdownDoc(src, opts = {}) {
 const BOTTOM_SLACK = 24;
 // In the full-screen file viewer the chat scrolls in its own column instead of the page.
 export const chatScroller = () => document.querySelector('dialog.viewer[open] > .chat');
-const atBottom = () => {
+export const atBottom = () => {
   const el = chatScroller();
   return el ? el.scrollTop + el.clientHeight >= el.scrollHeight - BOTTOM_SLACK : window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - BOTTOM_SLACK;
 };

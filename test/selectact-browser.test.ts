@@ -178,6 +178,8 @@ test('at the end of a chat, a long reply that lands mid-drag moves nothing until
   await waitFor(page, 'the bar', `document.querySelector('.select-menu')?.hidden === false`);
   assert.equal(await page.eval('getSelection().toString()'), 'Pick these words');
   assert.deepEqual(await wordsAt(page), at);
+  assert.equal(await page.eval(`document.querySelector('.to-latest').hidden`), false, 'Latest says there is more');
+  for (const type of ['rawKeyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'c', code: 'KeyC', windowsVirtualKeyCode: 67, modifiers: 2 }); // Ctrl+C
   await press(page, 'Reply');
   assert.equal((await box(page)).value, quote);
   await waitFor(page, 'the chat at the reply', `(() => { const y = [...document.querySelectorAll('#log p')].find((e) => e.textContent === 'Landed 1').getBoundingClientRect().top; return y > 0 && y < 200; })()`);

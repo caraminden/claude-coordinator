@@ -7,6 +7,7 @@ import { Store } from '../src/db.ts';
 import { ALIVE_KEY, ciEntries, DOWN_MS, group, Incidents, journalEntries, loadEntries, QUIET_MS, readCiRuns, readDeploys, RED_COUNT, redTrigger, render, stallTrigger, STATE_KEY, step, STILL_MS, stopsTrigger, type CiRun, type IncidentState, type InLine, type RedJob, type Sources } from '../src/incidents.ts';
 import { pacific } from '../src/pacific.ts';
 import { stopEvent } from '../src/sd-watchdog.ts';
+import { recordBoot } from '../src/status-page.ts';
 import { git, makeRepo } from './git.ts';
 
 // Incident timelines (#1145): one timeline per incident, from what is already recorded, and one ask to the Taskmaster.
@@ -121,6 +122,51 @@ test('the server down: a heartbeat gap at boot is an incident; a deploy restart 
   await inc.tick();
   assert.equal(s2.files.length, 1);
   assert.ok(DOWN_MS <= 5 * MIN);
+});
+
+/** A 40-minute gap, its boot recorded as `kernel` after `stop` (by then the last boot id is 'boot-1'), run until the incident closes. */
+async function gapWith(stop: 'success' | 'oom-kill' | null, kernel: string, also?: (s: ReturnType<typeof setup>) => void) {
+  const s = setup(T0);
+  s.store.setSetting(ALIVE_KEY, T0 - 40 * MIN);
+  s.store.setSetting(STATE_KEY, { open: null, after: 0, done: [] });
+  recordBoot(s.store, 'aaaa1111', T0 - 90 * MIN, null, 'boot-1');
+  const inc = s.make();
+  inc.boot();
+  recordBoot(s.store, 'aaaa1111', T0, stop && { at: T0 - 39 * MIN, result: stop, code: 'exited', status: '0' }, kernel);
+  also?.(s);
+  await inc.tick();
+  s.clock.now = T0 + QUIET_MS + MIN;
+  const after = s.make(); // the state survives a restart while the incident is open
+  await after.tick();
+  assert.equal(s.files.length, 1, 'the timeline is written either way');
+  assert.equal(s.told.length, 1);
+  return { text: s.files[0].text, told: s.told[0] };
+}
+
+test('a long gap from a clean reboot writes its timeline and asks for no research', async () => {
+  const { text, told } = await gapWith('success', 'boot-2');
+  assert.match(text, /What set it off\n\n- the server was down from .*no heartbeat for 40 min\): the box was rebooted after a clean stop\n/);
+  assert.match(told, /the box was rebooted after a clean stop/);
+  assert.match(told, /No research minion is needed/);
+  assert.doesNotMatch(told, /Please start/);
+});
+
+test('a long gap from a reboot with no clean stop still asks for research, and says so', async () => {
+  for (const stop of [null, 'oom-kill'] as const) {
+    const { text, told } = await gapWith(stop, 'boot-2');
+    assert.match(text, /the box restarted with no clean stop/);
+    assert.match(told, /the box restarted with no clean stop.*Please start a research minion/);
+  }
+});
+
+test('a long gap with no reboot asks for research in the same words as before', async () => {
+  const { told } = await gapWith('success', 'boot-1');
+  assert.match(told, /no heartbeat for 40 min\)\. Citadel wrote.*Please start a research minion/);
+});
+
+test('a clean reboot with other trouble beside it still asks for research', async () => {
+  const { told } = await gapWith('success', 'boot-2', (s) => s.store.addHealthEvent('watchdog', T0 + 1, null, 'hung'));
+  assert.match(told, /rebooted after a clean stop; systemd's watchdog.*Please start a research minion/);
 });
 
 test("#1135's watchdog restart, recorded as a health event, opens an incident; older ones don't", async () => {

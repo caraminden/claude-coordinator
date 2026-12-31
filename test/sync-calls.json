@@ -231,7 +231,8 @@
   "markExit": ["boot",1,"ExecStopPost CLI tools/watchdog-exit.ts"],
   "takeMark": ["boot",2,"server.ts module load, once before listen"],
   "markStop": ["rare",1,"handover quiesce during a deploy"],
-  "readStop": ["boot",1,"recordBoot once at startup"]
+  "readStop": ["boot",1,"recordBoot once at startup"],
+  "readBootId": ["boot",1,"recordBoot once at startup, from /proc"]
  },
  "src/sessions.ts": {
   "mergeMemory": ["rare",14,"Taskmaster turn start, only while old memory folder exists"],

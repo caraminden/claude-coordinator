@@ -93,15 +93,27 @@ export function readStop(dataDir: string): StopMark | null {
   }
 }
 
-/** Why the last process ended; deploys and stops by hand are planned, the rest count toward an incident (src/incidents.ts). */
-export type StopCause = 'deploy' | 'by-hand' | 'watchdog' | 'out-of-memory' | 'killed' | 'crash' | 'unknown';
-export const PLANNED: readonly StopCause[] = ['deploy', 'by-hand'];
+/** The kernel's id for this boot of the machine, new each time it starts; null where there is none to read. */
+export function readBootId(): string | null {
+  try {
+    return readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Why the last process ended; deploys, stops by hand and clean reboots are planned, the rest count toward an incident (src/incidents.ts). */
+export type StopCause = 'deploy' | 'by-hand' | 'reboot' | 'watchdog' | 'out-of-memory' | 'killed' | 'crash' | 'unknown';
+export const PLANNED: readonly StopCause[] = ['deploy', 'by-hand', 'reboot'];
 
 /**
  * The 'stop' health event for the last run: its cause, first in the detail ("cause: words"), and when it stopped.
  * `newCode`: this boot runs other code than the last one did (a ship). `fallbackAt`: when to date a stop with no mark.
+ * `rebooted`: the machine itself restarted since the last run.
  */
-export function stopEvent(mark: StopMark | null, newCode: boolean, fallbackAt: number): { at: number; cause: StopCause; detail: string } {
+export function stopEvent(mark: StopMark | null, newCode: boolean, fallbackAt: number, rebooted = false): { at: number; cause: StopCause; detail: string } {
+  // The server a handover went to left no mark of its own, so before a reboot that is no clean stop.
+  if (rebooted && (!mark || mark.result === 'handover')) return { at: fallbackAt, cause: 'unknown', detail: 'unknown: the box restarted with no clean stop: a power cut, a hang or a kernel crash' };
   // A warm handover's old server leaves its own mark (server.ts): it never stops under systemd, so ExecStopPost doesn't run.
   if (mark?.result === 'handover') {
     const cause: StopCause = newCode ? 'deploy' : 'by-hand';
@@ -119,11 +131,13 @@ export function stopEvent(mark: StopMark | null, newCode: boolean, fallbackAt: n
           : mark.status === 'KILL'
             ? ['killed', 'SIGKILL from outside Citadel: most likely systemd-oomd']
             : mark.result === 'success' || mark.status === 'TERM'
-              ? newCode
-                ? ['deploy', 'stopped for a ship: new code started']
-                : ['by-hand', 'stopped and started on the same code: by hand, or a deploy with nothing new']
+              ? rebooted
+                ? ['reboot', 'stopped cleanly, then the box restarted']
+                : newCode
+                  ? ['deploy', 'stopped for a ship: new code started']
+                  : ['by-hand', 'stopped and started on the same code: by hand, or a deploy with nothing new']
               : ['crash', 'the server exited on its own'];
-  return { at: mark?.at ?? fallbackAt, cause, detail: `${cause}: ${words}${how}` };
+  return { at: mark?.at ?? fallbackAt, cause, detail: `${cause}: ${words}${rebooted && cause !== 'reboot' ? ', then the box restarted' : ''}${how}` };
 }
 
 /**

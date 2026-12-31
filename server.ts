@@ -43,7 +43,7 @@ import { Reaper, shownCommand, type ReaperStore } from './src/reaper.ts';
 import { StandingChecks } from './src/standing-checks.ts';
 import { updateClaude } from './src/claude-update.ts';
 import { startRealtime } from './src/realtime.ts';
-import { markStop, restartDetail, startWatchdog, takeMark, readStop } from './src/sd-watchdog.ts';
+import { markStop, readBootId, restartDetail, startWatchdog, takeMark, readStop } from './src/sd-watchdog.ts';
 import { ClientErrors, DeployWatch, countsAsServerFault, gitCommits, gitFiles } from './src/deploy-watch.ts';
 import { judge, judged, noteWould } from './src/judges.ts';
 import { UltraReviews } from './src/ultrareview.ts';
@@ -3404,7 +3404,7 @@ const status = new StatusPage({
   growth: !BOOT_CHECK && !PREVIEW ? { read: async () => readGrowth({ slice: await citadelSliceDir(), apps: store.listContraptions().map((c) => c.name) }), turns: () => runner.runningCount() } : undefined,
 });
 if (!BOOT_CHECK && !PREVIEW) {
-  recordBoot(store, BOOT_COMMIT ?? '', BOOT_AT, readStop(DATA_DIR));
+  recordBoot(store, BOOT_COMMIT ?? '', BOOT_AT, readStop(DATA_DIR), readBootId());
   status.start();
   memoryStorms.start();
   // Each container's memory room, for tools/mem-room inside it (#1982). A slow reading isn't run twice over.

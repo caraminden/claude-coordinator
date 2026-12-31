@@ -148,20 +148,28 @@ export function recordLive(store: Store, commit: string, at: number): void {
   if (commit) store.addHealthEvent('live', at, commit, 'a light deploy: new code live without a restart');
 }
 
+const BOOT_ID_KEY = 'boot-id';
+/** How a 'boot' event's text starts when the machine itself restarted (src/incidents.ts reads it). */
+export const BOX_RESTARTED = 'the box restarted';
+
 /**
  * Record this server's start as a 'boot' health event and say why it started: a ship (new code since the last
- * start) or a restart on the same code (a crash, the watchdog or by hand). Returns that reason. Given the last stop's
+ * start), a reboot of the machine (`bootId`, the kernel's, is not the one remembered from the last start; with none
+ * remembered it isn't known) or a restart on the same code (a crash, the watchdog or by hand). Returns that reason. Given the last stop's
  * mark (null: none was left), also records why the last process ended as a 'stop' event (#1325, src/sd-watchdog.ts).
  */
-export function recordBoot(store: Store, commit: string, at: number, stop?: StopMark | null): string {
+export function recordBoot(store: Store, commit: string, at: number, stop?: StopMark | null, bootId?: string | null): string {
   // A 'live' row (a SIGHUP reload) is code that went live without a start: a crash restart after it is on the same code.
   const last = store.healthEventsSince(['boot', 'live'], 0).at(-1);
   const newCode = !!(last?.commit_sha && commit && last.commit_sha !== commit);
-  const reason = !last ? 'first start on record' : newCode ? `a ship: new code ${commit.slice(0, 8)}` : 'a restart on the same code: a crash, the watchdog or by hand';
+  const lastBootId = store.getSetting<string>(BOOT_ID_KEY);
+  const rebooted = !!(bootId && lastBootId && bootId !== lastBootId);
+  if (bootId && bootId !== lastBootId) store.setSetting(BOOT_ID_KEY, bootId);
+  const reason = !last ? 'first start on record' : rebooted ? `${BOX_RESTARTED}${newCode ? `, and new code ${commit.slice(0, 8)} started` : ''}` : newCode ? `a ship: new code ${commit.slice(0, 8)}` : 'a restart on the same code: a crash, the watchdog or by hand';
   if (last && stop !== undefined) {
     // A mark already recorded is an old one: this stop left none (ExecStopPost didn't run, e.g. the box went down).
     const fresh = stop && store.healthEventsSince(['stop'], stop.at).some((e) => e.at === stop.at) ? null : stop;
-    const s = stopEvent(fresh, newCode, at);
+    const s = stopEvent(fresh, newCode, at, rebooted);
     store.addHealthEvent('stop', s.at, last.commit_sha, s.detail);
   }
   store.addHealthEvent('boot', at, commit || null, reason);

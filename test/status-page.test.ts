@@ -675,6 +675,21 @@ test('a boot records why the last process ended (#1325): a ship, by hand, out of
   ]);
 });
 
+test("a start under another kernel boot id says the box restarted; with none remembered, today's words", () => {
+  const { store } = setup('reboot');
+  const clean = (at: number) => ({ at, result: 'success', code: 'exited', status: '0' });
+  const lastStop = () => store.healthEventsSince(['stop'], 0).at(-1)!.detail;
+  recordBoot(store, 'aaaa1111', 1000, null);
+  assert.match(recordBoot(store, 'aaaa1111', 3000, clean(2000), 'boot-1'), /^a restart on the same code/, 'no id remembered yet: not known');
+  assert.match(recordBoot(store, 'aaaa1111', 5000, clean(4000), 'boot-1'), /^a restart on the same code/);
+  assert.equal(recordBoot(store, 'aaaa1111', 7000, clean(6000), 'boot-2'), 'the box restarted');
+  assert.match(lastStop(), /^reboot: /);
+  assert.equal(recordBoot(store, 'bbbb2222', 9000, clean(8000), 'boot-3'), 'the box restarted, and new code bbbb2222 started');
+  assert.match(recordBoot(store, 'bbbb2222', 10_000, clean(9500), null), /^a restart on the same code/, 'an id that cannot be read is not a reboot');
+  assert.equal(recordBoot(store, 'bbbb2222', 11_000, clean(9500), 'boot-4'), 'the box restarted', 'and does not forget the last one');
+  assert.match(lastStop(), /^unknown: the box restarted with no clean stop/, 'a mark recorded already is not this stop');
+});
+
 test('the last stall says its cause in words, and a stall just after a boot is shown, marked (P2)', async () => {
   const { store, josh, citadel } = setup('stall-cause');
   const now = sameDayNow();

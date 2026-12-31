@@ -136,6 +136,16 @@ test("stopEvent names each cause from systemd's words; only a ship and a stop by
   assert.equal(stopEvent(m('oom-kill', 'killed', 'KILL'), false, 9).detail, 'out-of-memory: killed for memory, by systemd-oomd or the kernel (systemd: oom-kill, killed, KILL)');
 });
 
+test('stopEvent names a machine reboot: planned after a clean stop, not after none or a kill', () => {
+  const rebooted = (result: string, code: string, status: string, newCode = false) => stopEvent({ at: 5, result, code, status }, newCode, 9, true);
+  assert.deepEqual(rebooted('success', 'exited', '0'), { at: 5, cause: 'reboot', detail: 'reboot: stopped cleanly, then the box restarted (systemd: success, exited, 0)' });
+  assert.equal(rebooted('success', 'exited', '0', true).cause, 'reboot', 'new code at the boot does not make the reboot a ship');
+  assert.equal(rebooted('signal', 'killed', 'TERM').cause, 'reboot');
+  assert.deepEqual(stopEvent(null, false, 9, true), { at: 9, cause: 'unknown', detail: 'unknown: the box restarted with no clean stop: a power cut, a hang or a kernel crash' });
+  assert.equal(rebooted('handover', '', '').cause, 'unknown', "a handover's mark is not a stop before the reboot");
+  assert.equal(rebooted('oom-kill', 'killed', 'KILL').detail, 'out-of-memory: killed for memory, by systemd-oomd or the kernel, then the box restarted (systemd: oom-kill, killed, KILL)');
+});
+
 test('a stop that systemd ended on its stop timeout says so, not "systemd-oomd"', () => {
   const e = stopEvent({ at: 1, result: 'timeout', code: 'killed', status: 'KILL' }, false, 9);
   assert.equal(e.cause, 'killed');

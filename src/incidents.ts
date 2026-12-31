@@ -20,6 +20,7 @@ import type { GithubEnv } from './scheme-repo.ts';
 import { ZONE, clockTime, pacific, pacificDay } from './pacific.ts';
 import { HEALTH_KIND, keptChecks } from './standing-checks.ts';
 import { PLANNED } from './sd-watchdog.ts';
+import { BOX_RESTARTED } from './status-page.ts';
 import { thrown } from './thrown.ts';
 import type { GhJobsBody, GhRun, GhRunsBody } from './gh-bodies.ts';
 
@@ -64,6 +65,8 @@ export interface Trigger {
   from: number;
   last: number;
   why: string;
+  /** Its cause is known already: nothing to research. */
+  known?: true;
 }
 export interface Open {
   from: number;
@@ -71,6 +74,8 @@ export interface Open {
   why: string[];
   /** When each `why` first passed (ms), same order. Missing on an incident saved before this: those read as `from`. */
   at?: number[];
+  /** Every sign so far has a known cause: no research to ask for. */
+  known?: true;
 }
 export interface IncidentState {
   open: Open | null;
@@ -85,7 +90,8 @@ export function step(state: IncidentState, triggers: Trigger[], now: number): { 
   let open: Open | null = state.open ? { ...state.open, why: [...state.open.why], at: state.open.why.map((_, i) => state.open?.at?.[i] ?? state.open?.from ?? 0) } : null;
   for (const t of triggers) {
     if (t.last <= state.after) continue;
-    if (!open) open = { from: t.from, last: t.last, why: [], at: [] };
+    if (!open) open = { from: t.from, last: t.last, why: [], at: [], ...(t.known && { known: true }) };
+    if (!t.known) delete open.known;
     open.from = Math.min(open.from, Math.max(t.from, state.after));
     open.last = Math.max(open.last, t.last);
     if (!open.why.includes(t.why) && open.why.length < 12) {
@@ -144,9 +150,11 @@ function clusters(rows: Row[], window: number, enough: (inWindow: Row[]) => bool
   return last > -Infinity ? { from, last } : null;
 }
 
+const isPlanned = (stop: { detail: string }) => (PLANNED as readonly string[]).includes(stop.detail.split(':')[0]);
+
 /** STOPS_COUNT or more unplanned server stops within STOPS_WINDOW_MS, of 'stop' rows oldest first. */
 export function stopsTrigger(rows: Row[]): Trigger | null {
-  const unplanned = rows.filter((r) => !(PLANNED as readonly string[]).includes(r.detail.split(':')[0]));
+  const unplanned = rows.filter((r) => !isPlanned(r));
   const c = clusters(unplanned, STOPS_WINDOW_MS, (w) => w.length >= STOPS_COUNT);
   return c && { ...c, why: `the server stopped unplanned ${STOPS_COUNT} or more times within ${STOPS_WINDOW_MS / MIN} min (out of memory, watchdog, crash or unknown)` };
 }
@@ -625,7 +633,8 @@ export interface IncidentDeps {
 export class Incidents {
   private d: IncidentDeps;
   private now: () => number;
-  private pending: Trigger[] = [];
+  /** When the last heartbeat was, for a boot after a long gap; the first tick makes it a trigger. */
+  private gap: number | null = null;
   private line: { sig: string; since: number } | null = null;
   private busy = false;
 
@@ -643,13 +652,24 @@ export class Incidents {
   boot() {
     const alive = this.d.store.getSetting<number>(ALIVE_KEY);
     if (typeof alive === 'number' && this.d.bootAt - alive >= DOWN_MS) {
-      this.pending.push({ from: alive, last: this.d.bootAt, why: `the server was down from ${pacific(alive)} to ${pacific(this.d.bootAt)} (no heartbeat for ${Math.round((this.d.bootAt - alive) / MIN)} min)` });
+      this.gap = alive;
     }
+  }
+
+  /** The gap as a trigger, saying whether a reboot explains it. Read at the first tick: the boot's own events are written after boot(). */
+  private downTrigger(alive: number): Trigger {
+    const { bootAt, store } = this.d;
+    const events = store.healthBetween(alive, bootAt + 1, 500, ['boot', 'stop']);
+    const rebooted = events.some((e) => e.kind === 'boot' && e.detail.startsWith(BOX_RESTARTED));
+    const clean = rebooted && events.every((e) => e.kind !== 'stop' || isPlanned(e));
+    const how = clean ? ': the box was rebooted after a clean stop' : rebooted ? ': the box restarted with no clean stop' : '';
+    return { from: alive, last: bootAt, why: `the server was down from ${pacific(alive)} to ${pacific(bootAt)} (no heartbeat for ${Math.round((bootAt - alive) / MIN)} min)${how}`, ...(clean && { known: true }) };
   }
 
   /** The signs of trouble now. */
   triggers(state: IncidentState, now: number): Trigger[] {
-    const out = this.pending.splice(0);
+    const out = this.gap === null ? [] : [this.downTrigger(this.gap)];
+    this.gap = null;
     // Every restart since the last incident, not only the oldest, so a second one while this is open widens it (step dedupes).
     for (const dog of this.d.store.healthBetween(state.after + 1, now + 1, 50, ['watchdog'])) out.push({ from: dog.at, last: dog.at, why: `systemd's watchdog restarted the hung server (${pacific(dog.at)})` });
     const line = this.d.line();
@@ -704,7 +724,7 @@ export class Incidents {
     this.d.tell(
       `Incident from ${pacific(incident.from)} to ${pacific(incident.last)}: ${incident.why.join('; ')}. ` +
         `Citadel wrote its timeline (health events, CI desktop load, CI runs, deploys, journal; read-only) to ${file}. ` +
-        'Please start a research minion on it with that file as its brief, to find the cause from the data before naming one.',
+        (incident.known ? 'It was a clean reboot of the box, so the cause is known. No research minion is needed.' : 'Please start a research minion on it with that file as its brief, to find the cause from the data before naming one.'),
     );
     return file;
   }

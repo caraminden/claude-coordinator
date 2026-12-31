@@ -56,7 +56,7 @@ const AGENT_CAP = readFileSync(join(import.meta.dirname, 'contraption-agent-cap.
 /** The stdio stand-in for a machine's MCP server, as minion turns use it (src/machine-mcp.ts). */
 const MACHINE_MCP = readFileSync(join(import.meta.dirname, 'machine-mcp.ts'), 'utf8');
 // A Codex turn (#337) runs the shim from its own folder in the container, and Codex's managed hook imports the tripwire from there.
-const CODEX_FILES = ['codex-turn.ts', 'codex-lock.ts', 'codex.ts', 'json-lines.ts', 'tripwire.ts', 'tripwire-base.ts', 'tripwire-git.ts'].map((f) => [f, readFileSync(join(import.meta.dirname, f), 'utf8')] as const);
+const CODEX_FILES = ['codex-turn.ts', 'codex-lock.ts', 'codex.ts', 'db-home.ts', 'json-lines.ts', 'tripwire.ts', 'tripwire-base.ts', 'tripwire-git.ts'].map((f) => [f, readFileSync(join(import.meta.dirname, f), 'utf8')] as const);
 // A Gemini turn (#2588) likewise: its shim imports Codex's, and Gemini's hook (/etc/gemini) imports the tripwire from here.
 const GEMINI_FILES = [...CODEX_FILES, ...['gemini-turn.ts', 'gemini.ts'].map((f) => [f, readFileSync(join(import.meta.dirname, f), 'utf8')] as const)];
 

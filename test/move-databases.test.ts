@@ -90,8 +90,8 @@ test('moves the three databases, leaves links and the old files, and comes back 
   for (const f of NAMES) for (const s of ['', '-wal', '-shm']) assert.equal(readlinkSync(join(b.data, f + s)), join(b.there, f + s));
   assert.equal(statSync(b.there).mode & 0o777, 0o700);
   for (const f of NAMES) assert.equal(statSync(join(b.there, f)).mode & 0o777, 0o600);
-  const [kept] = readdirSync(join(b.data, 'backups'));
-  assert.deepEqual(real(join(b.data, 'backups', kept)), [true, true, true]);
+  const [kept] = readdirSync(join(b.data, 'backups/before-move'));
+  assert.deepEqual(real(join(b.data, 'backups/before-move', kept)), [true, true, true]);
   assert.deepEqual(b.dropins(), [], 'the extra step is gone from the service');
 
   const store = new Store(join(b.data, 'coordinator.db'));
@@ -124,6 +124,36 @@ test('a copy that does not match moves nothing and deletes nothing, there or bac
   assert.deepEqual(real(b.there), [true, true, true], 'the only copies stay');
   assert.deepEqual(settings(join(b.data, 'coordinator.db')), ['before']);
   assert.ok(!readdirSync(b.data).some((f) => f.endsWith('.moving')));
+});
+
+test('the old files may go only once the live ones and a nightly backup made since are whole too', async () => {
+  const b = box();
+  assert.match((await b.run('--check')).out, /nothing to check/);
+  assert.equal((await b.run(b.there)).code, 0);
+  const early = await b.run('--check');
+  assert.equal(early.code, 1, early.out);
+  assert.match(early.out, /state\.db: no nightly backup since the move yet/);
+
+  const nightly = (f: string) => join(b.data, 'backups', f.replace('.db', '-2026-12-31.db'));
+  for (const f of NAMES) {
+    const d = new DatabaseSync(join(b.data, f));
+    d.exec(`VACUUM INTO '${nightly(f)}'`);
+    d.close();
+  }
+  const ok = await b.run('--check');
+  assert.equal(ok.code, 0, ok.out);
+  assert.match(ok.out, /can go, once a person says so/);
+
+  // A table the live file lost, and a backup that is not whole.
+  const d = new DatabaseSync(join(b.data, 'coordinator.db'), { timeout: 30_000 });
+  d.exec('DROP TABLE settings');
+  d.close();
+  writeFileSync(nightly('events.db'), 'not a database');
+  const bad = await b.run('--check');
+  assert.equal(bad.code, 1, bad.out);
+  assert.match(bad.out, /coordinator\.db: the live file has no table settings/);
+  assert.match(bad.out, /events\.db: the nightly file FAILS/);
+  assert.match(bad.out, /keep the old files/);
 });
 
 test('a database another process has open stays put', async () => {
@@ -198,7 +228,8 @@ test('the guards and the watchers follow the databases', async () => {
 
   const folder = { reads: { dirs: [drive], closed: [], git: [], trees: [] }, data, repo: null, own: [], tmp: '/tmp/t', configDir: '/c', sessions: '/s', pin: '/p' };
   assert.ok(commandBox(folder).closed.includes(there));
-  assert.ok(credentialDenies('/home/u', '/home/u/.claude', data).includes(`Read(/${there}/state.db*)`));
+  const denies = credentialDenies('/home/u', '/home/u/.claude', data);
+  for (const f of [`${there}/state.db*`, `${data}/backups/before-move/*/state.db*`]) assert.ok(denies.includes(`Read(/${f})`), f);
   assert.equal(moveToNoCow(join(data, 'coordinator.db'), hostOps).note, ON_ANOTHER_DRIVE);
   assert.ok(lstatSync(join(data, 'coordinator.db')).isSymbolicLink());
 

@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Move Citadel's three live databases to another drive, or back (#3186). A person runs it, at a quiet hour:
 #   tools/move-databases.sh /data/cara/citadel     # there
+#   tools/move-databases.sh --check                # after the next nightly backup: may the old files go? Changes nothing
 #   tools/move-databases.sh --back                 # into the data folder again, with everything written since
 # It restarts the service with one extra step before the server starts (ExecStartPre, from a drop-in under
 # $XDG_RUNTIME_DIR that it removes again): copy each file, compare the copy byte for byte, then put a link at the old name.
 # Requests wait in claude-coordinator.socket meanwhile. Stopping the service instead would not hold: the socket starts it
 # again at the next request. Any failure before the links leaves every file where it was and the server starts on them;
 # one while linking leaves each file whole in one place or the other, and running this again finishes it.
-# The old files stay, in backups/before-move-<time>/ (or, coming back, in the other folder). Nothing deletes those but a person.
+# The old files stay, in backups/before-move/<time>/ (or, coming back, in the other folder). Nothing deletes those but a person.
 set -euo pipefail
 umask 077
 
@@ -64,7 +65,7 @@ swap() {
   if [[ $1 == --back ]]; then back=1 there=$(linked); fi
   [[ -n $there ]] || die "the databases are not on another drive"
   stamp=$(date +%Y%m%d-%H%M%S)
-  if [[ $back ]]; then aside=$there/before-move-$stamp; else aside=$DATA/backups/before-move-$stamp; fi
+  if [[ $back ]]; then aside=$there/before-move/$stamp; else aside=$DATA/backups/before-move/$stamp; fi
 
   # Every copy first, so a failure in one moves none.
   for n in "${NAMES[@]}"; do
@@ -123,7 +124,47 @@ if [[ ${1-} == --swap ]]; then
   exit 0
 fi
 
-[[ $# == 1 ]] || { sed -n '2,5p' "$0"; exit 2; }
+# May the old files go? Each old file, the live one and the first nightly backup made from the new place must be whole and hold
+# the same tables. The copies were compared byte for byte in the move, so a table with fewer rows since is the app's own deleting.
+check() {
+  local n old live night since f label bad='' was now table rows
+  there=$(linked)
+  [[ -n $there ]] || die "the databases are in $DATA: nothing to check"
+  curl -fsS --max-time 10 "$URL/api/health" >/dev/null || die "Citadel isn't answering"
+  for n in "${NAMES[@]}"; do
+    [[ -L $DATA/$n ]] || { say "$n: still on the old drive"; bad=1; continue; }
+    since=$(stat -c %Y "$DATA/$n") # the link's own time: when it moved
+    old=$(find "$DATA/backups/before-move" -name "$n" | sort | tail -n 1)
+    night=$(find "$DATA/backups" -maxdepth 1 -name "${n%.db}-[0-9]*.db" | sort | tail -n 1)
+    [[ -n $old ]] || { say "$n: no old file to compare with"; bad=1; continue; }
+    if [[ -z $night || $(stat -c %Y "$night") -lt $since ]]; then say "$n: no nightly backup since the move yet"; bad=1; night=''; fi
+    was=$(tables "file:$old?immutable=1") || { say "$n: the old file can't be read"; bad=1; continue; }
+    for label in old live nightly; do
+      case $label in old) f="file:$old?immutable=1" ;; live) f="file:$there/$n?mode=ro" ;; nightly) f=${night:+"file:$night?immutable=1"} ;; esac
+      [[ -n $f ]] || continue
+      if [[ $(calm "$f" "PRAGMA integrity_check;" 2>&1) != ok ]]; then say "$n: the $label file FAILS its integrity check"; bad=1; continue; fi
+      now=$(tables "$f") || { say "$n: the $label file can't be read"; bad=1; continue; }
+      while IFS='|' read -r table rows; do
+        f=$(awk -F'|' -v t="$table" '$1 == t { print $2 }' <<<"$now")
+        if [[ -z $f ]]; then say "$n: the $label file has no table $table"; bad=1
+        elif ((f < rows)) && [[ $label != nightly || $table != contraption_turn_audit ]]; then say "$n: $table had $rows rows and the $label file has $f"; fi
+      done <<<"$was"
+      say "$n: the $label file is whole ($(wc -l <<<"$now") tables, $(awk -F'|' '{ s += $2 } END { print s + 0 }' <<<"$now") rows)"
+    done
+  done
+  [[ ! $bad ]] || die "keep the old files: not everything above passed"
+  say "all three are whole in the old files, the live ones and a nightly backup made since. The old files in $DATA/backups/before-move can go, once a person says so."
+}
+# Behind the app's own reads: these go through whole files.
+calm() { nice ionice -c 3 sqlite3 -readonly -cmd ".timeout 30000" "$@"; }
+# Each table of $1 with its rows, as name|rows.
+tables() {
+  local q
+  q=$(calm "$1" "SELECT group_concat('SELECT ' || quote(name) || ', count(*) FROM \"' || name || '\"', ' UNION ALL ') FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%';") && calm "$1" "$q;"
+}
+
+[[ $# == 1 ]] || { sed -n '2,6p' "$0"; exit 2; }
+if [[ $1 == --check ]]; then check; exit; fi
 if [[ $1 == --back ]]; then
   there=$(linked)
   [[ -n $there ]] || die "the databases are in $DATA already"
@@ -192,3 +233,4 @@ for n in "${NAMES[@]}"; do
 done
 { [[ $placed ]] && grep -qx 'exit 0' "$result" 2>/dev/null; } || die "the move didn't finish. Citadel is up; every database is whole, and running this again is safe."
 say "done: Citadel is up, with its databases in $into"
+[[ $1 != --back ]] || say "the copies left in $there/before-move hold every minion's sessions, and Citadel guards that folder no longer: delete them once this has settled"

@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
+import { promisify } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { affected, parseMap } from '../tools/affected.ts';
 import { back, changesOf, hunks, reach, type Change, type Reads } from '../tools/reach.ts';
@@ -83,7 +86,7 @@ test('the parts merge into one record: a file a test also ran is not text it rea
   });
 });
 
-test('recorded and picked for real: a run function, a text read, an untracked file, and nothing without a record', () => {
+test('recorded and picked for real: a run function, a text read, and an untracked file', () => {
   const root = scratch.path('proj');
   const put = (f: string, text: string) => (mkdirSync(dirname(join(root, f)), { recursive: true }), writeFileSync(join(root, f), text));
   const git = (...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: root, encoding: 'utf8' });
@@ -123,8 +126,8 @@ test('recorded and picked for real: a run function, a text read, an untracked fi
   assert.match(refused({ all: {}, fn: {} }), /failed or ran nothing while recorded/);
   assert.match(refused({ own: [] }), /no test read a file/);
   git('checkout', '-qb', 'work');
-  const pick = (more = { CITADEL_TEST_READS: out } as Record<string, string>) =>
-    node(more, 'tools/reach.ts', '--root', root)
+  const pick = () =>
+    node({ CITADEL_TEST_READS: out }, 'tools/reach.ts', '--root', root)
       .split('\n')
       .filter(Boolean)
       .map((l) => l.split('\t').slice(0, 2).join(' '));
@@ -138,8 +141,48 @@ test('recorded and picked for real: a run function, a text read, an untracked fi
   git('checkout', '-q', 'main', '--', 'src/x.ts');
   put('public/new.js', 'export {};\n');
   assert.deepEqual(pick(), ['run test/scan.test.ts'], 'a new file is read by the test that reads every one beside it');
-  assert.match(pick({ CITADEL_TEST_READS: '' })[0], /^note no record/);
   const old = JSON.parse(gunzipSync(readFileSync(out)).toString());
   writeFileSync(out, gzipSync(JSON.stringify({ ...old, at: Date.now() - 9 * 86_400_000 })));
   assert.match(pick()[0], /^note the record of what tests reach is 9 days old/);
+});
+
+test("the record comes from the server by the turn's key, and none, a refusal or no answer is a note", async () => {
+  const root = scratch.path('fetch');
+  mkdirSync(root);
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root, encoding: 'utf8' }).trim();
+  git('init', '-qb', 'main');
+  mkdirSync(join(root, 'src'));
+  mkdirSync(join(root, 'test'));
+  writeFileSync(join(root, 'src/x.ts'), 'export const x = 1;\n');
+  writeFileSync(join(root, 'test/x.test.ts'), '');
+  git('add', '-A');
+  git('commit', '-qm', 'base');
+  writeFileSync(join(root, 'src/x.ts'), 'export const x = 2;\n');
+  const record: Reads = { sha: git('rev-parse', 'HEAD'), at: Date.now(), tests: ['test/x.test.ts'], secs: [1], files: { 'src/x.ts': { read: [0], child: [], fns: [] } } };
+  const asked: string[] = [];
+  let status = 200;
+  const server = createServer((req, res) => {
+    asked.push(`${req.headers.authorization} ${req.url}`);
+    // As the real route does: a redirect to the file itself.
+    if (status === 200 && req.url!.includes('/latest?')) return res.writeHead(302, { location: '/file' }).end();
+    res.writeHead(status).end(status === 200 ? gzipSync(JSON.stringify(record)) : '');
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const api = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const pick = async (more: Record<string, string> = {}) => {
+    const env = scriptEnv({ TMPDIR: scratch.dir, NODE_TEST_CONTEXT: undefined, CITADEL_TEST_READS: undefined, COORDINATOR_API: api, COORDINATOR_TOKEN: 'key', COORDINATOR_PROJECT: '7', ...more });
+    return (await promisify(execFile)(process.execPath, [join(import.meta.dirname, '../tools/reach.ts'), '--root', root], { env })).stdout;
+  };
+  try {
+    assert.match(await pick(), /^run\ttest\/x\.test\.ts\t/);
+    assert.deepEqual(asked, ['Bearer key /api/projects/7/ci-files/latest?workflow=test-reads.yml&name=test-reads.json.gz', 'Bearer key /file']);
+    status = 404;
+    assert.match(await pick(), /^note\tno record .*makes it nightly/);
+    status = 403;
+    assert.match(await pick(), /^note\tno record .*the server said 403/);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+  assert.match(await pick(), /^note\tno record .*didn't answer/);
+  assert.match(await pick({ COORDINATOR_TOKEN: '' }), /^note\tno record .*isn't a turn/);
 });

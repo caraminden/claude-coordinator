@@ -7,7 +7,7 @@
 // counts by how many tests share it: one of three that run a function is about it, one of three hundred just starts a
 // server. So a test is picked when (tests sharing it) x (its seconds) is at most PRICE; the rest is CI's.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 
@@ -109,24 +109,33 @@ export function changesOf(root: string, base: string, to?: string): Change[] {
   ].filter((c) => !c.path.startsWith('test/'));
 }
 
-/** The newest record in the scheme's CI store, beside the repo every worktree shares (projects/<id>/repo, projects/<id>/ci-store). */
-function newest(root: string): string | null {
-  if (process.env.CITADEL_TEST_READS) return process.env.CITADEL_TEST_READS;
-  const store = join(dirname(dirname(resolve(root, git(root, 'rev-parse', '--git-common-dir').trim()))), 'ci-store', 'test-reads.yml');
-  if (!existsSync(store)) return null;
-  const files = readdirSync(store)
-    .map((d) => join(store, d, 'test-reads.json.gz'))
-    .filter(existsSync);
-  return files.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0] ?? null;
+/**
+ * The newest record, from the scheme's CI store by the turn's own key, as tools/citadel-db reads: the store's folder is on
+ * the server alone, and a turn may run on a lent machine or in a container. A string says why there is none.
+ */
+async function newest(): Promise<Reads | string> {
+  const { CITADEL_TEST_READS: file, COORDINATOR_API: api, COORDINATOR_TOKEN: token, COORDINATOR_PROJECT: project } = process.env;
+  let bytes: Uint8Array;
+  if (file) bytes = readFileSync(file);
+  else if (!api || !token || !project) return "it is read with a turn's key, and this isn't a turn";
+  else {
+    try {
+      const res = await fetch(`${api.replace(/\/$/, '')}/api/projects/${project}/ci-files/latest?workflow=test-reads.yml&name=test-reads.json.gz`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
+      if (!res.ok) return res.status === 404 ? '.github/workflows/test-reads.yml makes it nightly' : `the server said ${res.status}`;
+      bytes = new Uint8Array(await res.arrayBuffer());
+    } catch {
+      return "the server didn't answer";
+    }
+  }
+  return JSON.parse(gunzipSync(bytes).toString());
 }
 
 if (import.meta.main) {
   const arg = (name: string, or: string) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : or);
   const root = resolve(arg('--root', join(import.meta.dirname, '..')));
-  const file = newest(root);
-  if (!file) console.log('note\tno record of what tests reach here (.github/workflows/test-reads.yml makes it nightly), so the pick goes by the map and names alone');
+  const rec = await newest();
+  if (typeof rec === 'string') console.log(`note\tno record of what tests reach (${rec}), so the pick goes by the map and names alone`);
   else {
-    const rec: Reads = JSON.parse(gunzipSync(readFileSync(file)).toString());
     const days = Math.floor((Date.now() - rec.at) / 86_400_000);
     if (days > 7) console.log(`note\tthe record of what tests reach is ${days} days old: .github/workflows/test-reads.yml has stopped making it`);
     const changes = changesOf(root, git(root, 'merge-base', arg('--base', 'main'), 'HEAD').trim());

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, chmodSync, closeSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, closeSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, rmdirSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
@@ -1021,6 +1021,13 @@ test('a file in the way of a folder goes before what is in that folder comes, in
   renameSync(join(s.prefix + shared, 'was'), join(s.prefix + shared, 'other', 'index.md'));
   await s.machine.sync({ final: true });
   assert.equal(readFileSync(join(shared, 'other', 'index.md'), 'utf8'), 'x');
+  // And back, over the folder, which holds an empty one too.
+  mkdirSync(join(shared, 'other', 'empty'));
+  renameSync(join(s.prefix + shared, 'other', 'index.md'), join(s.prefix + shared, 'was'));
+  rmdirSync(join(s.prefix + shared, 'other'));
+  renameSync(join(s.prefix + shared, 'was'), join(s.prefix + shared, 'other'));
+  await s.machine.sync({ final: true });
+  assert.equal(readFileSync(join(shared, 'other'), 'utf8'), 'x');
   assert.deepEqual(s.notes, []);
 });
 
@@ -1085,6 +1092,7 @@ test('work no commit holds that a turn deletes or replaces in its worktree there
   put(join(s.cwd, 'loose', 'draft.txt'), 'draft one');
   put(join(s.cwd, 'b.txt'), 'edited, not committed');
   await s.machine.sync({ start: true });
+  sh(s.repo, 'branch', 'fix/gone-add');
   const refs = () => sh(s.repo, 'for-each-ref', '--format=%(refname)', 'refs/citadel/kept/7').split('\n').filter(Boolean);
   // Git holds the one, and the other is only elsewhere now.
   unlinkSync(join(s.there, 'dir', 'gone.txt'));
@@ -1107,6 +1115,7 @@ test('work no commit holds that a turn deletes or replaces in its worktree there
   assert.equal(sh(s.repo, 'show', `${last}:work/b.txt`), 'edited, not committed');
   await s.machine.sync({ start: true });
   assert.equal(sh(s.prefix + s.repo, 'for-each-ref', 'refs/citadel/kept'), '', 'kept here, not sent there');
+  assert.notEqual(sh(s.prefix + s.repo, 'for-each-ref', 'refs/heads/fix/gone-add'), '', 'a branch is no such ref, whatever its name');
 });
 
 test('a transcript’s end that never got home is kept when the server’s goes over it, and sent home aside', async () => {

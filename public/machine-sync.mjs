@@ -13,7 +13,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, realpathSync } from 'node:fs';
-import { chmod, copyFile, cp, link, lstat, mkdir, mkdtemp, open, readFile, readdir, readlink, realpath, rename, rm, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, cp, link, lstat, mkdir, mkdtemp, open, readFile, readdir, readlink, realpath, rename, rm, rmdir, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize, relative, sep } from 'node:path';
@@ -792,6 +792,12 @@ export class Frames {
   }
 }
 
+/** Remove a folder that holds no file, only empty folders: deletes leave those behind. Throws on one that does. @param {string} dir */
+async function dropEmpty(dir) {
+  for (const e of await readdir(dir, { withFileTypes: true })) if (e.isDirectory()) await dropEmpty(join(dir, e.name));
+  await rmdir(dir);
+}
+
 /**
  * Take in a frame's files, each written aside and renamed into place, whole, only while the copy here is still `expect`
  * (what the sender thought it was). Returns what became of each: its size and time here now, or why it was left.
@@ -842,10 +848,14 @@ export async function take(frames, files, place, mtime, keep) {
           await utimes(part, at, at);
           // One that only grew holds the old one (its hash above says so).
           if (keep && here && !f.from && !(here[0] === f.size && (await sha256(part, f.size)) === (await sha256(to.file, f.size)))) await keep(f, to);
-          await rename(part, to.file);
+          await rename(part, to.file).catch(async (err) => {
+            if (err.code !== 'EISDIR') throw err;
+            await dropEmpty(to.file);
+            await rename(part, to.file);
+          });
           said.push({ ok: /** @type {Stat} */ (await statOf(to.file)) });
         } catch {
-          // A folder where the file should go, say: the other copy stays where it is.
+          // A folder with files where the file should go, say: the other copy stays where it is.
           said.push({ left: 'refused' });
         }
       }
@@ -1496,7 +1506,7 @@ export class Machine {
     // Deletes last, and not one of a file that is still to arrive: a moved one goes from its old place once it is in its new
     // one, unless its old place is what is in the way (its copy there is kept).
     const stuck = left.map((rel) => local.get(rel));
-    const drops = plan.dropThere.filter((p) => !stuck.some((st) => same(st, base[p].l)) || left.some((rel) => rel.startsWith(p + sep))).map((rel) => ({ rel, size: 0 }));
+    const drops = plan.dropThere.filter((p) => !stuck.some((st) => same(st, base[p].l)) || left.some((rel) => rel.startsWith(p + sep) || p.startsWith(rel + sep))).map((rel) => ({ rel, size: 0 }));
     for (const batch of batches(drops)) for (const p of (await this.json('drop', { root: root.id, all: drops.length, files: batch.map(({ rel }) => ({ rel, expect: remote.get(rel) })) })).dropped) delete base[p];
     // A file deleted there may have been in the way of a folder.
     if (left.length && drops.length) left = await this.push(root, at, left, remote, base, true);

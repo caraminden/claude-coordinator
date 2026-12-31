@@ -8,7 +8,7 @@
 // started from: a worktree with a landing running in it, or one that moved meanwhile, is left as it is and the
 // machine's copy is kept in refs/citadel/kept/<ticket>/, which the minion's chat says.
 import { createHash } from 'node:crypto';
-import { access, appendFile, copyFile, link, mkdir, mkdtemp, readFile, rename, writeFile } from 'node:fs/promises';
+import { access, appendFile, copyFile, link, mkdir, mkdtemp, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { basename, dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -213,7 +213,7 @@ async function lookGit(d: StateDeps, dir: string, at: string, t: Ticket, w: Work
 }
 
 /** A ref keepLost made. */
-const GONE = /\/gone-[0-9a-f]+$/;
+const GONE = /^refs\/citadel\/kept\/.*\/gone-[0-9a-f]+$/;
 /** Files deleted at once that the chat hears of: what a turn does by itself is no news, a whole folder may be a mistake. */
 const MANY = 50;
 
@@ -234,7 +234,7 @@ interface Commit {
   nested?: unknown;
 }
 
-/** What the turn deleted, or replaced for the first time, that neither a commit nor its new files hold: the worktree as it was is the last that has it, and is kept. */
+/** What the turn deleted, or replaced for the first time, that neither a commit nor its new files hold: the worktree as it was is the last that has it, and is kept. Returns what to do once it is applied. */
 async function keepLost(d: StateDeps, dir: string, at: string, t: Ticket, w: Work, cur: { sha: string; head: string }, snap: string) {
   const g = async (...args: string[]) => (await git(['--git-dir', w.common, ...args])).split('\0').filter(Boolean);
   // `:<mode> <mode> <old blob> <new blob> <D or M>`, then the path.
@@ -247,7 +247,7 @@ async function keepLost(d: StateDeps, dir: string, at: string, t: Ticket, w: Wor
   if (!deleted && (!lost.length || Object.keys(await refsOf(w.common, [`refs/citadel/kept/${t.id}/${basename(dir)}`])).some((r) => GONE.test(r)))) return;
   const ref = await keep(w, t.id, dir, `gone-${cur.sha.slice(0, 12)}`, cur.sha);
   console.log(`machine sync: ${pacificStampYear(Date.now())} #${t.number ?? t.id} from ${at}, worktree: ${deleted} deleted, ${lost.length - deleted} replaced, kept in ${ref}`);
-  if (deleted >= MANY) once(d, dir, t.id, `dropped work ${deleted}`, `${deleted} files in the worktree that no commit holds were deleted on ${at}, so they are deleted here too. If that was a mistake: they are kept in ${ref} (its work/ folder).`);
+  return () => deleted >= MANY && once(d, dir, t.id, `dropped work ${deleted}`, `${deleted} files in the worktree that no commit holds were deleted on ${at}, so they are deleted here too. If that was a mistake: they are kept in ${ref} (its work/ folder).`);
 }
 
 async function commit(d: StateDeps, dir: string, at: string, t: Ticket, w: Work, body: Commit) {
@@ -298,7 +298,7 @@ async function commit(d: StateDeps, dir: string, at: string, t: Ticket, w: Work,
       const ref = await keep(w, t.id, dir, `before-${cur.sha.slice(0, 12)}`, cur.sha);
       once(d, dir, t.id, 'nested-files', `The files of ${nested.join(', ')} that were here are kept in ${ref} (its work/ folder).`);
     }
-    await keepLost(d, dir, at, t, w, cur, snap);
+    const say = await keepLost(d, dir, at, t, w, cur, snap);
     const own: string[] = [];
     const moves: string[] = [];
     for (const r of refs) {
@@ -310,6 +310,7 @@ async function commit(d: StateDeps, dir: string, at: string, t: Ticket, w: Work,
     }
     try {
       await apply(d, w, t.id, snap, cur.sha, moves);
+      say?.();
       accepted.push(...own);
       applied = true;
       break;
@@ -379,8 +380,15 @@ function keeper(root: StateRoot, t: Ticket, at: string) {
       const kept = join(to, root.id, rel);
       await mkdir(dirname(kept), { recursive: true });
       const file = join(root.home, rel);
-      // A link is refused for a file another account owns.
-      await (deleted ? rename(file, kept) : link(file, kept).catch(() => copyFile(file, kept)));
+      const copy = () => copyFile(file, kept);
+      // A link is refused for a file another account owns; neither crosses to another disk.
+      if (!deleted) await link(file, kept).catch(copy);
+      else
+        await rename(file, kept).catch(async (err) => {
+          if (err.code !== 'EXDEV') throw err;
+          await copy();
+          await unlink(file);
+        });
       count++;
     },
     async log(what: 'deleted' | 'replaced') {

@@ -303,6 +303,7 @@
   "coordinatorAccess": ["rare",1,"readdirSync fallback only if openTickets unset; runner always sets it"]
  },
  "src/turn-run.mjs": {
+  "keepPooled": ["boot",1,"turn wrapper and supervisor processes, not the server"],
   "put": ["boot",2,"wrapper/supervisor child process, not the server"],
   "takeSpec": ["boot",3,"wrapper/supervisor child process, not the server"],
   "claimSpec": ["boot",1,"wrapper/supervisor child process, not the server"],

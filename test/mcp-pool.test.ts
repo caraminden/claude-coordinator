@@ -426,9 +426,8 @@ test("a pool that takes over mid-turn on another port answers on the running tur
     const first = await pid();
     writeFileSync(${JSON.stringify(join(r, 'first.json'))}, JSON.stringify(first));
     let now = first;
-    // timing-ok: the stand-in's polling pace, with its own deadline
     // poll-ok: runs in the stand-in's own process; its deadline reaches the asserts as a refused call
-    for (const end = Date.now() + 15000; (now === first || !now) && Date.now() < end; ) { await new Promise((x) => setTimeout(x, 100)); now = await pid(); }
+    for (const end = Date.now() + 15000; (now === first || !now) && Date.now() < end; ) { await new Promise((x) => setTimeout(x, 100)); now = await pid(); } // timing-ok: its polling pace
     const status = await fetch(base + '/mcp', { method: 'POST', headers: { Authorization: 'Bearer ' + process.env.COORDINATOR_TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'set_thread_status', arguments: { note: 'back' } } }) }).then((x) => x.status, (e) => e.cause.code);
     writeFileSync(${JSON.stringify(join(r, 'out.json'))}, JSON.stringify({ first, now, status }));
     console.log(JSON.stringify({ type: 'result' }));`,

@@ -38,13 +38,11 @@ A loop is a fair trial: `citadel:fair-trial` holds the general rules, and these 
    feeds the code something the app never makes, or pins how a thing is done that people see only the result of, goes in
    the case's `unfair` list. A red counts only when it is red twice, as a busy box makes boots time out. After a change, `rescore` every version.
 3. **Rules** (its gate 2): commit `RULES.md` before the first run in 4.
-4. **Room** (its gate 3): run the unchanged skill once per case (`--version screen=<kit> --runs 1`). A skill that passes everything
-   has nothing to gain here, so swap in harder bugs until a good part fail, and keep a few easy ones to catch a
-   rewrite that breaks what worked.
+4. **Room** (its gate 3): run the unchanged skill once per case (`--version screen=<kit> --runs 1`). Swap in
+   harder bugs until a good part fail, and keep a few easy ones to catch a rewrite that breaks what worked.
    Then run `orig-a` and `orig-b` alone and read the last line of `report --orig orig-a,orig-b`: the smallest gain the set
-   can show, beside all there is to win. When the first is most of the second, add cases with room before paying for a
-   rewrite's runs. In the pilot only 5 of its 12 held-out cases had room, so it could show a gain of 6.5 points where
-   7.2 were left. By its spread, 12 cases with room at 3 runs show about 13 points of about 18,
+   can show, beside all there is to win. In the pilot only 5 of its 12 held-out cases had room, so it could show a gain
+   of 6.5 points where 7.2 were left. By its spread, 12 cases with room at 3 runs show about 13 points of about 18,
    and 20 cases about 9.
 5. **Rewrite** a copy of the kit folder (`cp -r kit "$TMPDIR/kit-looped"`), from `waste` and the training runs only.
    `waste` refuses held-out cases. Keep examples in the text unlike any case: the pilot's second draft had one that

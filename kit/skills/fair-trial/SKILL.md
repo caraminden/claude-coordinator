@@ -46,8 +46,8 @@ Write `RULES.md` and commit it, or keep it dated beside the results, before any 
   Say why a gap that size matters to people, and how often luck alone would give it. Beside it, the
   most extra false alarms "better" may carry.
 - **Cost:** the price of the whole trial, with finding cases, judging and checks (a third to nearly as
-  much again as the runs), and the figure at which you stop and ask. A price nobody has agreed to goes
-  on a card before the first paid run.
+  much again as the runs), and the figure at which you stop and ask. A trial priced past $50, or past
+  what its brief allows, goes on a card before the first paid run.
 
 *Go on when* someone else could reach the verdict from the file and the scores alone. From the first
 scored run the rules are frozen. The case list alone may still grow, in gate 3. A rule that turns out
@@ -85,3 +85,8 @@ Give the verdict in the rules file's words, then price beside quality for each v
 can't show, and the smallest gain it could have shown. "Can't tell" keeps today's version, and doesn't
 mean the two are equal. Whether to adopt the winner is a person's: ask with a card, unless they
 already said to switch on this result.
+
+Keep the trial so the next one can start from it: the rules file, the cases with their right answers,
+every raw answer and judge's mark, and the commands that ran it, in the scheme's shared folder beside
+the report (or in the repo, when it will be run again). People's private words stay where they were;
+keep a pointer to them.

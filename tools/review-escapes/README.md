@@ -17,8 +17,7 @@ already reviewed or judged in `--out` is skipped, so a stopped run picks up wher
 runs `claude -p` on the asker's own Claude login: about $32 a Sonnet pass over both sets (escapes $23, planted $9; #2079, 2026-11-25, up from $8–10 when reviews read less), $47 on Opus (older figure), plus $2 of judging. One pass can swing by 3 named bugs.
 
 A new test of a reviewer follows `citadel:fair-trial`. The kept passes to read first are in the shared folder's `reports/`: two of
-them, scored together, showed that a second review finds more, three days before anyone paid to test it. The reviews were about
-55% to 75% of what the Dec 2026 tests cost. `run` books its cost on the
+them, scored together, showed that a second review finds more, three days before anyone paid to test it. `run` books its cost on the
 minion that ran it, except from a `citadel-job`, which prints `Not booked`: book that yourself with `report_spend`. A `run` that is killed books nothing either.
 
 ## Files

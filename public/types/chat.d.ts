@@ -195,7 +195,7 @@ export interface ClaudeEvent {
   message?: { content?: ChatBlock[] | string };
 }
 
-/** A picture or file waiting on a message, as a draft saves it (composer.js createAttachments). */
+/** A picture or file waiting on a message, as a draft saves it (attachments.js createAttachments). */
 export interface SavedItem {
   mediaType?: string;
   data?: string;

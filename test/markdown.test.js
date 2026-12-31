@@ -6,7 +6,7 @@ import { copyPayload, linkify, linkifyHtml, renderMarkdown, slug } from '../publ
 import { linkThreadRefs, linkUrls } from '../public/threadrefs.js';
 import { struckSource } from '../public/strike.js';
 
-// Headings as written, as Citadel draws documents and chat (core.js markdownDoc).
+// Headings as written, as Citadel draws documents and chat (chat-markdown.js markdownDoc).
 const md = (src, opts) => renderMarkdown(src, { headingBase: 1, ...opts });
 const chat = (src) => renderMarkdown(src, { breaks: true, headingBase: 1, text: (h) => linkThreadRefs(linkUrls(h), 2) });
 

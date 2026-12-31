@@ -1,5 +1,4 @@
 // The top bar's usage meters: Claude's plan or API key, Codex and Gemini, and the switches in their menus.
-// Moved out of core.js (#3210).
 /** @import { ClaudeUsage, CodexState, CodexUsage, CodexWindow, MeterWindow, PlanUsage } from './types/usage.js' */
 import { accountLine, combineWindows } from './claudeusage.js';
 import { markCeiling } from './ai-use.js';

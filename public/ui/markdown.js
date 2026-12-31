@@ -1,5 +1,5 @@
 // Citadel UI: markdown. Served to apps as /apps/_citadel/ui/markdown.js (types: markdown.d.ts beside
-// it) and imported by Citadel's own core.js, so both draw markdown the same way. Docs:
+// it) and imported by Citadel's own chat-markdown.js, so both draw markdown the same way. Docs:
 // kit/skills/contraption-ui/SKILL.md.
 //
 // Every file in public/ui/ is standalone, because apps load it from outside Citadel's pages:
@@ -12,7 +12,7 @@
 //
 // Markdown to HTML, for chat messages and documents: GitHub-flavoured where the docs we show use it
 // (audited against Delve's in #155). renderMarkdown is pure string work, so it tests without a
-// browser; markdownDoc in Citadel's core.js hangs Citadel's links, file cards and #N refs on its hooks.
+// browser; markdownDoc in Citadel's chat-markdown.js hangs Citadel's links, file cards and #N refs on its hooks.
 // Raw HTML is escaped, all but <br>.
 
 /** @param {string} s */

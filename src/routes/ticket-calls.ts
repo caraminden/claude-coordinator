@@ -1,6 +1,5 @@
 // What a minion's own turn asks of the server about its minion: status, messages to others, shipping, waits and wakes,
 // spend and closing. Who may call each route is its `who` (src/http.ts).
-// Moved out of tickets.ts (#3210).
 import { azureSpeech } from '../azure-speech.ts';
 import { bookSpend, parseSpend } from '../outside-spend.ts';
 import { owedHint } from '../owed-steps.ts';

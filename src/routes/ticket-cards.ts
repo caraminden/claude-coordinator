@@ -1,6 +1,5 @@
 // Cards waiting on people in a minion's chat: asking (questions, a secret's masked field), settling and dismissing one,
 // and the answer that comes back. Who may call each route is its `who` (src/http.ts).
-// Moved out of tickets.ts (#3210).
 import { answerableCard, answerText } from '../card-answer.ts';
 import { heldBy, shipCard, typedSince } from '../card-hold.ts';
 import { type CardQuestion, choicesDoc, cleanQuestions, type SecretAsk, secretAsk, setWarning } from '../card-questions.ts';

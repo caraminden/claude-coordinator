@@ -1,5 +1,4 @@
 // The chats' histories kept for this session, so reopening one fetches only what is new, and fetched ahead on hover.
-// Moved out of core.js (#3210).
 /** @import { EventsPage } from './types.js' */
 import { api, view } from './base.js';
 import { inLine, withOlder } from './history-gap.js';

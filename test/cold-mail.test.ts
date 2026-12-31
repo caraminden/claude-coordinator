@@ -130,7 +130,7 @@ test("the Taskmaster's message to a minion idle 90 minutes wakes it, urgent or n
 test("a card's answer, addressed (#687) or not, wakes an idle asker at once: never held mail", async () => {
   const cold = ticket('coordinator', 2 * 3_600_000);
   const before = promptCount();
-  // As routes/tickets.ts deliverAnswer hands every answer, plan verdict and notes verdict back.
+  // As routes/ticket-cards.ts deliverAnswer hands every answer, plan verdict and notes verdict back.
   runner.send(cold.id, 'Joshua', 'My answers to your question card: 3 slots', [], { answer: { questionId: 'q1', answers: [{ selected: ['3 slots'], other: '' }] } });
   const shown = lastMessage(cold.id);
   assert.deepEqual([shown.author, shown.mail, shown.cold, shown.answer.questionId], ['Joshua', undefined, undefined, 'q1']);

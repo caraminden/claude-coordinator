@@ -1,5 +1,4 @@
 // A chat's markdown: file cards and previews, #N and PR links, and where a pull request's link goes (api/prs).
-// Moved out of core.js (#3210).
 /** @import { PrRepo, PrTarget } from './threadrefs.js' */
 import { openView, api, baseName, fileExt, fileHref, fileKind, fileUrl, h, isLocalPath, shortPath, threadLabel, view } from './base.js';
 import { schedulePaintRefs } from './refstate.js';

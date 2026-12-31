@@ -355,7 +355,7 @@ test("Citadel's map: a change to runner.ts or db.ts runs the slow pinning tests 
   const cards = ['plan-cards', 'dismiss-card', 'machine-notes-cards', 'question-images', 'release-key-cards'].map((n) => `test/${n}.test.ts`);
   for (const t of ['test/show-parts.test.ts', 'test/hand-built-parts.test.ts']) assert.ok(narrow('public/reviews.js').includes(t), t);
   assert.ok(narrow('src/mcp-cards.ts').includes('test/tool-rules-moved.test.ts'));
-  for (const f of ['src/routes/tickets.ts', 'src/routes/proposals.ts', 'src/card-questions.ts', 'src/plan-cards.ts', 'src/judge-gate.ts']) for (const t of cards) assert.ok(narrow(f).includes(t), `${f} picks ${t}`);
+  for (const f of ['src/routes/tickets.ts', 'src/routes/ticket-cards.ts', 'src/routes/proposals.ts', 'src/card-questions.ts', 'src/plan-cards.ts', 'src/judge-gate.ts']) for (const t of cards) assert.ok(narrow(f).includes(t), `${f} picks ${t}`);
   // A module tickets.ts merely imports takes none of them, and the named files keep what they inherited.
   assert.ok(!narrow('src/azure-speech.ts').some((t) => cards.includes(t)), 'the card rows are not inherited');
   assert.ok(narrow('src/plan-cards.ts').includes('test/list-reads.test.ts'));

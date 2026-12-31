@@ -1,6 +1,5 @@
 // What a message carries besides its words: images shrunk to what Claude can read, files uploaded as
 // they are added, and their drafts (IndexedDB, since images are too big for localStorage).
-// Moved out of composer.js (#3210).
 /** @import { SavedItem } from './types/chat.js' */
 import { formatSize, h } from './base.js';
 import { base64Url, blobBase64 } from './bubbles.js';

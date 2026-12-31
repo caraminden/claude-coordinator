@@ -206,7 +206,7 @@ button.secondary:is(.act-reopen, .act-unpark) { --act: var(--done); }
 .grunts .grunt { border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; }
 .grunts .grunt > summary { padding-left: 0.25rem; padding-right: 0.25rem; }
 .msg p { margin: 0.35rem 0; }
-/* Rendered Markdown (core.js markdownDoc), in messages, plan cards and narration alike: long words and
+/* Rendered Markdown (chat-markdown.js markdownDoc), in messages, plan cards and narration alike: long words and
    paths wrap, and code blocks and tables scroll in their own box, so nothing widens the page. */
 /* Its own look (code, tables, task lists) comes with ui/markdown.js as .cui-md; these are Citadel's extras. */
 .tool pre { background: var(--code-bg); padding: 0.6rem; border-radius: 6px; overflow-x: auto; white-space: pre-wrap; margin: 0.4rem 0; }
@@ -276,7 +276,7 @@ a.file-chip:hover { border-color: var(--muted); }
 .md .file-preview img, .md .file-preview video { --pic-max: 22rem; display: block; max-width: 100%; max-height: var(--pic-max); border-radius: 8px; border: 1px solid var(--line); background: var(--code-bg); }
 .md .file-preview:hover img, .md .file-preview:hover video { border-color: var(--accent); }
 .md .file-preview .caption { display: block; font-size: 0.82em; color: var(--muted); margin-top: 0.2rem; }
-/* Not clickable until the server has found the file (checkFileLinks in core.js). */
+/* Not clickable until the server has found the file (checkFileLinks in chat-markdown.js). */
 /* The markdown Copy button (ui/markdown.js), as the Machines page's: the global button rule would make it an accent button. */
 .md .cui-copy { background: transparent; color: var(--ink); border: 1px solid var(--control-line); border-radius: 6px; padding: 0.15rem 0.5rem; font: 500 var(--citadel-size-small)/1.3 var(--citadel-font); }
 .md .checking { pointer-events: none; }

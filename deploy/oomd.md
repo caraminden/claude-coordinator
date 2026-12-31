@@ -23,11 +23,6 @@ The pressure figure is how much of the time every task in the group was waiting 
 about a tenth of the time, for a whole minute. `citadel-turns.slice` itself has no `MemoryHigh` any more and reserves
 `MemoryLow=8G` (the reasons are in that file).
 
-The server's memory guard acts before these rules (#3199): `src/memory-ease.ts` reads how much of `citadel.slice`'s own
-RAM and swap is left, and under 6 GB `src/growth-stop.ts` holds the turn that causes it low enough to bring the slice back under
-its `MemoryHigh`. On 2026-12-31 nothing did: one turn filled both, the kernel throttled everything in the slice, and at 90% for 60 s
-oomd killed a ship, which freed almost nothing. A burst faster than the guard's 5 s reading, or one in a container, still gets that far.
-
 People's containers can't be made a last pick. Podman hands each container's payload cgroup (where all of that
 person's turns run) to the container's own uid, and oomd honours `avoid` only on cgroups owned by root or by the user
 whose manager it watches. So oomd ranks a container like a ship, by its reclaim activity, and one kill there ends every

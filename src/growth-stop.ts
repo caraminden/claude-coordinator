@@ -15,8 +15,10 @@
 //
 // Why this isn't 2026-11-20 again: that line sat on the whole turns slice, every turn stalled at it and CachyOS's oomd
 // rule killed 23. This one is on one turn's scope; the turns slice has no oomd pressure rule since #1338
-// (deploy/oomd.md), and citadel.slice's 90%-for-60-s rule counts only time when *every* task in Citadel is stalled,
-// which one held turn can't cause. Containers' turns share one container cgroup per person, so they aren't held here.
+// (deploy/oomd.md). citadel.slice's 90%-for-60-s rule counts the time its tasks wait on memory with none running, by core: a held
+// turn of 6 processes measured 91% with the rest of its slice idle, 78% beside one busy core, 66% beside two (#3199). So a hold
+// on an otherwise idle Citadel can still get there, as the same turn unheld did. Containers' turns share one container cgroup per
+// person, so they aren't held here.
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { hostDir, hostText } from './host-signals.ts';

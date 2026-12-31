@@ -130,14 +130,15 @@ export function startLine(dir: string): string | null {
   const s = starts.get(dir);
   if (!s) return null;
   const doing = {
-    folder: '',
+    folder: ' to start it',
     box: ': opening its container',
     line: ": copying another minion's files first",
-    files: s.left || s.got > 1e6 ? `: copying files, ${size(s.got)} of ${size(s.got + s.left)}` : ': copying files',
+    files: s.left || s.got > 1e6 ? `: ${size(s.got)} of ${size(s.got + s.left)} copied` : ': copying files',
     packages: ': installing packages',
-    launch: '',
+    launch: ' to start it',
   };
-  return `Waiting for ${s.name} to start it${s.step ? doing[s.step] : ''}`;
+  // Short: the chat's bar cuts it, on a phone at about 32 letters.
+  return `Waiting for ${s.name}${doing[s.step ?? 'folder']}`;
 }
 
 /** What a person reads of the step a start was stuck on: "it got stuck copying its files". */

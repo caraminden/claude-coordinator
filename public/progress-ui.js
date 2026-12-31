@@ -254,7 +254,7 @@ export function renderProgress() {
   const step = server ? '' : view.ticket.worker_wait ? workerWaitLabel(view.ticket.worker_wait, view.ticket.start_now) : idle || alert ? headState(view.ticket) : w ? '' : view.ticket.machine_away ? view.ticket.machine_away : view.ticket.starting ? 'Starting…' : live ? stepName(p, running) : stripped;
   // What the last turn came to, after an idle chat's state.
   const rest = !idle || view.ticket.worker_wait || !stripped || stripped === 'Finished' || stripped === 'Waiting on you' || (p.turnFailed && view.ticket.status === 'error') ? '' : ` · ${stripped}`;
-  const doing = !w && live ? nowDoing(view.turnActions, Date.now()) : '';
+  const doing = !w && !view.ticket.machine_away && live ? nowDoing(view.turnActions, Date.now()) : '';
   // On a phone an alert stands alone.
   const now = alert && narrow.matches ? '' : w ? waitNow(w) : doing;
   // A phone gives the line to the running call, or to the wait a state only says there is (the words after it say which).

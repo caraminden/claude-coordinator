@@ -1086,7 +1086,10 @@ a.cabal-more { justify-self: start; display: inline-flex; align-items: center; m
 .cabal-life { color: var(--running); font-variant-numeric: tabular-nums; }
 .cabal-life[hidden] { display: none; }
 .cabal-life:not([hidden]) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; contain: inline-size; }
-.cabal-note-col { width: 52%; } /* the live line adds no width of its own (contain), or a longer name would rewrap the titles */
+/* The live line adds no width of its own (contain), or a longer name would rewrap the titles; so the columns say theirs, and a long state wraps. */
+.cabal-note-col { width: 46%; }
+.cabal-ledger .cui-chip { white-space: normal; overflow-wrap: normal; border-radius: 12px; }
+@media (min-width: 641px) { .cabal-ledger th:nth-child(2) { width: 26%; } .cabal-ledger th:nth-child(3) { width: 16%; } }
 .cabal-row.open .cabal-life { -webkit-line-clamp: none; }
 .cabal-row[data-life] .cabal-life { font-weight: 600; }
 .cabal-row[data-life="quiet"] .cabal-life { color: var(--waiting); }

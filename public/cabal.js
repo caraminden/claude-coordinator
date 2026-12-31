@@ -7,6 +7,7 @@ import { shortDuration } from './chattext.js';
 import { emptyCard, schemeTag, toneChip } from './look.js';
 import { span } from './threadstate.js';
 import { loadingLine } from './ui/state.js';
+import { pollWhileVisible } from './ui/visible.js';
 
 /**
  * @typedef {'roster' | 'sealed' | 'running' | 'idle' | 'shipping' | 'blocked' | 'merged' | 'shipped' | 'done' | 'closed'} MemberState
@@ -162,7 +163,7 @@ export function noteOf(m) {
   return { text: m.after ? `after ${m.after}` : DONE.has(m.state) && m.risk ? `${m.word} · risk ${m.risk}` : '', at: null };
 }
 
-/** A running member's line in words (#3196): how long since its last call, then what runs now. Times lead, so a phone's two lines never cut them. @param {Life} l @param {number} now the pulse's own clock @returns {{ text: string, tone: 'waits' | 'quiet' | null }} */
+/** A running member's line in words (#3196): how long since its last call, then what runs now. The time leads, so a cut line never loses it. @param {Life} l @param {number} now the pulse's own clock @returns {{ text: string, tone: 'waits' | 'quiet' | null }} */
 export function lifeText(l, now) {
   if (l.waits) return { text: "Waiting on a person's answer", tone: 'waits' };
   const what = l.grunt ? `${l.more ? `${l.more + 1} Grunts` : 'Grunt'}: ${l.grunt}` : (l.doing ?? '');
@@ -265,7 +266,7 @@ function table(rows, b, s, projectId, redraw) {
 
 /** How often an open board asks for its pulse. */
 const PULSE_MS = 10_000;
-/** @type {ReturnType<typeof setInterval> | null} */
+/** @type {(() => void) | null} stops it */
 let pulsing = null;
 
 /** The boards on show: the chat's panel and the page. */
@@ -288,20 +289,16 @@ const onShow = () => [
 
 /** Ask for the pulse while a board is on show, and stop once none is. A member whose state or note changed has the board read again; a read that fails leaves the row as it was, so a lost connection never reads as a quiet member. */
 function keepPulse() {
-  if (pulsing) return;
-  pulsing = setInterval(beat, PULSE_MS);
-  document.addEventListener('visibilitychange', beat);
+  pulsing ??= pollWhileVisible(beat, PULSE_MS);
 }
 
 async function beat() {
   const boards = onShow();
   if (!boards.length) {
-    clearInterval(pulsing ?? undefined);
-    document.removeEventListener('visibilitychange', beat);
+    pulsing?.();
     pulsing = null;
     return;
   }
-  if (document.hidden) return;
   for (const { b, s, root, reread } of boards) {
     const got = /** @type {{ pulse: Pulse } | null} */ (await api(`api/projects/${b.lead.project_id}/cabal/${b.lead.number}/pulse`).catch(() => null));
     if (!got) continue;
@@ -356,8 +353,9 @@ export async function renderCabalPanel(fresh = false) {
   if (!slot || !t) return;
   if (!panel || panel.ticket !== t.id) panel = { ticket: t.id, board: null, read: false, s: { filter: 'open', open: null, shown: false, lines: new Set() } };
   const mine = panel;
-  // Back on show after the pulse stopped: what ran then may be long over.
-  if (fresh || !mine.read || (mine.board && !pulsing)) {
+  // An empty slot is a chat just come back to: what ran when it was left may be long over.
+  if (fresh || !mine.read || (mine.board && !slot.childElementCount)) {
+    if (mine.board) drawPanel(slot, mine);
     mine.read = true; // once a chat open, then on the stream's news: every head redraw calls this
     const r = await api(`api/tickets/${t.id}/cabal`).catch(() => null);
     if (panel !== mine) return; // another chat opened meanwhile
@@ -398,6 +396,7 @@ function drawPanel(slot, p) {
     },
     p.s.shown ? 'Hide ledger' : 'Ledger',
   );
+  const top = slot.querySelector('.cabal-scroll')?.scrollTop ?? 0; // a pulse can redraw while someone reads down the ledger
   slot.replaceChildren(
     h(
       'div',
@@ -407,6 +406,8 @@ function drawPanel(slot, p) {
       p.s.shown ? h('div', { class: 'cabal-scroll' }, h('div', { class: 'cabal-tools' }, filters(b, p.s, redraw)), ledger(b, p.s, projectId, redraw)) : null,
     ),
   );
+  const scroll = slot.querySelector('.cabal-scroll');
+  if (scroll) scroll.scrollTop = top;
 }
 
 // ——— The board's own page ———

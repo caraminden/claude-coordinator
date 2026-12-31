@@ -72,9 +72,13 @@ test('after a restart the last call keeps its time, and a background Grunt stays
     { created_at: 1000, data: JSON.stringify(use('g1', 'Agent', { description: 'Draw the maps' })) },
     { created_at: 1002, data: JSON.stringify(launched('g1', 'a5f')) },
   ];
-  const back = replayed({ at: 900_000, tools: [] }, kept, 500, true);
+  const back = replayed({ at: 900_000, tools: [] }, kept, 500, ['local_bash', 'local_agent']);
   assert.deepEqual([back.at, lifeOf(back).call, lifeOf(back).grunt, lifeOf(back).more], [900_000, 1002, 'Draw the maps', 0]);
-  assert.equal(lifeOf(replayed({ at: 900_000, tools: [] }, kept, 500, false)).grunt, null);
+  assert.equal(lifeOf(replayed({ at: 900_000, tools: [] }, kept, 500, ['local_bash'])).grunt, null);
+  // Of two, one had finished: only the one that called last is still running.
+  const two = [...kept, { created_at: 1003, data: JSON.stringify(use('g2', 'Agent', { description: 'Check the text' })) }, { created_at: 1004, data: JSON.stringify(launched('g2', 'b6e')) }];
+  const one = lifeOf(replayed({ at: 900_000, tools: [] }, two, 500, ['local_agent']));
+  assert.deepEqual([one.grunt, one.more], ['Check the text', 0]);
 });
 
 test('a turn with no call yet has no age to show', () => {

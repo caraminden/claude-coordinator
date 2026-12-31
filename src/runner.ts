@@ -1687,7 +1687,7 @@ export class Runner {
     if (turn.closingByServer) this.closer.serverSetClose(ticketId);
     if (turn.deployed) this.deployedMidTurn.add(ticketId);
     // The calls it had open, in what the chat kept of this turn.
-    live.activity = replayed(live.activity, this.store.eventsOfKinds(ticketId, ['claude'], this.store.lastTurnEvent(ticketId)), live.startedAt, !!turn.background?.includes('local_agent'), (ev) => noteCalls(live.calls, ev));
+    live.activity = replayed(live.activity, this.store.eventsOfKinds(ticketId, ['claude'], this.store.lastTurnEvent(ticketId)), live.startedAt, turn.background, (ev) => noteCalls(live.calls, ev));
     this.lanes.run(ticketId, 're-attached turn', () => this.turnLine.reattach(ticketId, () => (this.lendWorker(ticketId), live.ended), live.machine?.id ?? (turn.cloud ? CLOUD_PLACE : 0)));
     // A stop's kill timers went with the last server (#3159). Not on another computer: its agent isn't back yet, so a signal would end it as away.
     if (!ended && (turn.card || ((turn.stopped || turn.paused) && !live.machine))) this.endLive(live, ticketId);

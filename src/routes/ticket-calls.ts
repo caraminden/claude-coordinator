@@ -327,12 +327,12 @@ export const ticketCallRoutes: Route[] = [
         throw refusal(
           503,
           'codex_not_ready',
-          `No picture was made: Codex can't run for ${person.name} on either computer checked, ${machine} (this turn's) or perigee. On perigee, for ${person.name}: ${why ?? 'your own Claude container is not there yet, so link your Claude in Settings first'}. Once that is done, pictures work from any computer. Until then use generate_image (OpenRouter), if they connected it.`,
+          `No picture was made: Codex can't run for ${person.name} on either computer checked, ${machine} (this turn's) or perigee. On perigee, for ${person.name}: ${why ?? 'your own Claude container is not there yet, so link your Claude in Settings first'}. Once that is done, pictures work from any computer. Until then use generate_image_gemini, if they are signed in to Gemini on this turn's computer, else generate_image (OpenRouter).`,
         );
       }
       // The ceiling they set, by their last known usage; the driver reads the live limits before it draws (overPace).
       const past = app.runner.planUsage.altPast('codex', person.id);
-      if (past) throw refusal(429, 'codex_over_pace', `${past}. Use generate_image (OpenRouter) for this one, if they connected it.`);
+      if (past) throw refusal(429, 'codex_over_pace', `${past}. Use generate_image_gemini for this one, if they are signed in to Gemini on this turn's computer, else generate_image (OpenRouter).`);
       // The caller hung up (its turn was stopped): stop drawing, so it doesn't go on spending their plan.
       const gone = new AbortController();
       res.once('close', () => gone.abort());

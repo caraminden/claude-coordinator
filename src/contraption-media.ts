@@ -364,7 +364,6 @@ async function containerImage(kind: keyof typeof DRIVERS, at: CodexAt, dir: stri
 export async function containerPng(kind: keyof typeof DRIVERS, at: CodexAt, prompt: string, refs: (string | { ext: string; bytes: Buffer })[], extra: string[], offered?: string[], signal?: AbortSignal): Promise<{ png: Buffer; usage: string | null }> {
   const d = DRIVERS[kind];
   await at.ensure();
-  signal?.throwIfAborted();
   await mkdir(at.turnsDir, { recursive: true });
   const job = await mkdtemp(join(at.turnsDir, `media-${kind}-`));
   try {
@@ -384,6 +383,8 @@ export async function containerPng(kind: keyof typeof DRIVERS, at: CodexAt, prom
     }
     const env = { ...at.env, CITADEL_CODEX_TRIPWIRE: cfg };
     const argv = ['exec', '-i', '-w', job, ...Object.entries(env).flatMap(([k, v]) => ['-e', `${k}=${v}`]), at.container, process.execPath, driver, '--image-gen', '--timeout', '600', '--out', 'out.png', ...extra, ...images];
+    // Nothing is awaited between this and the listener below, so a stop is never missed.
+    signal?.throwIfAborted();
     const r = await new Promise<{ code: number | null; err: string }>((done) => {
       const child = spawn(at.podman, argv, { stdio: ['pipe', 'ignore', 'pipe'] });
       let err = '';

@@ -1,6 +1,6 @@
 ---
 name: whole-scheme-review
-description: 'Run a round of fresh-eyes reviews over one scheme or all of them: code and architecture, then product and ideas, ending in one page of picks. Started by a person, or by a brief that names this file.'
+description: 'Run a round of fresh-eyes reviews over one scheme or all of them: code and architecture, then product and ideas, ending in one page of picks. A person asks for a round; each minion's brief names this file.'
 disable-model-invocation: true
 ---
 
@@ -20,7 +20,8 @@ skill, anything newer on how the new model reviews), and put them in the briefs,
   the first's report. A small scheme gets one minion that does both in less depth.
 - Each brief (`citadel:briefing`) says: "Open `citadel:subagents`, then Read
   `../whole-scheme-review/SKILL.md` from that skill's folder and follow 'A review minion'." That path
-  works in every scheme; the Skill tool can't open this one. The brief also names the half, the
+  works in every scheme (on Codex the folder is `../citadel-whole-scheme-review/`); the Skill tool
+  can't open this one. The brief also names the half, the
   scheme's earlier reports and what to leave alone, and gives an expected cost and a stop line.
 - Run one scheme first and fold what it taught into the other briefs before starting them.
 - Clearing old open minions is a separate job. If it ran, the product half reads its picks before
@@ -28,7 +29,7 @@ skill, anything newer on how the new model reviews), and put them in the briefs,
 
 ## A review minion
 
-Read-only on code and live data. Reports go in the scheme's `reports/<round name>/`.
+Read-only on code and live data; `.env` files and contraption keys stay unread. Reports go in the scheme's `reports/<round name>/`.
 
 ### Order
 
@@ -40,9 +41,9 @@ Read-only on code and live data. Reports go in the scheme's `reports/<round name
 
 ### Code and architecture
 
-- **Read whole areas nobody has read before**, one Grunt per area of up to about 7,000 lines, handed
-  to it in pieces of 2,000 to 3,000 (a single whole-file read stops near 105,000 characters). This is
-  where the money goes. Areas already reviewed are skipped unless they changed a lot since.
+- **Read whole areas nobody has read before**, each Grunt given 2,000 to 3,300 lines to read in full, so
+  an area of 7,000 takes two or three. This is where the money goes. Areas already reviewed are skipped
+  unless they changed a lot since.
 - **At most one themed sweep**, over what reading area by area misses: how changes interact across the
   repo, build, CI and test tooling, and behaviour under failure (retries, timeouts, a restart halfway).
 - **Architecture** you lead yourself, with Grunts returning facts with file and line. Weigh by pain:
@@ -70,9 +71,9 @@ Each reader's brief says:
 ### Checking
 
 - A fresh `citadel:finding-checker` gets the findings without the reader's reasoning, tries to disprove
-  each, and **sets severity afresh**. One round, two at most.
+  each. Its brief also asks it to **rate severity afresh** on every confirmed line. One round, two at most.
 - Open the code yourself behind every high finding and a few refuted ones. A high finding in a risky
-  area gets a second check on a stronger model.
+  area gets a second, separate checker.
 - The report lists every dropped finding with why.
 
 ### Money and models

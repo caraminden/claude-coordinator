@@ -176,6 +176,10 @@ test('own check: a check runner busy for longer than a ship waits sends it to th
   off.done();
 });
 
+// The light check's retro lines with their times out. On a busy computer, getting the side runner's lock can cross a second,
+// which adds "runner after <n>s" (never 0s): only that part, in that form, goes with the time.
+const lightRetro = (dir: string) => retro(dir, 'light check · ').map((x) => x.replace(/\d+s(?: · runner after [1-9]\d*s)?$/, 'Ns'));
+
 test("light check: with the check runner busy, a ship's own tests run on the side runner, on its branch rebased onto main, and green joins the line (#1620)", async () => {
   let holder: ReturnType<typeof spawn> | undefined;
   try {
@@ -192,10 +196,7 @@ test("light check: with the check runner busy, a ship's own tests run on the sid
     assert.equal(got('args'), `bash tools/light-check-run.sh ${git(l.r.source, 'rev-parse', `${got('head')}^`)}`, 'against main, its base');
     assert.notEqual(got('pwd'), l.wts[1], "in a scratch worktree, not the ship's");
     assert.ok(!existsSync(got('pwd')), 'its scratch worktree is gone');
-    assert.deepEqual(
-      retro(l.r.dir, 'light check · ').map((x) => x.replace(/\d+s$/, 'Ns')),
-      ['light check · ticket/2-x · green · Ns'],
-    );
+    assert.deepEqual(lightRetro(l.r.dir), ['light check · ticket/2-x · green · Ns']);
     l.done();
   } finally {
     holder?.stdin?.end();
@@ -222,10 +223,7 @@ test("light check: a red that is the ship's own is refused before the line, with
     assert.match(d.stderr, /citadel-test test\/p2\.test\.ts test\/p3\.test\.ts\)/);
     assert.match(d.stderr, /✖ test\/p2\.test\.ts:3 › breaks/, "the run's output is shown");
     assert.doesNotMatch(d.stderr, /in line for the deploy lock/);
-    assert.deepEqual(
-      retro(l.r.dir, 'light check · ').map((x) => x.replace(/\d+s$/, 'Ns')),
-      ['light check · ticket/2-x · red: test/p2.test.ts, test/p3.test.ts · Ns'],
-    );
+    assert.deepEqual(lightRetro(l.r.dir), ['light check · ticket/2-x · red: test/p2.test.ts, test/p3.test.ts · Ns']);
     assert.deepEqual(l.subjects(), ['base', 'f1.txt: 1']);
     l.done();
   } finally {
@@ -252,10 +250,7 @@ test('light check: no verdict joins the line; with no side runner registered, or
       done.forEach((d, i) => assert.equal(d.status, 0, `ship ${i + 1}: ${d.stderr}`));
       if (said) assert.match(done[1].stderr, said);
       else assert.equal(heavyCalls(l.r.dir), '', 'no light check ran');
-      assert.deepEqual(
-        retro(l.r.dir, 'light check · ').map((x) => x.replace(/\d+s$/, 'Ns')),
-        logged,
-      );
+      assert.deepEqual(lightRetro(l.r.dir), logged);
       assert.deepEqual(l.subjects(), ['base', 'f1.txt: 1', 'f2.txt: 2']);
       l.done();
     } finally {
@@ -292,7 +287,9 @@ test("light check: a busy side runner or another ship's light check is waited fo
       );
       await until('the check lock is held', () => lockHeld(l.state));
       if (hold) await until('the light check lock is held', () => spawnSync('flock', ['-n', join(l.state, 'light-check.lock'), 'true']).status === 1);
+      const t0 = Date.now();
       const done = await l.go();
+      const took = Math.ceil((Date.now() - t0) / 1000);
       done.forEach((d, i) => assert.equal(d.status, 0, `ship ${i + 1}: ${d.stderr}`));
       assert.match(done[1].stderr, said);
       const got = retro(l.r.dir, 'light check · ');
@@ -302,7 +299,10 @@ test("light check: a busy side runner or another ship's light check is waited fo
       else {
         assert.match(heavyCalls(l.r.dir), /^ship 1$/m);
         // The CI queue leaves the run 150 s of the limit: 360 s by default, 250 s of a 400 s limit.
-        assert.match(heavyCalls(l.r.dir), extra.LAND_LIGHT_CHECK_LIMIT ? /^queue 250$/m : /^queue 360$/m);
+        // Whole seconds spent getting the lock come off the limit too, so off the 250 (never more than the ships took).
+        const queue = Number(heavyCalls(l.r.dir).match(/^queue (\d+)$/m)?.[1]);
+        if (extra.LAND_LIGHT_CHECK_LIMIT) assert.ok(queue <= 250 && queue >= 250 - took, `queue ${queue}, ships took ${took} s`);
+        else assert.equal(queue, 360);
       }
       assert.deepEqual(l.subjects(), ['base', 'f1.txt: 1', 'f2.txt: 2']);
       l.done();

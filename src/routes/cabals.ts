@@ -2,6 +2,7 @@
 // members (cabal_board); written by the lead (roster rows, answers, its log, the red-run line) and each member (its own
 // note and files, its asks). An ask is held mail to the lead unless it is blocking, which wakes it.
 import { type Board, boardText, readBoard, timelineText } from '../cabal-board.ts';
+import { type Pulse, readPulse } from '../cabal-pulse.ts';
 import type { Store } from '../db.ts';
 import { cabalBoardFor } from '../access.ts';
 import { APPROVED_FIELDS, cabalChanged, memberJoined, retroCheck, cabalStart, cabalTaskmaster, handoffPath, memberAction, postForming, rowScheme } from '../cabal-start.ts';
@@ -93,6 +94,8 @@ export async function boardFor(app: App, leadId: number): Promise<Board | null> 
   return readBoard(app.store, leadId, { parked: (t) => app.runner.parked(t), shipping: (id) => app.landings.hasHandoff(id) });
 }
 
+const pulseFor = (app: App, leadId: number, sees: (projectId: number) => boolean): Pulse => readPulse(app.store, leadId, { life: (id) => app.runner.lifeOf(id), shipping: (id) => app.landings.hasHandoff(id) }, sees);
+
 /** A board was written (src/cabal-start.ts cabalChanged). */
 const changed = (app: App, _t: unknown, lead: number) => cabalChanged(app, lead);
 
@@ -104,11 +107,13 @@ export const cabalRoutes: Route[] = [
     who: ['person', 'taskmaster', 'minion'],
     async handler({ res, url, app, ticket, session, caller }) {
       const lead = cabalLeadOf(app.store, ticket.id);
+      // Read before the board: a change while the board is read then shows as a new mark, never as one already seen.
+      const pulse = caller || lead == null ? undefined : pulseFor(app, lead, (p) => app.store.canSee(session, p));
       const whole = lead == null ? null : await boardFor(app, lead);
       // Who sees a row in another scheme (#2094): an agent reads as its scheme's people would, a person as they are.
       const board = whole && cabalBoardFor(whole, caller ? (p) => p === caller.project_id : (p) => app.store.canSee(session, p));
       const want = url.searchParams.get('timeline') === '1' ? () => timelineText(app.store, board!) : url.searchParams.get('text') === '1' ? () => boardText(board!, ticket) : null;
-      return json(res, 200, { lead, board, ...(want ? { text: board ? want() : null } : {}) });
+      return json(res, 200, { lead, board, pulse, ...(want ? { text: board ? want() : null } : {}) });
     },
   },
   {
@@ -119,10 +124,24 @@ export const cabalRoutes: Route[] = [
     everyScheme: true,
     async handler({ res, app, project, params, session }) {
       const lead = app.store.getTicketByNumber(project.id, Number(params.number));
-      const whole = lead && app.store.getCabal(lead.id) ? await boardFor(app, lead.id) : null;
+      const leads = lead && app.store.getCabal(lead.id);
+      const pulse = leads && pulseFor(app, lead.id, (p) => app.store.canSee(session, p));
+      const whole = leads ? await boardFor(app, lead.id) : null;
       if (!whole) throw new HttpError(404, `#${String(params.number).slice(0, 20)} leads no Plot in this scheme`);
       const board = cabalBoardFor(whole, (p) => app.store.canSee(session, p));
-      return json(res, 200, { lead: lead!.id, board });
+      return json(res, 200, { lead: lead!.id, board, pulse });
+    },
+  },
+  {
+    // The same board's pulse (src/cabal-pulse.ts): its open page and the lead's chat panel ask every few seconds.
+    method: 'GET',
+    path: '/api/projects/:project/cabal/:number/pulse',
+    who: ['person', 'taskmaster'],
+    everyScheme: true,
+    handler({ res, app, project, params, session }) {
+      const lead = app.store.getTicketByNumber(project.id, Number(params.number));
+      if (!lead || !app.store.getCabal(lead.id)) throw new HttpError(404, `#${String(params.number).slice(0, 20)} leads no Plot in this scheme`);
+      return json(res, 200, { pulse: pulseFor(app, lead.id, (p) => app.store.canSee(session, p)) });
     },
   },
   {

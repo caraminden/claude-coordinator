@@ -354,6 +354,7 @@ export interface Ticket {
   number: number | null; // shown as #n; counts up per project, null for the coordinator
   state: TicketState | null; // set by the thread at the end of a turn; cleared when the next turn starts
   note: string | null; // the thread's own one-line status, ≤ 60 chars
+  note_at: number | null; // when that note was set (#3196); null with no note, and for one set before this was kept
   /** One-tap replies the thread offers at the end of a turn, as a JSON array of strings; cleared when anyone writes or the next turn starts. */
   replies: string | null;
   build: number | null; // the major build it is assigned to; the threads list groups by it

@@ -84,7 +84,7 @@ import { KEEPALIVE_TEXT, keepaliveKey, type KeepaliveSeries } from './keepalive.
 import { homedir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { answerPrompt, callOf, CARD_HOLD_MS, cardHeld, cardWait, keptCards, newCalls, noteCalls, repliedPrompt, sameCall, type CardPass, type KeptCard, type TurnCalls } from './card-wait.ts';
-import { longestTool, quietAt, type Activity, type ProcCheck } from './quiet.ts';
+import { lifeOf, longestTool, quietAt, replayed, type Activity, type ProcCheck } from './quiet.ts';
 import { planEstimate, planTrack, progressLine, stepInfo } from '../public/progress.js';
 import { readGrunts } from './grunts.ts';
 import { budgetCard, budgetFor, startHoldKey, passed, turnLine } from './minion-budget.ts';
@@ -1687,7 +1687,9 @@ export class Runner {
     if (turn.closingByServer) this.closer.serverSetClose(ticketId);
     if (turn.deployed) this.deployedMidTurn.add(ticketId);
     // The calls it had open, in what the chat kept of this turn.
-    for (const e of this.store.eventsOfKinds(ticketId, ['claude'], this.store.lastTurnEvent(ticketId))) if (e.created_at >= live.startedAt) noteCalls(live.calls, JSON.parse(e.data));
+    const kept = this.store.eventsOfKinds(ticketId, ['claude'], this.store.lastTurnEvent(ticketId)).flatMap((e) => (e.created_at >= live.startedAt ? [{ at: e.created_at, ev: JSON.parse(e.data) }] : []));
+    for (const { ev } of kept) noteCalls(live.calls, ev);
+    live.activity = replayed(live.activity, kept, !!turn.background?.includes('local_agent'));
     this.lanes.run(ticketId, 're-attached turn', () => this.turnLine.reattach(ticketId, () => (this.lendWorker(ticketId), live.ended), live.machine?.id ?? (turn.cloud ? CLOUD_PLACE : 0)));
     // A stop's kill timers went with the last server (#3159). Not on another computer: its agent isn't back yet, so a signal would end it as away.
     if (!ended && (turn.card || ((turn.stopped || turn.paused) && !live.machine))) this.endLive(live, ticketId);
@@ -2382,6 +2384,12 @@ export class Runner {
     if (!live) return null;
     const tool = longestTool(live.activity);
     return { at: live.activity.at, tool: tool && { name: tool.name, label: tool.label, started: tool.started, limit: tool.limit }, quiet_since: this.quietSince(ticketId, live) };
+  }
+
+  /** A running turn's sign of life for its Plot's row (#3196), and whether it waits on a person. */
+  lifeOf(ticketId: number) {
+    const live = this.turns.get(ticketId);
+    return live ? { ...lifeOf(live.activity), waits: !!this.waitsOnPerson(ticketId) } : null;
   }
 
   /** "Is this still going?" (#906): a look at the running turn's process, read from /proc; no message, no model call. */

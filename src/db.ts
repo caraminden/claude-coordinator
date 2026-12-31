@@ -143,6 +143,7 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   ['host_samples', 'server_mem', 'ALTER TABLE host_samples ADD COLUMN server_mem TEXT'],
   ['slow_moments', 'held', 'ALTER TABLE slow_moments ADD COLUMN held TEXT'],
   ['tickets', 'closed_at', 'ALTER TABLE tickets ADD COLUMN closed_at INTEGER'],
+  ['tickets', 'note_at', 'ALTER TABLE tickets ADD COLUMN note_at INTEGER'],
   ['tickets', 'kind', "ALTER TABLE tickets ADD COLUMN kind TEXT NOT NULL DEFAULT 'ticket'"],
   ['tickets', 'number', 'ALTER TABLE tickets ADD COLUMN number INTEGER'],
   // shortcut: tag is retired (#254) and nothing writes it; the column stays so a rollback still boots, drop it in a later release.
@@ -429,6 +430,7 @@ export const SCHEMA_HISTORY = [
   [156, 'went_live, went_live_changes, live_clears and live_marks: what went live for each person until they press Got it (#3104)'],
   [157, 'slow_moments.held: what held the tab in each slow moment (#3108)'],
   [158, "machines.job_settings.auto: jobs start by themselves in job hours; cara-desktop's switched on, once (#3190)"],
+  [159, 'tickets.note_at: when its status note was set, null for one set before (#3196)'],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 

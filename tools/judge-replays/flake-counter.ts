@@ -70,6 +70,7 @@ export async function replay(ctx: ReplayCtx): Promise<ReplayResult> {
         number: null,
         state: null,
         note: null,
+        note_at: null,
         replies: null,
         build: null,
         parent: null,

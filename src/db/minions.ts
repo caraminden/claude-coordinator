@@ -428,7 +428,8 @@ export const minionQueries = {
     const closedAt = fields.status === 'closed' ? (this.lastClosedAt = Math.max(now, this.lastClosedAt + 1)) : now;
     // The dismissal's time (#1072): stamped when it goes closed, cleared when it opens again.
     const closing = fields.status === 'closed' ? (before === 'closed' ? '' : ', closed_at = ?') : fields.status ? ', closed_at = NULL' : '';
-    this.db.prepare(`UPDATE tickets SET ${sets}${closing}, updated_at = ? WHERE id = ?`).run(...values, ...(closing === ', closed_at = ?' ? [closedAt] : []), now, id);
+    const noted = 'note' in fields ? ', note_at = ?' : '';
+    this.db.prepare(`UPDATE tickets SET ${sets}${closing}${noted}, updated_at = ? WHERE id = ?`).run(...values, ...(closing === ', closed_at = ?' ? [closedAt] : []), ...(noted ? [fields.note ? now : null] : []), now, id);
     if (was && was.state !== (fields.state ?? null)) this.addWaitRecord(id, 'state', { at: now, old: was.state, new: fields.state ?? null, by });
     // Dismissing moves the stage to done, reopening back to in-progress.
     if (before && fields.status) this.props.statusChanged(id, before, fields.status);

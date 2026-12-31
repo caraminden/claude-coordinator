@@ -31,8 +31,8 @@ const open = (delayMs = 300, readWaitMs = 1) => {
   const mk = (title = 'a minion') => store.createTicket({ project_id: p.id, title, permission_mode: 'default', created_by: 'cara' });
   return { store, w, p, mk };
 };
-// The columns a write sets from its arguments; updated_at and closed_at are stamped by the clock of whichever thread runs it.
-const row = (t: object | undefined) => t && Object.fromEntries(Object.entries(t).filter(([k]) => k !== 'updated_at' && k !== 'closed_at'));
+// The columns a write sets from its arguments; updated_at, closed_at and note_at are stamped by the clock of whichever thread runs it.
+const row = (t: object | undefined) => t && Object.fromEntries(Object.entries(t).filter(([k]) => !['updated_at', 'closed_at', 'note_at'].includes(k)));
 
 test('a minion read by id sees every queued write to its row before it lands, then the file agrees', () => {
   const { store, w, mk } = open();

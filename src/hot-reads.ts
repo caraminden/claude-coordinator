@@ -136,7 +136,7 @@ export function hotReads(store: Store, { applied, live, fresh }: { applied: () =
         return patch(id, seq, (t) => {
           if (!t) return t;
           const closedAt = status === 'closed' ? (t.status === 'closed' ? t.closed_at : now) : status ? null : t.closed_at;
-          return Object.assign(cols(t)!, { closed_at: closedAt, updated_at: now });
+          return Object.assign(cols(t)!, { closed_at: closedAt, updated_at: now, ...('note' in fields ? { note_at: fields.note ? now : null } : {}) });
         });
       }
       case 'deleteTicket': {

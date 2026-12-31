@@ -2,18 +2,21 @@
 // #/p/N/cabal/M. Both draw the same ledger (Josh, 2026-11-25, picked "A · A ledger"): one row per member, open ones
 // first and a blocking ask pinned on top, a red-run line when the lead set one (both collapsed lines since #2289), and "Roster of N, nobody started yet"
 // before anyone starts. It only reads: src/cabal-board.ts builds the board, and people answer by writing in the lead's chat.
-import { api, h, icon, threadHref, view } from './base.js';
+import { ago, api, h, icon, threadHref, view } from './base.js';
 import { shortDuration } from './chattext.js';
 import { emptyCard, schemeTag, toneChip } from './look.js';
+import { span } from './threadstate.js';
 import { loadingLine } from './ui/state.js';
 
 /**
  * @typedef {'roster' | 'sealed' | 'running' | 'idle' | 'shipping' | 'blocked' | 'merged' | 'shipped' | 'done' | 'closed'} MemberState
- * @typedef {{ row: number, label: string, title: string, number: number | null, project_id: number | null, scheme: string | null, open: boolean, lane: string, role: string, state: MemberState, word: string, after: string | null, note: string, note_at: number | null, spend: number, risk: string | null, claims: string[], files: string[], doubled: string[] }} BoardMember
+ * @typedef {{ row: number, label: string, title: string, number: number | null, project_id: number | null, scheme: string | null, open: boolean, lane: string, role: string, state: MemberState, word: string, after: string | null, note: string, note_at: number | null, status_note?: string, status_at?: number | null, spend: number, risk: string | null, claims: string[], files: string[], doubled: string[] }} BoardMember
  * @typedef {{ id: number, from: string, number: number | null, scheme: string | null, text: string, blocking: boolean, opened_at: number, answer: string | null, answered_at: number | null }} BoardAsk
  * @typedef {{ lead: { id: number, number: number | null, title: string, spend: number, project_id: number, open: boolean }, name: string, kind: 'build' | 'goal', build: number | null, members: BoardMember[], asks: BoardAsk[], log: { at: number, by: string, text: string }[], red: { text: string, at: number } | null, counts: { members: number, started: number, merged: number, open: number, running: number, spend: number } }} Board
+ * @typedef {{ grunt: string | null, more: number, doing: string | null, call: number | null, quiet_at: number | null, waits: boolean }} Life a running member's sign of life (src/cabal-pulse.ts)
+ * @typedef {{ mark: string, live: Record<number, Life> }} Pulse
  * @typedef {'open' | 'all' | 'done'} Filter
- * @typedef {{ filter: Filter, open: number | null, shown: boolean, lines: Set<string> }} LedgerState
+ * @typedef {{ filter: Filter, open: number | null, shown: boolean, lines: Set<string>, pulse?: Pulse | null }} LedgerState
  */
 
 /** @type {Record<MemberState, string>} the chip's tone (public/ui/base.css) */
@@ -148,8 +151,47 @@ function pinned(b, s, all, reply) {
   return out.length ? [h('div', { class: 'cabal-lines' }, ...out)] : [];
 }
 
-/** What a row says under "Note or waits on". @param {BoardMember} m */
-const noteOf = (m) => m.note || (m.after ? `after ${m.after}` : DONE.has(m.state) && m.risk ? `${m.word} · risk ${m.risk}` : '');
+/**
+ * What a row says under "Note or waits on", and when that was written (#3196): the newer of the member's board note and its
+ * own status note, else what it waits on or its risk. A status note with no time is from before times were kept: any board note beats it.
+ * @param {BoardMember} m @returns {{ text: string, at: number | null }}
+ */
+export function noteOf(m) {
+  if (m.status_note && (m.note ? (m.status_at ?? 0) > (m.note_at ?? 0) : !m.after && !DONE.has(m.state))) return { text: m.status_note, at: m.status_at ?? null };
+  if (m.note) return { text: m.note, at: m.note_at };
+  return { text: m.after ? `after ${m.after}` : DONE.has(m.state) && m.risk ? `${m.word} · risk ${m.risk}` : '', at: null };
+}
+
+/** A running member's line in words (#3196): what runs now and how long since its last call; past the usual silence, only the silence comes first. @param {Life} l @param {number} [now] */
+export function lifeText(l, now = Date.now()) {
+  if (l.waits) return { text: "Waiting on a person's answer", quiet: true };
+  const what = l.grunt ? `Grunt: ${l.grunt}${l.more ? ` +${l.more} more` : ''}` : (l.doing ?? '');
+  if (l.call == null) return { text: 'Turn started, no call yet', quiet: false };
+  const ms = Math.max(0, now - l.call);
+  const since = ms < 60_000 ? `${Math.floor(ms / 1000)}s` : span(ms);
+  const quiet = l.quiet_at != null && now >= l.quiet_at;
+  return { text: [...(quiet ? [`No call for ${since}`, what] : [what, `last call ${since} ago`])].filter(Boolean).join(' · '), quiet };
+}
+
+/** Fill a row's sign of life and note age from the newest pulse, in place: the row keeps its focus and its open details. @param {HTMLElement} root @param {LedgerState} s */
+function paintLife(root, s) {
+  for (const row of /** @type {NodeListOf<HTMLElement>} */ (root.querySelectorAll('.cabal-row'))) {
+    const life = s.pulse?.live[Number(row.dataset.row)];
+    const said = life && lifeText(life);
+    row.toggleAttribute('data-quiet', !!said?.quiet);
+    for (const el of /** @type {NodeListOf<HTMLElement>} */ (row.querySelectorAll('.cabal-life'))) {
+      el.hidden = !said;
+      el.textContent = said?.text ?? '';
+    }
+    for (const el of /** @type {NodeListOf<HTMLElement>} */ (row.querySelectorAll('.cabal-age'))) el.textContent = ` · ${ago(Number(el.dataset.at))}`;
+  }
+}
+
+/** A row's sign of life over its note: in the note's column, or on a phone under the piece's name. @param {BoardMember} m @param {string} cls */
+function noteBlock(m, cls) {
+  const note = noteOf(m);
+  return h('div', { class: cls }, h('div', { class: 'cabal-life', hidden: true }), note.text ? h('div', { class: 'cabal-said' }, note.text, note.at ? h('span', { class: 'cabal-age', 'data-at': String(note.at) }) : null) : null);
+}
 
 /**
  * The ledger table, open members first (the board's own order), with a row opening to its claims and what it waits on.
@@ -168,7 +210,7 @@ function table(rows, b, s, projectId, redraw) {
     s.open = s.open === row ? null : row;
     redraw();
   };
-  return h(
+  const el = h(
     'table',
     { class: 'cabal-ledger' },
     h('thead', {}, h('tr', {}, h('th', {}), h('th', {}, 'Piece'), h('th', {}, 'State'), h('th', { class: 'cabal-note-col' }, 'Note or waits on'), h('th', { class: 'num' }, 'Spent'))),
@@ -179,7 +221,7 @@ function table(rows, b, s, projectId, redraw) {
         const open = s.open === m.row;
         const tr = h(
           'tr',
-          { class: `cabal-row${open ? ' open' : ''}`, tabindex: '0', 'aria-expanded': String(open), onclick: () => toggle(m.row), onkeydown: (/** @type {KeyboardEvent} */ e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), toggle(m.row)) },
+          { class: `cabal-row${open ? ' open' : ''}`, 'data-row': String(m.row), tabindex: '0', 'aria-expanded': String(open), onclick: () => toggle(m.row), onkeydown: (/** @type {KeyboardEvent} */ e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), toggle(m.row)) },
           h('td', {}, h('span', { class: 'cabal-dot', 'data-s': m.state })),
           h(
             'td',
@@ -190,9 +232,10 @@ function table(rows, b, s, projectId, redraw) {
             m.scheme ? [schemeTag(m.scheme), ' '] : null,
             h('span', { class: 'num' }, m.number ? `#${m.number}` : 'roster'),
             m.doubled.length ? h('span', { class: 'cabal-doubled', title: `Another member lists ${m.doubled.join(', ')}` }, ' ⚠ shared file') : null,
+            noteBlock(m, 'cabal-narrow cabal-note'),
           ),
           h('td', {}, toneChip(m.state === 'roster' && m.word.startsWith('asked ') ? 'warn' : TONE[m.state], m.word)), // asked of another scheme: waiting on its Taskmaster
-          h('td', { class: 'cabal-note-col cabal-note' }, noteOf(m)),
+          h('td', { class: 'cabal-note-col' }, noteBlock(m, 'cabal-note')),
           h('td', { class: 'num' }, m.spend ? money(m.spend) : '–'),
         );
         if (!open) return [tr];
@@ -201,13 +244,12 @@ function table(rows, b, s, projectId, redraw) {
         const det = h(
           'td',
           { colspan: '4', class: 'cabal-det' },
-          h('div', { class: 'cabal-narrow' }, noteOf(m)),
           h('div', {}, m.claims.length ? 'Claims: ' : 'Expects to touch: ', ...(files.length ? files.map((f) => [h('code', {}, f), ' ']) : ['none yet'])),
           m.doubled.length ? h('div', { class: 'cabal-doubled' }, 'Also listed by another member: ', ...m.doubled.map((f) => [h('code', {}, f), ' '])) : null,
           m.after ? h('div', {}, `Starts when ${m.after} is ${b.kind === 'build' ? `merged into ${b.name}` : 'shipped'}.`) : null,
           m.state === 'merged' ? h('div', {}, `Merged: its head is in build/${b.build}.`) : null,
           m.risk ? h('div', {}, `Risk ${m.risk}.`) : null,
-          m.note && m.note_at ? h('div', {}, `Note set ${clock(m.note_at)}.`) : null,
+          noteOf(m).at ? h('div', {}, `Note set ${clock(/** @type {number} */ (noteOf(m).at))}.`) : null,
           ask ? h('div', { class: 'cabal-ask-line' }, h('b', {}, ask.blocking ? 'Ask, blocking: ' : 'Ask: '), ask.text) : null,
           m.scheme ? h('div', {}, `Runs and ships in ${m.scheme}${b.kind === 'build' ? `, never into ${b.name}` : ''}.`) : null,
           m.number && m.open !== false ? h('a', { href: `#/p/${m.project_id ?? projectId}/t/${m.number}` }, `Open ${m.scheme ? `${m.scheme} ` : ''}#${m.number}'s chat →`) : null,
@@ -216,6 +258,52 @@ function table(rows, b, s, projectId, redraw) {
       }),
     ),
   );
+  paintLife(el, s);
+  return el;
+}
+
+/** How often an open board asks for its pulse. */
+const PULSE_MS = 10_000;
+/** @type {ReturnType<typeof setInterval> | null} */
+let pulsing = null;
+
+/** The boards on show: the chat's panel and the page. */
+const onShow = () => [
+  ...(panel?.board && view?.ticket?.id === panel.ticket ? [{ b: panel.board, s: panel.s, root: document.getElementById('chat-cabal'), reread: () => renderCabalPanel(true) }] : []),
+  ...(page?.board && page.el.isConnected
+    ? [
+        {
+          b: page.board,
+          s: page.s,
+          root: page.el,
+          reread: (
+            (p) => () =>
+              readPage(p)
+          )(page),
+        },
+      ]
+    : []),
+];
+
+/** Ask for the pulse while a board is on show, and stop once none is. A member whose state or note changed has the board read again; a read that fails leaves the row as it was, so a lost connection never reads as a quiet member. */
+function keepPulse() {
+  pulsing ??= setInterval(async () => {
+    const boards = onShow();
+    if (!boards.length) {
+      clearInterval(/** @type {NonNullable<typeof pulsing>} */ (pulsing));
+      pulsing = null;
+      return;
+    }
+    if (document.hidden) return;
+    for (const { b, s, root, reread } of boards) {
+      const got = /** @type {{ pulse: Pulse } | null} */ (await api(`api/projects/${b.lead.project_id}/cabal/${b.lead.number}/pulse`).catch(() => null));
+      if (!got) continue;
+      const moved = s.pulse?.mark !== got.pulse.mark;
+      s.pulse = got.pulse;
+      if (moved) reread();
+      else if (root) paintLife(root, s);
+    }
+  }, PULSE_MS);
 }
 
 /** Open / All / Merged: the filter row. @param {Board} b @param {LedgerState} s @param {() => void} redraw */
@@ -267,6 +355,8 @@ export async function renderCabalPanel(fresh = false) {
     const r = await api(`api/tickets/${t.id}/cabal`).catch(() => null);
     if (panel !== mine) return; // another chat opened meanwhile
     mine.board = r && r.lead === t.id ? /** @type {Board} */ (r.board) : null;
+    mine.s.pulse = r?.pulse;
+    if (mine.board) keepPulse();
   }
   drawPanel(slot, mine);
 }
@@ -326,7 +416,10 @@ export function cabalPage(projectId, number) {
 /** @param {NonNullable<typeof page>} p */
 async function readPage(p) {
   try {
-    p.board = /** @type {{ board: Board }} */ (await api(`api/projects/${p.projectId}/cabal/${p.number}`)).board;
+    const r = /** @type {{ board: Board, pulse?: Pulse }} */ (await api(`api/projects/${p.projectId}/cabal/${p.number}`));
+    p.board = r.board;
+    p.s.pulse = r.pulse;
+    keepPulse();
     p.error = null;
   } catch (ex) {
     p.error = ex instanceof Error ? ex.message : String(ex);

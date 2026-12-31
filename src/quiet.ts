@@ -9,6 +9,8 @@ import { readFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { ContentBlock } from './claude-events.ts';
 import { onFileThread } from './file-thread.ts';
+import { gruntName } from '../public/grunts.js';
+import { activityLabel, isWorkTool } from '../public/progress.js';
 
 export const QUIET_MS = 5 * 60_000;
 export const GRACE_MS = 2 * 60_000;
@@ -24,13 +26,30 @@ export interface OpenTool {
   label: string;
   started: number;
   limit: number;
+  /** The call in the readout's plain words ("Running the tests"); null for a tool that isn't work (a plan, a card). */
+  doing?: string | null;
+}
+
+/** A Grunt that runs now: its Agent call, its short name and when it last called a tool. */
+export interface OpenGrunt {
+  /** Its Agent call; '' for one known only from Claude Code's list (carried on with a message, or from before a restart). */
+  id: string;
+  /** Its background task (the same as its agent id), once Claude Code runs it in the background. */
+  task: string | null;
+  name: string;
+  call: number;
 }
 
 /** What a running turn last did: when it last wrote anything, and the tool calls still waiting on their result. */
 export interface Activity {
   at: number;
   tools: OpenTool[];
+  /** When it last made a tool call or got one's result, its Grunts' included (#3196). Not `at`, which a stuck command's heartbeat (tool_progress, every 30 s) moves too. */
+  call?: number;
+  grunts?: OpenGrunt[];
 }
+
+type NotedEvent = { type?: string; subtype?: string; parent_tool_use_id?: string | null; agent_id?: string; tasks?: { task_type?: string; task_id?: string; description?: string }[]; message?: { content?: unknown } };
 
 /** How long a tool call may run before its silence counts against it: its own timeout where it has one. */
 export function toolLimit(name: string, input: ContentBlock['input']): number {
@@ -48,17 +67,71 @@ export function toolWords(name: string, input: ContentBlock['input'] | null): st
 }
 
 /** Note a stream event (the main thread's or a Grunt's): any line is a sign of life; tool calls open, their results close. */
-export function noteEvent(a: Activity, ev: { type?: string; message?: { content?: unknown } }, now: number): Activity {
-  let tools = a.tools;
+export function noteEvent(a: Activity, ev: NotedEvent, now: number): Activity {
+  let { tools, call, grunts = [] } = a;
   const blocks: ContentBlock[] = Array.isArray(ev?.message?.content) ? ev.message.content : [];
   if (ev?.type === 'assistant') {
-    const opened = blocks.filter((b): b is ContentBlock & { id: string } => b?.type === 'tool_use' && typeof b.id === 'string').map((b) => ({ id: b.id, name: String(b.name ?? ''), label: toolWords(String(b.name ?? ''), b.input ?? null), started: now, limit: toolLimit(String(b.name ?? ''), b.input) }));
+    const opened = blocks
+      .filter((b): b is ContentBlock & { id: string } => b?.type === 'tool_use' && typeof b.id === 'string')
+      .map((b) => ({ id: b.id, name: String(b.name ?? ''), label: toolWords(String(b.name ?? ''), b.input ?? null), started: now, limit: toolLimit(String(b.name ?? ''), b.input), doing: isWorkTool(String(b.name ?? '')) ? activityLabel(b) : null }));
     if (opened.length) tools = [...tools, ...opened];
+    if (opened.length) call = now;
+    for (const b of blocks) if (b?.type === 'tool_use' && typeof b.id === 'string' && (b.name === 'Agent' || b.name === 'Task')) grunts = [...grunts, { id: b.id, task: null, name: gruntName(b.input), call: now }];
   } else if (ev?.type === 'user') {
     const done = new Set(blocks.filter((b) => b?.type === 'tool_result').map((b) => b.tool_use_id));
-    if (done.size) tools = tools.filter((t) => !done.has(t.id));
+    if (done.size) {
+      tools = tools.filter((t) => !done.has(t.id));
+      call = now;
+    }
+    for (const b of blocks) if (b?.type === 'tool_result' && grunts.some((g) => g.id && g.id === b.tool_use_id)) grunts = reported(grunts, String(b.tool_use_id), b.content);
+  } else if (ev?.type === 'system' && ev.subtype === 'background_tasks_changed' && Array.isArray(ev.tasks)) {
+    // Every background task that runs now: one that left the list has ended, and one not known yet is named from it.
+    const listed = ev.tasks.filter((t) => t?.task_type === 'local_agent' && t.task_id);
+    grunts = grunts.filter((g) => !g.task || listed.some((t) => t.task_id === g.task));
+    for (const t of listed) if (!grunts.some((g) => g.task === t.task_id)) grunts = [...grunts, { id: '', task: t.task_id!, name: gruntName(t), call: now }];
   }
-  return { at: now, tools };
+  const from = ev?.parent_tool_use_id;
+  if (call === now && from) grunts = grunts.map((g) => (g.id === from || (g.task && g.task === ev.agent_id) ? { ...g, call: now } : g));
+  return { at: now, tools, ...(call != null ? { call } : {}), grunts };
+}
+
+/** The Grunts after Agent call `id` got its result: it reported, unless the result only says it now runs in the background. */
+function reported(grunts: OpenGrunt[], id: string, content: unknown): OpenGrunt[] {
+  const text = typeof content === 'string' ? content : Array.isArray(content) ? content.map((c: ContentBlock) => c?.text ?? '').join('\n') : '';
+  const task = /^Async agent launched[\s\S]*?\bagentId: (\w+)/.exec(text)?.[1];
+  // Claude Code lists it just before this result, so the one named from the list goes.
+  return task ? grunts.filter((g) => g.id || g.task !== task).map((g) => (g.id === id ? { ...g, task } : g)) : grunts.filter((g) => g.id !== id);
+}
+
+/** A turn followed again after a restart, from what the chat kept of it (#3196): its last call keeps its own time, or a stuck turn would look fresh after each restart. The chat keeps no list of background Grunts, only (`background`) whether any ran. */
+export function replayed(a: Activity, kept: { at: number; ev: NotedEvent }[], background: boolean): Activity {
+  const was = kept.reduce((x, k) => noteEvent(x, k.ev, k.at), a);
+  return { ...was, at: a.at, grunts: was.grunts?.filter((g) => !g.task || background) };
+}
+
+/** A running turn's sign of life on a Plot's row (#3196): what runs now and when it last called a tool, its Grunts' calls included. */
+export interface Life {
+  /** The Grunt that called last, by its short name; null when none runs. */
+  grunt: string | null;
+  /** How many other Grunts run. */
+  more: number;
+  /** Without a Grunt, the newest open call in the readout's words; null between calls. */
+  doing: string | null;
+  /** The last call or result; null for a turn that has made none. */
+  call: number | null;
+  /** From when silence means it may be stuck, by the same limits as quietAt but counted from the last call; null before one. */
+  quiet_at: number | null;
+}
+
+export function lifeOf(a: Activity): Life {
+  const grunts = [...(a.grunts ?? [])].sort((x, y) => y.call - x.call);
+  return {
+    grunt: grunts[0]?.name ?? null,
+    more: Math.max(0, grunts.length - 1),
+    doing: grunts.length ? null : (a.tools.findLast((t) => t.doing)?.doing ?? null),
+    call: a.call ?? null,
+    quiet_at: a.call == null ? null : quietAt({ at: a.call, tools: a.tools }),
+  };
 }
 
 /** When the turn counts as quiet: 5 min after its last output, or later while an open tool is still inside its timeout. */

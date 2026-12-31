@@ -70,8 +70,12 @@ export interface BoardMember {
   word: string;
   /** What it waits on: "#N" from its start_after, else what the lead wrote on its row. */
   after: string | null;
+  /** What the member or the lead wrote on its row. */
   note: string;
   note_at: number | null;
+  /** The minion's own status note, as the minions list shows it (#3196); its time is null for one set before that was kept. The page shows the newer of the two. */
+  status_note: string;
+  status_at: number | null;
   spend: number;
   risk: Risk | null;
   /** Its line in build-claims.md on build/<n>, in a build cabal. */
@@ -177,6 +181,8 @@ export async function readBoard(store: Store, leadId: number, deps: BoardDeps): 
       after: (t && afterOf(store, t)) || r.after || null,
       note: r.note,
       note_at: r.note_at,
+      status_note: t?.note ?? '',
+      status_at: t?.note_at ?? null,
       spend: t ? store.ticketCost(t.id) : 0,
       risk: ship?.risk ?? null,
       claims: t?.number != null ? (claims.get(t.number) ?? []) : [],

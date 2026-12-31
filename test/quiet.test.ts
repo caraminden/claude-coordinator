@@ -5,7 +5,7 @@ import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
 import { Runner } from '../src/runner.ts';
 import { tempRoot, testPins } from './helpers.ts';
-import { checkProcess, descendants, GRACE_MS, longestTool, noteEvent, QUIET_MS, quietAt, toolLimit } from '../src/quiet.ts';
+import { checkProcess, descendants, GRACE_MS, lifeOf, longestTool, noteEvent, QUIET_MS, quietAt, replayed, toolLimit } from '../src/quiet.ts';
 import { until } from './wait.ts';
 
 const use = (id: string, name: string, input: object) => ({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } });
@@ -23,6 +23,61 @@ test("quiet 5 min after the last output, or 2 min past an open tool's own timeou
   a = noteEvent(a, result('t2'), 5000);
   assert.deepEqual(a.tools, []);
   assert.equal(quietAt(a), 5000 + QUIET_MS, 'results close their calls; the clock restarts at the last line');
+});
+
+// A Plot's row (#3196). The events' shapes are a real turn's, of 2026-12-30.
+const launched = (id: string, agent: string) => ({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: `Async agent launched successfully. (This tool result is internal metadata)\nagentId: ${agent} (internal ID)` }] }] } });
+const tasks = (...list: [string, string][]) => ({ type: 'system', subtype: 'background_tasks_changed', tasks: list.map(([task_id, description]) => ({ task_id, task_type: 'local_agent', description })) });
+const from = <T extends object>(grunt: string, ev: T) => ({ ...ev, parent_tool_use_id: grunt });
+type Noted = Parameters<typeof noteEvent>[1];
+const run = (...evs: [number, Noted][]) => evs.reduce((a, [at, ev]) => noteEvent(a, ev, at), { at: 0, tools: [] } as Parameters<typeof noteEvent>[0]);
+
+test("a Grunt's calls are its minion's sign of life, named by the Grunt that called last", () => {
+  let a = run([1000, use('g1', 'Agent', { description: 'Draw the maps' })], [1100, use('g2', 'Agent', { description: 'Check the text' })]);
+  assert.deepEqual(lifeOf(a), { grunt: 'Check the text', more: 1, doing: null, call: 1100, quiet_at: 1100 + QUIET_MS });
+  a = noteEvent(a, from('g1', use('b1', 'Bash', { command: 'draw' })), 50_000);
+  assert.deepEqual([lifeOf(a).grunt, lifeOf(a).call], ['Draw the maps', 50_000]);
+  a = noteEvent(a, result('g1'), 60_000);
+  assert.deepEqual([lifeOf(a).grunt, lifeOf(a).more], ['Check the text', 0], 'one that reported is not running');
+  a = noteEvent(a, result('g2'), 61_000);
+  assert.equal(lifeOf(a).grunt, null);
+});
+
+test("a stuck command's heartbeats and thinking don't count as calls: the age keeps growing", () => {
+  const a = run([1000, use('b1', 'Bash', { command: 'npm test', timeout: 60_000 })], [31_000, { type: 'tool_progress', parent_tool_use_id: 'b1' }], [900_000, { type: 'tool_progress', parent_tool_use_id: 'b1' }], [900_001, { type: 'system', subtype: 'thinking_tokens' }]);
+  assert.equal(a.at, 900_001);
+  assert.equal(lifeOf(a).call, 1000);
+  assert.equal(lifeOf(a).quiet_at, 1000 + QUIET_MS);
+  assert.ok(lifeOf(a).doing);
+});
+
+test('a long command is not quiet before its own timeout is past', () => {
+  assert.equal(lifeOf(run([1000, use('b1', 'Bash', { command: 'npm test', timeout: 600_000 })])).quiet_at, 1000 + 600_000 + GRACE_MS);
+});
+
+test("a background Grunt runs until Claude Code's list drops it, one carried on with a message included", () => {
+  let a = run([1000, use('g1', 'Agent', { description: 'Draw the maps', run_in_background: true })], [1001, tasks(['a5f', 'Draw the maps'])], [1002, launched('g1', 'a5f')]);
+  assert.deepEqual([lifeOf(a).grunt, lifeOf(a).more], ['Draw the maps', 0], 'listed once');
+  a = noteEvent(a, from('g1', use('b1', 'Bash', { command: 'draw' })), 9000);
+  assert.equal(lifeOf(a).call, 9000);
+  a = noteEvent(a, from('g1', result('b1')), 9500);
+  a = noteEvent(a, tasks(), 10_000);
+  assert.deepEqual([lifeOf(a).grunt, lifeOf(a).call], [null, 9500]);
+  assert.equal(lifeOf(noteEvent(a, tasks(['a5f', 'Draw the maps']), 11_000)).grunt, 'Draw the maps');
+});
+
+test('after a restart the last call keeps its time, and a background Grunt stays only if some ran', () => {
+  const kept = [
+    { at: 1000, ev: use('g1', 'Agent', { description: 'Draw the maps' }) },
+    { at: 1002, ev: launched('g1', 'a5f') },
+  ];
+  const back = replayed({ at: 900_000, tools: [] }, kept, true);
+  assert.deepEqual([back.at, lifeOf(back).call, lifeOf(back).grunt], [900_000, 1002, 'Draw the maps']);
+  assert.equal(lifeOf(replayed({ at: 900_000, tools: [] }, kept, false)).grunt, null);
+});
+
+test('a turn with no call yet has no age to show', () => {
+  assert.deepEqual(lifeOf({ at: 5000, tools: [] }), { grunt: null, more: 0, doing: null, call: null, quiet_at: null });
 });
 
 test('tool limits: Bash by its timeout (default 2 min, at most 10), background calls none, MCP 10 min, the rest none', () => {

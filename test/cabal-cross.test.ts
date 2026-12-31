@@ -170,6 +170,10 @@ test("a row in another scheme: its people's go, the Taskmaster's start, the boar
   assert.equal(joshView.lead.open, false);
   assert.deepEqual(joshView.log, []);
   assert.notEqual((await josh(`/api/projects/${a.id}/cabal/${lead.number}`)).status, 200, "Josh can't open Atlas's board page");
+  const beat = await sam(`/api/projects/${a.id}/cabal/${lead.number}/pulse`);
+  assert.equal(beat.status, 200);
+  assert.ok((beat.data as { pulse: { mark: string } }).pulse.mark);
+  assert.notEqual((await josh(`/api/projects/${a.id}/cabal/${lead.number}/pulse`)).status, 200, 'nor ask for its pulse');
 
   // The member's note and ask cross back to the lead's board, named with its scheme.
   assert.equal((await as(member.id, `/api/tickets/${member.id}/cabal`, { action: 'note', note: 'built, in review' })).status, 200);

@@ -157,7 +157,7 @@ const noteOf = (m) => m.note || (m.after ? `after ${m.after}` : DONE.has(m.state
  */
 function ledger(b, s, projectId, redraw) {
   if (b.counts.started === 0 && b.members.length) return [emptyCard(`Roster of ${b.members.length}, nobody started yet.`, `${overseer(b)} starts the first ones once the go lands, then chains the rest.`, { mark: '▦', hue: 'running' }), table(b.members, b, s, projectId, redraw)];
-  const rows = b.members.filter((m) => s.filter === 'all' || (s.filter === 'done') === DONE.has(m.state));
+  const rows = b.members.filter((m) => s.filter === 'all' || (s.filter === 'done' ? stage(m.state) === 0 : !DONE.has(m.state)));
   if (!rows.length) return emptyCard(s.filter === 'done' ? `Nothing ${doneWord(b)} yet.` : 'Nobody open.', '', { mark: '·' });
   return table(rows, b, s, projectId, redraw);
 }

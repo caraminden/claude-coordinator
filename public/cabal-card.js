@@ -99,7 +99,7 @@ export function cabalCard(c, { rows, mine, tickets, build, preview, row, badge, 
         ? h(
             'span',
             { class: 'cabal-meter' },
-            // Filled like a progress bar (Cara, 2026-11-28: "fill green, then blue, then grey"): finished, then at work, then not started, roster order within each.
+            // Filled like a progress bar (Cara, 2026-11-28: "fill green, then blue, then grey"): finished, then at work, then not started, then dropped, roster order within each.
             ...inMeterOrder(
               c.members.map((m) => ({ m, now: liveMember(m, m.id == null ? undefined : tickets.get(m.id)) })),
               (x) => x.now.state,

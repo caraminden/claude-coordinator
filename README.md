@@ -468,7 +468,7 @@ node tools/shared-history.ts get 2 reports/plan.md 2026-12-30 > plan.md
 `deleted 2` lists what is gone from the folder, `versions 2 <path>` the days a file changed, and `remove 2 <path>` takes
 a secret out of every night (delete it from the folder first). A failed or missed night joins the backup problems on the
 Status page and in the down alerts. Each night every history also goes to Cara's desktop whole, as
-`apps\shared-history\<day>\<id>.bundle`, 14 days of them, and `restore 2 2.bundle` makes scheme 2's history again from one:
+`apps\shared-history\<day>\<id>.bundle`, 14 days of them (about 32 MB a night at first, so about 450 MB there), and `restore 2 2.bundle` makes scheme 2's history again from one:
 steps, and what to delete there after a `remove`, in `deploy/desktop/README.md`. Secrets in these files are not stripped.
 
 **Pruning.** `deploy/prune.sh` lists, and with `--apply` deletes, the session

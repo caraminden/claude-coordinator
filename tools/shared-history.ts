@@ -187,9 +187,22 @@ export function saveAll(dataDir: string, now = Date.now(), maxNight = MAX_NIGHT)
   return all;
 }
 
+/** A new repo at `fresh` filled from a bundle. Git checks every object as it comes in, so a damaged one throws, and leaves nothing. */
+function unbundle(file: string, fresh: string): void {
+  rmSync(fresh, { recursive: true, force: true });
+  makeRepo(fresh);
+  try {
+    git(fresh, ['fetch', '--quiet', resolve(file), `${REF}:${REF}`]);
+  } catch (err) {
+    rmSync(fresh, { recursive: true });
+    throw err;
+  }
+}
+
 /**
  * Every history as one file each, in a folder for the day that takes the place of the last one, so a deleted scheme's and a
- * removed file's copies go with it. One that fails is left out and named: the desktop still has its earlier days.
+ * removed file's copies go with it. Each is proved by restoring it to a scratch repo, as making one copies damaged data without
+ * a word. One that fails is left out and named: the desktop has its earlier days until 14 newer ones push them out.
  */
 export function bundleAll(dataDir: string, now = Date.now()): string[] {
   const problems: string[] = [];
@@ -203,7 +216,11 @@ export function bundleAll(dataDir: string, now = Date.now()): string[] {
     const file = join(fresh, `${id}.bundle`);
     try {
       git(repo, ['rev-parse', '--git-dir']); // a damaged repo fails here; without this it would read as one with no nights
-      if (hasNights(repo)) git(repo, ['bundle', 'create', '--quiet', file, REF]);
+      if (!hasNights(repo)) continue;
+      git(repo, ['bundle', 'create', '--quiet', file, REF]);
+      const proof = join(dir, '.proof');
+      unbundle(file, proof);
+      rmSync(proof, { recursive: true });
     } catch (err) {
       rmSync(file, { force: true });
       console.error(`Shared folder history: scheme ${id}: ${thrown(err).message?.trim()}`);
@@ -223,14 +240,7 @@ export function restore(dataDir: string, id: string, file: string): void {
   const repo = repoOf(dataDir, id);
   if (existsSync(repo)) throw new Error(`scheme ${id} already has a history at ${repo}: move that folder away first`);
   const fresh = `${repo}.new`;
-  rmSync(fresh, { recursive: true, force: true });
-  makeRepo(fresh);
-  try {
-    git(fresh, ['fetch', '--quiet', resolve(file), `${REF}:${REF}`]);
-  } catch (err) {
-    rmSync(fresh, { recursive: true });
-    throw err;
-  }
+  unbundle(file, fresh);
   renameSync(fresh, repo);
 }
 

@@ -1,6 +1,7 @@
 // The shared folders' nightly history (#3189): tools/shared-history.ts, run last by deploy/backup.sh.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -211,6 +212,22 @@ test('a history comes back whole from its off-box copy, never over one that is t
   writeFileSync(join(lost.data, 'cut.bundle'), readFileSync(copy).subarray(0, -30));
   assert.throws(() => restore(lost.data, '3', join(lost.data, 'cut.bundle')));
   assert.deepEqual(readdirSync(dirname(lost.repo(3))), [], 'a damaged copy leaves nothing half made');
+});
+
+test('a history whose stored data has gone bad is named, not copied as if it were good', () => {
+  const w = world();
+  w.put(1, 'a.txt', randomBytes(3000).toString('hex')); // no two parts alike, so the damage below is inside it
+  w.put(2, 'b.txt', 'fine');
+  saveAll(w.data, MON);
+  execFileSync('git', ['--git-dir', w.repo(1), 'gc', '--quiet']); // into a pack, as real ones are: git copies packed data out without reading it
+  const packs = join(w.repo(1), 'objects', 'pack');
+  const pack = join(packs, readdirSync(packs).find((f) => f.endsWith('.pack'))!);
+  const bytes = readFileSync(pack);
+  bytes[Math.floor(bytes.length / 2)] ^= 0xff;
+  chmodSync(pack, 0o600);
+  writeFileSync(pack, bytes);
+  assert.deepEqual(bundleAll(w.data, MON), ["scheme 1's history couldn't be copied for the desktop"]);
+  assert.deepEqual(readdirSync(join(w.data, 'backups', 'shared-history', '2026-12-28')), ['2.bundle']);
 });
 
 test('the off-box copies are of the last night only: a removed file, a deleted scheme and one with no history leave or stay out', () => {

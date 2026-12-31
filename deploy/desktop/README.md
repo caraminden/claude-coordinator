@@ -17,7 +17,7 @@ Each night at 04:00 perigee's `deploy/backup.sh` backs up Citadel, then `deploy/
   whose folders gave nothing to copy and any whose newest folder isn't from today. These are copied as the app wrote them: whatever secrets an app keeps in its
   backups travel too.
 - every scheme's shared-folder history (#3191) under `apps/shared-history/<day>/<scheme>.bundle`: tonight's only, each one the
-  whole history (every night since 2026-12-31) in one git bundle, written by `tools/shared-history.ts` just before the set is
+  whole history (every night since 2026-12-31) in one git bundle, restored once as a check, written by `tools/shared-history.ts` just before the set is
   made. It travels like an app's backups, so the desktop needed no new script. Nothing is stripped from it: a secret someone
   saved in a shared folder travels too, until it is taken out (below).
 - every Android app's release key (#837) under `keys/`: each `~/.config/citadel-android/<app>-release.jks`
@@ -115,8 +115,10 @@ scp "$env:USERPROFILE\CitadelBackups\keys\twireader-release.jks" "$env:USERPROFI
 ssh cara@perigee.tail59477f.ts.net chmod 600 .config/citadel-android/twireader-release.jks .config/citadel-android/twireader-release.pass
 ```
 
-The shared folders' histories: copy one day's folder to perigee, then make each scheme's history again from it. In **Windows
-PowerShell** on the desktop, with the newest day in `apps\shared-history`:
+The shared folders' histories: copy one day's folder to perigee, then make each scheme's history again from it. Take the
+newest day in `apps\shared-history` from **before the loss**: a backup that ran after it copied a new, nearly empty history.
+Do it, or at least copy that day's folder somewhere else, within 14 nightly pulls of the loss, as newer days push it out. In
+**Windows PowerShell** on the desktop, with that day in place of `2026-12-31`:
 
 ```powershell
 scp -r "$env:USERPROFILE\CitadelBackups\apps\shared-history\2026-12-31" cara@perigee.tail59477f.ts.net:shared-history-back

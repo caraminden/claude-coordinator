@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, truncateSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -176,6 +176,7 @@ test('a removal cut short leaves nothing a reopen trips on: .removing-* folders 
   const tickets = join(data, 'projects', String(s.id), 'tickets');
   mkdirSync(join(tickets, '.removing-99', 'deep'), { recursive: true });
   writeFileSync(join(tickets, '.removing-99', 'deep', 'f'), 'x');
+  chmodSync(join(tickets, '.removing-99', 'deep'), 0o555); // read-only folders go too (#3179)
   const done = (await runner.sweepWorktrees()).get(s.id)!;
   assert.ok(!existsSync(half.dir) && !existsSync(listedHalf.dir) && !existsSync(join(tickets, '.removing-99')));
   assert.match(done.removed.join('\n'), /folders earlier removals left in tickets/);
@@ -183,13 +184,18 @@ test('a removal cut short leaves nothing a reopen trips on: .removing-* folders 
   assert.match(done.removed.join('\n'), new RegExp(`#${listedHalf.number} .*left half-removed earlier`));
   assert.ok(!git(s.repo, 'worktree', 'list').includes(listedHalf.dir), 'git forgets it too');
 
-  // A folder rm can't delete (another user's files; here, a folder without write permission): named once, and the sweep goes on.
+  // A folder rm can't delete (another user's files; here, a read-only folder and a `chmod` that fails): named once, and the sweep goes on.
   const stuck = join(tickets, '.removing-98');
   mkdirSync(join(stuck, 'ro'), { recursive: true });
   writeFileSync(join(stuck, 'ro', 'f'), 'x');
   chmodSync(join(stuck, 'ro'), 0o500);
   const later = minion(s, 4);
-  const next = (await runner.sweepWorktrees()).get(s.id)!;
+  const bin = join(data, 'no-unlock');
+  mkdirSync(bin);
+  symlinkSync('/bin/false', join(bin, 'chmod'));
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  const next = (await runner.sweepWorktrees().finally(() => (process.env.PATH = path))).get(s.id)!;
   // Root (the cloud sweep's VM) deletes through any mode, so there it goes like the rest and nothing is named.
   if (process.getuid?.() === 0) {
     assert.ok(!existsSync(stuck));

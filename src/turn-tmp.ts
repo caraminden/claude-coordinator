@@ -6,11 +6,10 @@
 import { readdirSync, statSync } from 'node:fs';
 import { chmod, mkdir, readdir, rename } from 'node:fs/promises';
 import { basename, isAbsolute, join } from 'node:path';
-import { removeTree } from './build-output.ts';
+import { removeTree, whyStuck } from './build-output.ts';
 import { placedAt } from './machine-turn.ts';
 import { START_GRACE_MS, wrapperAlive } from './running-turn.ts';
 import { track } from './settled.ts';
-import { thrown } from './thrown.ts';
 
 // Every async delete here counts as busy until it ends (#1788): a test's teardown waits on settled() before it deletes
 // the data folder, and rmSync({ force: true }) meeting a delete still running there stops half way without an error.
@@ -53,7 +52,7 @@ export async function sweepTmpDirs(root: string, keep: (ticketId: number) => boo
         await clearTmpDirLater(root, id);
         gone.push(id);
       } catch (err) {
-        console.error(`Could not clear the temp folder ${tmpDirFor(root, id)}: ${thrown(err).message}`);
+        console.error(`Could not clear the temp folder ${tmpDirFor(root, id)}: ${whyStuck(err)}`);
       }
     });
   }

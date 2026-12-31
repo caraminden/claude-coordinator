@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, linkSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
@@ -40,6 +40,33 @@ test('clearing a folder removes what is in it but never what its symlinks point 
   assert.ok(!existsSync(dir));
   assert.ok(existsSync(join(outside, 'keep.txt')));
   assert.ok(existsSync(tmpRoot), 'the root stays');
+});
+
+test('clearing a folder removes read-only folders in it, and changes nothing outside it (#3179)', async () => {
+  const tmpRoot = join(root, 'read-only');
+  const outside = join(root, 'outside-read-only');
+  mkdirSync(outside);
+  writeFileSync(join(outside, 'keep.txt'), 'keep');
+  const dir = await makeTmpDir(tmpRoot, 5);
+  const kit = join(dir, 'sl', 'kit');
+  mkdirSync(join(kit, 'deep'), { recursive: true });
+  writeFileSync(join(kit, 'deep', 'file'), 'x');
+  symlinkSync(outside, join(kit, 'link'));
+  // A hard link shares its mode with the file outside, so files must keep theirs.
+  linkSync(join(outside, 'keep.txt'), join(kit, 'hard'));
+  chmodSync(join(outside, 'keep.txt'), 0o444);
+  chmodSync(outside, 0o555);
+  chmodSync(join(kit, 'deep'), 0o000);
+  chmodSync(kit, 0o555);
+  try {
+    await clearTmpDirLater(tmpRoot, 5);
+    assert.ok(!existsSync(dir));
+    assert.equal(statSync(outside).mode & 0o777, 0o555);
+    assert.equal(statSync(join(outside, 'keep.txt')).mode & 0o777, 0o444);
+  } finally {
+    chmodSync(outside, 0o755);
+    if (existsSync(kit)) for (const d of [kit, join(kit, 'deep')]) chmodSync(d, 0o755);
+  }
 });
 
 test("clearing a minion's or a turn's folder of many files doesn't grow the server's memory (#2983)", async () => {
@@ -84,8 +111,12 @@ test('a folder the sweep cannot delete is logged and left, and the others still 
   for (const id of [1, 2, 3]) await makeTmpDir(tmpRoot, id);
   const locked = join(tmpRoot, '2', 'locked');
   mkdirSync(locked);
-  writeFileSync(join(locked, 'file'), 'x');
+  for (const f of ['file', 'file2', 'file3']) writeFileSync(join(locked, f), 'x');
   chmodSync(locked, 0o500);
+  // Unlocking can't help with a folder another account owns; a test can't make one, so here `chmod` fails.
+  const bin = join(root, 'no-unlock');
+  mkdirSync(bin);
+  symlinkSync('/bin/false', join(bin, 'chmod'));
   const logged = t.mock.method(console, 'error', () => {});
   // Root (the cloud sweep's VM) deletes through any mode, so there nothing is stuck and all three go.
   if (process.getuid?.() === 0) {
@@ -94,13 +125,16 @@ test('a folder the sweep cannot delete is logged and left, and the others still 
     assert.equal(logged.mock.callCount(), 0);
     return;
   }
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
   try {
     assert.deepEqual((await sweepTmpDirs(tmpRoot, () => false)).sort(), [1, 3]);
     assert.ok(existsSync(join(locked, 'file')));
     for (const id of ['1', '3']) assert.ok(!existsSync(join(tmpRoot, id)), id);
     assert.equal(logged.mock.callCount(), 1);
-    assert.match(String(logged.mock.calls[0]!.arguments[0]), /stuck\/2\b.*Permission denied/s);
+    assert.match(String(logged.mock.calls[0]!.arguments[0]), /stuck\/2: rm: [^\n]*Permission denied$/);
   } finally {
+    process.env.PATH = path;
     chmodSync(locked, 0o700);
   }
 });

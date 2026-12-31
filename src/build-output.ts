@@ -71,7 +71,7 @@ export async function diskUsage(dirs: string[]): Promise<number> {
 export async function clearBuildOutput(worktree: string): Promise<{ dirs: number; bytes: number }> {
   const dirs = await findBuildOutput(worktree);
   const bytes = await diskUsage(dirs);
-  for (const dir of dirs) await low(['rm', '-rf', '--one-file-system', '--', dir]);
+  for (const dir of dirs) await removeTree(dir, { oneDisk: true });
   return { dirs: dirs.length, bytes };
 }
 
@@ -89,9 +89,26 @@ export async function low(cmd: string[], extra: { cwd?: string; env?: NodeJS.Pro
 /**
  * Delete a folder that may hold any number of files, by `rm` in a process of its own. Node's fs.rm walks it in JS with every
  * entry's request open at once, and the process keeps that memory: 650 MB for 300,000 files, 1.6 GB on Dec 24 (#2983).
- * Without --one-file-system, as fs.rm had it: rm would leave a btrfs subvolume behind, taking it for another disk.
+ * Without --one-file-system unless asked (`oneDisk`), as fs.rm had it: rm would leave a btrfs subvolume behind, taking it for another disk.
+ * What rm can't empty because its folders are read-only is unlocked, then tried once more (#3179). Folders only, not
+ * `chmod -R`: a file can be a hard link to one outside. `find` follows no symlink.
  */
-export const removeTree = (dir: string) => low(['rm', '-rf', '--', dir]);
+export async function removeTree(dir: string, { oneDisk = false } = {}): Promise<void> {
+  const rm = ['rm', '-rf', ...(oneDisk ? ['--one-file-system'] : []), '--', dir];
+  try {
+    await low(rm);
+  } catch (err) {
+    if (thrown(err).code !== 1) throw err; // cut short, or never ran: not about modes
+    await low(['find', dir, ...(oneDisk ? ['-xdev'] : []), '-type', 'd', '!', '-perm', '-u+rwx', '-exec', 'chmod', 'u+rwx', '{}', ';']).catch(() => {});
+    await low(rm);
+  }
+}
+
+/** Why a delete failed, in one line: rm writes one for every file it couldn't remove. */
+export const whyStuck = (err: unknown) =>
+  String(thrown(err).stderr || thrown(err).message)
+    .trim()
+    .split('\n')[0]!;
 
 /** "12.3 GiB", or MiB under one GiB. */
 export const size = (bytes: number) => (bytes >= 2 ** 30 ? `${(bytes / 2 ** 30).toFixed(1)} GiB` : `${Math.round(bytes / 2 ** 20)} MiB`);

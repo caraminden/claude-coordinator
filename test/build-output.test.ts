@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -56,6 +56,7 @@ test('finds only wholly ignored target/ and node_modules/ folders, never tracked
     await findBuildOutput(dir),
     ['src/target', 'target', 'web/node_modules'].map((p) => join(dir, p)),
   );
+  chmodSync(join(dir, 'target', 'debug'), 0o555); // a read-only folder goes too (#3179)
   const r = await clearBuildOutput(dir);
   assert.equal(r.dirs, 3);
   assert.ok(r.bytes > 0);

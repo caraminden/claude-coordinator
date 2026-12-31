@@ -7,9 +7,8 @@
 // backups (#828's $DATA_DIR/backups/<day>/ convention) are unchanged: these are for roll backs, and never leave the box.
 import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { exists, removeTree } from './build-output.ts';
+import { exists, removeTree, whyStuck } from './build-output.ts';
 import { execResult } from './exec.ts';
-import { thrown } from './thrown.ts';
 
 /** How many snapshots an app keeps, newest first. */
 export const KEEP = 3;
@@ -159,15 +158,7 @@ export async function prune(root: string, protect: string[], cap = { keep: KEEP,
     } else gone.push(s);
   }
   const stuck = new Map<string, string>();
-  for (const s of gone)
-    await removeTree(s.dir).catch((err) =>
-      stuck.set(
-        s.id,
-        String(thrown(err).stderr || thrown(err).message)
-          .trim()
-          .split('\n')[0],
-      ),
-    );
+  for (const s of gone) await removeTree(s.dir).catch((err) => stuck.set(s.id, whyStuck(err)));
   if (!gone.length) return [];
   const removed = gone.filter((s) => !stuck.has(s.id));
   const byAge = (list: Snapshot[]) =>

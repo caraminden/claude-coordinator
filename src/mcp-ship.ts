@@ -384,7 +384,7 @@ export async function runShipTool(name: string, args: Record<string, unknown>): 
       const head =
         args.unfixed === true
           ? `Ships of the last ${r.days} days that left something unfixed${args.taken ? '' : ', no owner or no yet'}: ${r.total}${r.total! > r.lessons.length ? `; the newest ${r.lessons.length} are below${args.taken ? '' : ', so mark these and read again for the rest'}` : ''}.`
-          : `This week: ${r.week.ships} ship${r.week.ships === 1 ? '' : 's'} answered, ${r.week.withLines} with lines. Last ${r.days} days: ${r.window.ships} answered, ${r.window.withLines} with lines.${r.older ? ` NOT ALL: ${r.older} older ${args.taken ? '' : 'open '}ones are not below; read on with before: ${r.lessons.at(-1)!.id}.` : ''}`;
+          : `This week: ${r.week.ships} ship${r.week.ships === 1 ? '' : 's'} answered, ${r.week.withLines} with lines. Last ${r.days} days: ${r.window.ships} answered, ${r.window.withLines} with lines.${r.older ? ` NOT ALL: ${r.older} older ${args.taken ? '' : 'open '}ones are not below; read on with before: ${r.lessons.at(-1)!.id} and the same days and taken.` : ''}`;
       const rows = r.lessons.map(
         (l) =>
           `${args.unfixed === true ? 'ship' : 'lesson'} ${l.id} · #${l.number ?? '?'} · ${pacificDay(l.at)}${l.taken_at ? ` · taken: ${l.taken_note}` : ''}\n${l.lines

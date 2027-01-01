@@ -391,7 +391,7 @@ test('a handed-off land queues its lines with the files the branch touched; a fa
       // 201 open lines: the first read says one is left, and before reads it (#3233).
       for (let i = 0; i < 201; i++) store.lessons.add({ project_id: project.id, ticket_id: null, number: 900, lines: `page line ${i}.`, files: [], source: 'land' });
       const first = await tool({});
-      const next = Number(/^.* NOT ALL: 1 older open ones are not below; read on with before: (\d+)\.\n/.exec(first)![1]);
+      const next = Number(/^.* NOT ALL: 1 older open ones are not below; read on with before: (\d+) and the same days and taken\.\n/.exec(first)![1]);
       assert.doesNotMatch(first, /page line 0\./);
       const rest = await tool({ before: next });
       assert.match(rest, /page line 0\./);

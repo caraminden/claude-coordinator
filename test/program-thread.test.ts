@@ -18,44 +18,45 @@ after(async () => {
   rmSync(dir, { recursive: true, force: true }); // timing-ok: own temp dir
 });
 
-// Holds a write lease on a program: the kernel makes anyone starting it wait until the lease is let go, here 1 s later.
+// Holds a write lease on a program: the kernel makes anyone starting it wait until the lease is let go, here when stdin
+// ends. It says "asked" once a start is waiting. Left alone, the kernel takes the lease away after 45 s.
 const LEASE = `
-import fcntl, os, signal, sys, time
+import fcntl, os, signal, sys
 fd = os.open(sys.argv[1], os.O_RDONLY)
-signal.signal(signal.SIGIO, lambda *a: (time.sleep(1), os._exit(0)))
+signal.signal(signal.SIGIO, lambda *a: os.write(1, b"asked"))
 fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_WRLCK)
-print("held", flush=True)
-signal.pause()
+os.write(1, b"held")
+sys.stdin.read()
 `;
 
-/** A program whose next start waits a second. */
-async function slowProgram(): Promise<string> {
+/** A program whose next start waits until `letGo`; `asked` resolves once one is waiting. */
+async function slowProgram() {
   const bin = join(dir, 'slow');
   copyFileSync('/bin/true', bin);
   chmodSync(bin, 0o755);
-  const lease = spawn('python3', ['-c', LEASE, bin], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const lease = spawn('python3', ['-c', LEASE, bin], { stdio: ['pipe', 'pipe', 'inherit'] });
   await once(lease.stdout, 'data');
-  return bin;
+  return { bin, asked: once(lease.stdout, 'data'), letGo: () => lease.stdin.end() };
 }
 
-test('a program that takes a second to load leaves the event loop answering', async () => {
-  const bin = await slowProgram();
-  let ticks = 0;
-  const timer = setInterval(() => ticks++, 20);
+test('a program slow to load leaves the event loop answering', async () => {
+  const slow = await slowProgram();
   const began = performance.now();
-  const r = await execResult(bin, []);
-  const took = performance.now() - began;
-  clearInterval(timer);
-  assert.deepEqual(r, { code: 0, out: '', err: '', fail: '' });
-  assert.ok(took > 900, `the lease held the start (${took} ms)`);
-  assert.ok(ticks >= 10, `the event loop ran while the program loaded (${ticks} ticks in ${took} ms)`);
+  const ended = execResult(slow.bin, []);
+  await slow.asked; // the event loop hears of it while the program is still loading, and lets it go
+  slow.letGo();
+  assert.deepEqual(await ended, { code: 0, out: '', err: '', fail: '' });
+  assert.ok(performance.now() - began < 40_000, 'the start held the event loop until the kernel took the lease away'); // timing-ok: the kernel's own 45 s, so it hung
 });
 
 test("the watchdog's ping doesn't wait behind a program slow to load", async () => {
+  const slow = await slowProgram();
   const ended: string[] = [];
-  const slow = run(await slowProgram(), []).then(() => ended.push('slow program'));
+  const program = run(slow.bin, []).then(() => ended.push('slow program'));
+  await slow.asked;
   await run('true', [], { lane: 'ping' }).then(() => ended.push('ping'));
-  await slow;
+  slow.letGo();
+  await program;
   assert.deepEqual(ended, ['ping', 'slow program']);
 });
 

@@ -149,6 +149,13 @@ function chart(series, commit) {
 }
 
 /**
+ * The steps up that are news: inside the runs the rule looks at, in a series it watches. Any other step only stays marked on the chart.
+ * @param {CiNumberSeries} view
+ * @param {CiNumbersRules} rules
+ */
+const recentSteps = (view, rules) => (view.watched ? view.steps.filter((st) => view.points.findIndex((p) => p.run_id === st.run_id) >= view.points.length - (rules.held + rules.base)) : []);
+
+/**
  * @param {{ id: number }} s
  * @param {CiNumberSeries} view
  * @param {CiNumbersRules & { repo: string | null }} rules
@@ -160,8 +167,7 @@ function seriesRow(s, view, rules, ships = false) {
     unit = view.unit,
     last = /** @type {Point} */ (pts.at(-1));
   const commit = (/** @type {string} */ sha) => (rules.repo ? `${rules.repo}/commit/${sha}` : `#${sha}`);
-  // A step is news while it's inside the runs the rule looks at; older ones stay marked on the chart.
-  const recent = !view.watched ? [] : view.steps.filter((st) => pts.findIndex((p) => p.run_id === st.run_id) >= pts.length - (rules.held + rules.base));
+  const recent = recentSteps(view, rules);
   const before = pts.slice(-rules.held - rules.base, -rules.held).map((p) => p.value);
   const [row] = settingsRow(
     {
@@ -239,7 +245,7 @@ export function numbersTab(s, data, refresh, ships = false) {
   }
   const rules = { ...data.rules, repo: data.repo };
   /** @param {CiNumberSeries} v */
-  const isNew = (v) => v.steps.some((st) => v.points.findIndex((p) => p.run_id === st.run_id) >= v.points.length - (rules.held + rules.base));
+  const isNew = (v) => recentSteps(v, rules).length > 0;
   const stepped = data.series.filter(isNew);
   return [h('section', { class: 'ci-block' }, h('h3', { class: 'settings-section', 'data-hue': stepped.length ? 'waiting' : 'done' }, 'Numbers per run'), h('div', { class: 'settings-rows' }, ...[...stepped, ...data.series.filter((v) => !isNew(v))].map((v) => seriesRow(s, v, rules, ships))))];
 }

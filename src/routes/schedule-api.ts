@@ -146,7 +146,7 @@ export async function scheduleView(app: App, s: Schedule, templates?: Awaited<Re
   // A standard audit's run renders its kit template fresh, so its page shows that text, not the copy from its last run (#1083).
   const t = s.template ? (templates ?? (await loadTemplatesLater())).get(s.template) : null;
   const brief = t ? renderTemplate(t, s.notes, templateVars(app.store, app.dataDir, s.project_id)) : s.brief;
-  const runs = app.store.schedules.runs(s.id).map((r) => ({ at: r.at, skip: r.skip, waited: !!r.skip?.includes(WAITING), ...(run(r.ticket_id) ?? {}) }));
+  const runs = app.store.schedules.runs(s.id).map((r) => ({ at: r.at, skip: r.skip, waited: !!r.skip?.includes(WAITING), started_by: r.started_by, ...(run(r.ticket_id) ?? {}) }));
   return {
     ...s,
     brief,

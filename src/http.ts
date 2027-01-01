@@ -41,7 +41,7 @@ import type { Auth, Session } from './auth.ts';
 import type { BranchStatus } from './branch.ts';
 import type { Builds } from './builds.ts';
 import type { CabalCards } from './cabal-cards.ts';
-import type { Artifact, ContraptionRow, Machine, Project, Store, Ticket, TicketFields } from './db.ts';
+import type { Artifact, ContraptionRow, Machine, Project, Store, Ticket, TicketFields, User } from './db.ts';
 import type { FilesPage } from './files-page.ts';
 import type { MachineRelay } from './machines.ts';
 import type { ServerToolSessions } from './server-tools.ts';
@@ -601,6 +601,8 @@ export interface App {
   broadcast(msg: object): void;
   notify(ticketId: number, trigger: PushTrigger, except?: string | null): void;
   newMinion(project: Project, m: { title: string; props: Record<string, unknown>; model?: string | null; effort?: string | null; build?: number | null; picked?: boolean }, by: string): Promise<{ id: number; number: number; notes: string[]; cwd: string }>;
+  /** Start a schedule's run by hand on `hand`'s login (ScheduledRuns.runNow). */
+  runSchedule(id: number, hand: User): Promise<{ number: number }>;
   startChained(c: Chain, why: string): Promise<void>;
   ticketBranch(ticketId: number): Promise<BranchStatus | null>;
   /** Build branches' headers (src/builds.ts). */

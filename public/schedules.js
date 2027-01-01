@@ -2,7 +2,7 @@
 // page on the right"): the panel lists them, standard audits then the scheme's own, each split by category, and a
 // row opens its page in the main pane at #/p/N/schedules/ID. The page leads with what it does, then its status.
 /** @import { Ticket, View } from './types.js' */
-import { ago, api, h, icon, keepView, view } from './base.js';
+import { ago, api, h, icon, keepView, me, view } from './base.js';
 import { threadRefs } from './core.js';
 import { modelName } from './model-pickers.js';
 import { CLAUDE_MODELS, EFFORT_LEVELS } from './model-table.js';
@@ -10,12 +10,13 @@ import { emptyCard, hueRow, showFirst, statTiles, toneChip } from './look.js';
 import { pausedScheme } from './scheme-pause.js';
 import { settingsRow, settingsTabs, settingsTitle } from './settings.js';
 import { optimistic } from './ui/optimistic.js';
+import { toast } from './ui/status.js';
 import { briefSkills, briefSummary, groupSchedules, nextSchedule, soon, when } from './schedule-text.js';
 import { loadingLine } from './ui/state.js';
 
 /** @import { Child } from './base.js' */
 /** @import { ScheduleRow } from './schedule-text.js' */
-/** @typedef {{ at: number, skip?: boolean, waited?: boolean, status?: string, state?: string, number?: number | null, note?: string, cost?: number }} ScheduleRun */
+/** @typedef {{ at: number, skip?: boolean, waited?: boolean, status?: string, state?: string, number?: number | null, note?: string, cost?: number, started_by?: string | null }} ScheduleRun */
 /** @typedef {{ name: string, template?: boolean | string, rows: { name: string, template?: unknown }[], state: string, slug: string }} Audit */
 /**
  * A schedule as src/schedules.ts lists it: the fields this page reads.
@@ -26,6 +27,9 @@ import { loadingLine } from './ui/state.js';
 // A chip's tone as the hue of its row's tile and bar (Citadel's look, #1068).
 /** @type {Record<string, string>} */
 const HUE = { ok: 'done', warn: 'waiting', danger: 'danger', info: 'running', neutral: 'held' };
+
+/** Schedules whose Run now is on its way to the server. @type {Set<number>} */
+const starting = new Set();
 
 /** @param {number} n */
 const money = (n) => `$${n.toFixed(n < 10 ? 2 : 0)}`;
@@ -55,6 +59,7 @@ const waitsText = (w) => (w.starting ? `The next run starts once the last one's 
  * @returns {[string, string, string]}
  */
 function status(s) {
+  if (s.last_status === 'running') return outcome(s.last_status, s.last_state); // a paused one can be run by hand (#3246)
   return s.paused
     ? ['warn', 'Paused', 'It starts nothing until resumed']
     : s.last_error
@@ -77,7 +82,15 @@ function chip(tone, word, tip) {
 function runLine(s, r) {
   if (r.skip) return hueRow({ hue: 'held', lead: '–', meta: ago(r.at) }, h('span', { class: 'muted' }, r.waited ? 'waited for your answer' : 'skipped by the gate'));
   const [tone, word] = outcome(r.status, r.state);
-  return hueRow({ hue: HUE[tone], meta: ago(r.at) }, r.number != null ? h('a', { href: `#/p/${s.project_id}/t/${r.number}` }, `#${r.number}`) : 'a deleted minion', ' ', toneChip(tone, word), r.note ? ` ${r.note}` : '', r.cost ? [' · ', h('span', { class: 'tnum' }, money(r.cost))] : '');
+  return hueRow(
+    { hue: HUE[tone], meta: ago(r.at) },
+    r.number != null ? h('a', { href: `#/p/${s.project_id}/t/${r.number}` }, `#${r.number}`) : starting.has(s.id) && r.status === 'running' ? 'A new minion' : 'a deleted minion',
+    ' ',
+    toneChip(tone, word),
+    r.started_by ? h('span', { class: 'muted' }, ` run by ${r.started_by}`) : '',
+    r.note ? ` ${r.note}` : '',
+    r.cost ? [' · ', h('span', { class: 'tnum' }, money(r.cost))] : '',
+  );
 }
 
 /** Each kit template against this scheme's rows: flags a missing one and two for one, and shows a deliberate omission as such. */
@@ -234,6 +247,7 @@ function schedulePage(s) {
       h(
         'div',
         { class: 'schedule-actions' },
+        h('button', { type: 'button', class: 'secondary small', title: 'Start a run now; its usual times stay', onclick: () => runNow(s) }, 'Run now'),
         h('button', { type: 'button', class: 'secondary small', onclick: () => pause(s) }, s.paused ? 'Resume' : 'Pause'),
         h('button', { type: 'button', class: 'secondary small danger', onclick: () => confirm(`Delete the schedule "${s.name}"? Minions it already started stay.`) && remove(s) }, 'Delete'),
       ),
@@ -243,7 +257,7 @@ function schedulePage(s) {
     h('p', { class: 'schedule-summary' }, briefSummary(s.brief) || 'No brief.'),
     statTiles(
       [s.paused ? 'Paused' : soon(s.next_run_at), s.paused ? s.when : `${s.waits && !s.waits.starting ? 'next run if answered by then' : 'next run'} · ${s.when}`, hue],
-      [s.last_number != null ? `#${s.last_number}` : '–', s.last_number != null ? `last run · ${lastWord}` : 'no run yet', s.last_number != null ? HUE[outcome(s.last_status, s.last_state)[0]] : 'held'],
+      [s.last_number != null ? `#${s.last_number}` : '–', s.last_number != null ? `last run · ${lastWord}` : starting.has(s.id) ? 'starting a run' : 'no run yet', s.last_number != null ? HUE[outcome(s.last_status, s.last_state)[0]] : 'held'],
       [s.last_cost ? money(s.last_cost) : '–', 'last run cost', 'accent'],
       [String(s.skips14 ?? 0), 'skipped in 14 days', 'held'],
     ),
@@ -637,6 +651,32 @@ export function pause(s) {
       draw();
     },
     label: `${was ? 'resume' : 'pause'} the schedule "${s.name}"`,
+  });
+}
+
+/**
+ * Run now (#3246): the run shows at once in its history, and the server's broadcast then brings its minion's number. A
+ * refusal (one is already going, the scheme is paused) takes it off again and says why.
+ * @param {Schedule} s
+ */
+export function runNow(s) {
+  if (starting.has(s.id)) return void toast(`"${s.name}" is already starting`);
+  const was = { last_status: s.last_status, last_number: s.last_number, runs: s.runs };
+  optimistic({
+    key: `schedule:${s.id}`,
+    apply: () => {
+      starting.add(s.id);
+      s.last_status = 'running';
+      s.last_number = null; // its minion's number comes with the server's broadcast
+      s.runs = [{ at: Date.now(), status: 'running', started_by: me }, ...(was.runs ?? [])];
+      draw();
+    },
+    send: () => api(`api/schedules/${s.id}/run-now`, { method: 'POST' }).finally(() => starting.delete(s.id)),
+    undo: () => {
+      Object.assign(s, was);
+      draw();
+    },
+    label: `run "${s.name}" now`,
   });
 }
 

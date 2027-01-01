@@ -123,7 +123,8 @@ CREATE TABLE IF NOT EXISTS schedule_runs (
   at INTEGER NOT NULL,
   ticket_id INTEGER,
   skip TEXT,
-  takes TEXT
+  takes TEXT,
+  started_by TEXT
 );
 CREATE INDEX IF NOT EXISTS schedule_runs_by_schedule ON schedule_runs (schedule_id, at);
 `;
@@ -137,6 +138,8 @@ export interface ScheduleRun {
   skip: string | null;
   /** The earlier runs' cards its brief named (chat event ids, JSON): its own card replaces them (#2842). */
   takes: string | null;
+  /** Who pressed Run now (#3246); null for a run its calendar or trigger started. */
+  started_by: string | null;
 }
 
 const ALIASES: Record<string, string> = { '@hourly': '0 * * * *', '@daily': '0 0 * * *', '@nightly': '0 0 * * *', '@weekly': '0 0 * * 0' };
@@ -512,6 +515,7 @@ export class Schedules {
     for (const [c, ddl] of Object.entries(added)) if (!cols.includes(c)) db.exec(`ALTER TABLE schedules ADD COLUMN ${c} ${ddl}`);
     const runCols = (db.prepare('PRAGMA table_info(schedule_runs)').all() as { name: string }[]).map((c) => c.name);
     if (!runCols.includes('takes')) db.exec('ALTER TABLE schedule_runs ADD COLUMN takes TEXT');
+    if (!runCols.includes('started_by')) db.exec('ALTER TABLE schedule_runs ADD COLUMN started_by TEXT');
     // A database from before triggers (schema 115, #1798): its standard audits take their template's, this once.
     if (!cols.includes('trigger_count')) {
       try {
@@ -727,8 +731,9 @@ export class Schedules {
    * Record a slot: the minion it started, why it didn't start, or why the activity gate skipped it. Either way the next
    * run counts from now. Only a started minion moves last_run_at, so a skip leaves the gate's window growing; a one-off
    * pauses after it. `takes`: the earlier runs' cards the brief names; `held`: the slot waits for an answer (#2842).
+   * `startedBy`: a run a person started by hand (#3246) is no slot, so the next time and the pause stay as they are.
    */
-  ran(id: number, outcome: { ticketId: number; triggered?: boolean; takes?: number[] } | { error: string } | { skip: string; held?: boolean }, now = Date.now()) {
+  ran(id: number, outcome: { ticketId: number; triggered?: boolean; takes?: number[]; startedBy?: string } | { error: string } | { skip: string; held?: boolean }, now = Date.now()) {
     const s = this.get(id);
     if (!s) return;
     let next: number | null = null;
@@ -741,11 +746,14 @@ export class Schedules {
     beginWrite(this.db);
     try {
       if ('ticketId' in outcome || 'skip' in outcome) {
-        this.db.prepare('INSERT INTO schedule_runs (schedule_id, at, ticket_id, skip, takes) VALUES (?, ?, ?, ?, ?)').run(id, now, 'ticketId' in outcome ? outcome.ticketId : null, 'skip' in outcome ? outcome.skip : null, 'ticketId' in outcome && outcome.takes?.length ? JSON.stringify(outcome.takes) : null);
+        this.db
+          .prepare('INSERT INTO schedule_runs (schedule_id, at, ticket_id, skip, takes, started_by) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(id, now, 'ticketId' in outcome ? outcome.ticketId : null, 'skip' in outcome ? outcome.skip : null, 'ticketId' in outcome && outcome.takes?.length ? JSON.stringify(outcome.takes) : null, ('ticketId' in outcome && outcome.startedBy) || null);
       }
       if ('ticketId' in outcome) {
-        const done = !!s.once;
-        this.db.prepare('UPDATE schedules SET last_run_at = ?, last_ticket_id = ?, last_error = NULL, last_skip = NULL, held_at = NULL, paused = ?, next_run_at = ? WHERE id = ?').run(now, outcome.ticketId, done ? 1 : s.paused, done ? null : next, id);
+        const byHand = !!outcome.startedBy;
+        const done = !!s.once && !byHand;
+        this.db.prepare('UPDATE schedules SET last_run_at = ?, last_ticket_id = ?, last_error = NULL, last_skip = NULL, held_at = NULL, paused = ?, next_run_at = ? WHERE id = ?').run(now, outcome.ticketId, done ? 1 : s.paused, byHand ? s.next_run_at : done ? null : next, id);
       } else if ('skip' in outcome) {
         // The gate was reached, so an older "didn't start" is stale.
         this.db.prepare('UPDATE schedules SET last_skip = ?, last_error = NULL, held_at = ?, next_run_at = ? WHERE id = ?').run(outcome.skip, outcome.held ? (s.held_at ?? now) : null, next, id);
@@ -895,14 +903,14 @@ export function describeTrigger(s: Pick<Schedule, 'trigger_kind' | 'trigger_coun
 }
 
 /** The first message of a run's minion: what it is, its window, how to file itself away when there is nothing to report, then the brief. */
-export function runBrief(s: Schedule, when: string, window: string, old: string | null, smallBugs: Project['small_bugs']): string {
+export function runBrief(s: Schedule, when: string, window: string, old: string | null, smallBugs: Project['small_bugs'], startedBy?: string): string {
   // The scheme's Small bugs setting (#2861) wins over a saved brief written before it.
   const small =
     smallBugs === 'start'
       ? " A small low-risk bug (your prompt's rule for them) goes on no card, whatever the brief below says: give it a handoff file of its own, apart from anything that needs a person's pick, send that to your Taskmaster with `need: start` and name it in your reply; a run that found only those files itself away as above, naming them. If the run writes other handoff files,"
       : ' If the run writes handoff files,';
   return [
-    `Scheduled run of "${s.name}" (${describeCron(s.cron)}, this run ${when}). A schedule started this minion, not a person, and nobody is watching it live.`,
+    `Scheduled run of "${s.name}" (${describeCron(s.cron)}, this run ${when}). ${startedBy ? `${startedBy} started this run by hand, outside its usual times.` : 'A schedule started this minion, not a person, and nobody is watching it live.'}`,
     window,
     `Do the brief below. If you find nothing a person needs to see or act on, file the run away quietly: set only the note (e.g. "nothing to report"), leaving state null, since state ready pings people; call close_self; end your turn with one line on what you checked. If you do find something, leave the minion open in state ready with a short report: that pings people and shows in the Needs-you inbox.${small} end with one multi-select ask_question card, one option per handoff (or per item when one file holds several), the option for each handoff with its \`start\` so a plain pick starts that minion by itself, your recommendation marked, and start no minions yourself. A handoff for another scheme's repo gets no option: send its path to your Taskmaster and leave the file. Once a person answers (if every pick started, you hear it as held mail), keep the picked handoffs (or items), delete the others the card offered, and send the picks that did not start to your Taskmaster with message_coordinator, naming each handoff path.`,
     '',
@@ -926,8 +934,11 @@ export interface ScheduledRunDeps {
   /** The memory folder the memory curator (#1111) tidies in a scheme, and its note count; none skips its run. */
   memoryTarget?: (projectId: number) => Promise<{ dir: string; notes: number } | null>;
   /** Holds a run's brief while the box is starved (#1302, src/held-starts.ts); without it the brief is sent at once. */
-  held?: Pick<HeldStarts, 'start'>;
+  held?: Pick<HeldStarts, 'start'> & Partial<Pick<HeldStarts, 'has'>>;
 }
+
+/** What started a run besides its calendar: its trigger's count (#1798), or the person who pressed Run now (#3246). */
+type Start = { triggered?: boolean; hand?: User };
 
 /**
  * Each due schedule starts a fresh minion with its brief. server.ts calls runDue every half minute; a
@@ -939,6 +950,9 @@ export class ScheduledRuns {
   /** When runDue last looked at the activity triggers (#1798): once an hour is soon enough for a count in the hundreds. */
   private triggersAt = 0;
 
+  /** Schedules whose run is being started, so a press and a slot (or two presses) can't both start one (#3246). */
+  private starting = new Set<number>();
+
   private d: ScheduledRunDeps;
 
   constructor(d: ScheduledRunDeps) {
@@ -947,8 +961,50 @@ export class ScheduledRuns {
 
   /** Start a run: its calendar slot came, or (`triggered`) its activity trigger's count was hit (#1798). */
   async run(s: Schedule, now = Date.now(), triggered = false) {
-    await this.start(s, now, triggered);
+    if (this.starting.has(s.id)) return; // a slot stays due for the next look, which finds that run working
+    this.starting.add(s.id);
+    try {
+      await this.start(s, now, triggered);
+    } finally {
+      this.starting.delete(s.id);
+    }
     this.d.broadcast({ type: 'schedules', projectId: s.project_id });
+  }
+
+  /**
+   * A person's Run now (#3246): a run at once, paused or not, past the gates, over an unanswered card (its brief takes that in).
+   * Its next time stays. It runs on the login of `hand`, who pressed, never its maker's (sender pays). Refuses with the reason.
+   */
+  async runNow(id: number, hand: User, now = Date.now()): Promise<{ number: number }> {
+    const { store } = this.d;
+    const s = store.schedules.get(id);
+    const project = s && store.getProject(s.project_id);
+    if (!s || !project) throw new HttpError(404, 'No such schedule');
+    if (schemePause(store, s.project_id)) throw new HttpError(409, 'This scheme is paused: resume it first');
+    const last = s.last_ticket_id ? store.getTicket(s.last_ticket_id) : null;
+    if (last && this.working(last.id)) throw new HttpError(409, `its last run, #${last.number}, is still going`);
+    if (this.starting.has(id) || (!s.paused && s.next_run_at != null && s.next_run_at <= now)) throw new HttpError(409, 'a run of it is already starting');
+    this.starting.add(id);
+    try {
+      let memoryDir: string | undefined;
+      if (s.template === 'memory-curator') {
+        const target = await this.d.memoryTarget?.(s.project_id);
+        if (!target?.notes) throw new HttpError(409, 'this scheme has no memory notes to tidy');
+        memoryDir = target.dir;
+      }
+      const made = await this.launch(s, project, last, store.schedules.minionsSince(s, this.d.by), memoryDir, now, { hand });
+      if (!made) throw new HttpError(409, 'This scheme is paused: resume it first');
+      return { number: made.number };
+    } finally {
+      this.starting.delete(id);
+      this.d.broadcast({ type: 'schedules', projectId: s.project_id });
+    }
+  }
+
+  /** Whether a run's minion is still at it: working, its brief waiting for the box (#1302), its own job running on past its turn (#1890), or waiting to resume after a limit, an outage, a kill or a failed turn (#2258). */
+  private working(id: number): boolean {
+    const { store, runner } = this.d;
+    return !!(store.getTicket(id)?.status === 'running' || inLine(store, id) || runner.jobs?.running(id).length || runner.limitWait(id) || runner.netWait(id) || runner.killWait(id) || runner.failWait(id) || cardHeld(store, id) || this.d.held?.has?.(id));
   }
 
   /** Start each schedule whose trigger count was hit since its last real run, once its gap has passed. */
@@ -979,14 +1035,12 @@ export class ScheduledRuns {
     // A kill after this slot's minion was made and before its ran mark (C3, #1406): finish that start, not a second one.
     const cut = triggered ? null : store.schedules.cutOff(s, by);
     if (cut?.status === 'closed') return store.schedules.ran(s.id, { ticketId: cut.id }, now);
-    if (cut) return this.begin(s, project, cut, last, { minions: store.schedules.minionsSince(s, by), ships: await store.schedules.shipsSince(s) }, now, false);
-    // Two runs at once would step on each other (and double the cost), so a slot is skipped while the last run works (its own job running on past its turn, #1890, included),
-    // or waits to resume after a usage limit, an outage, a kill or a failed turn (#2258). Not state 'limited': a run that gave up keeps it for good.
+    if (cut) return this.begin(s, project, cut, last, { minions: store.schedules.minionsSince(s, by), ships: await store.schedules.shipsSince(s) }, now);
+    // Two runs at once would step on each other (and double the cost), so a slot is skipped while the last run works (see working). Not state 'limited': a run that gave up keeps it for good.
     // A trigger just waits for the next hourly check, quietly: no slot of the calendar's was missed.
     // A Run anyway (#2842) stays due until that minion is free: its button sits in the chat people are likely talking in.
     const pressed = s.held_at !== null && s.over_card === 2;
-    if (last && (last.status === 'running' || inLine(store, last.id) || runner.jobs?.running(last.id).length || runner.limitWait(last.id) || runner.netWait(last.id) || runner.killWait(last.id) || runner.failWait(last.id) || cardHeld(store, last.id)))
-      return triggered || pressed ? undefined : store.schedules.ran(s.id, { error: `#${last.number}, the run before, was still working, so this slot was skipped` }, now);
+    if (last && this.working(last.id)) return triggered || pressed ? undefined : store.schedules.ran(s.id, { error: `#${last.number}, the run before, was still working, so this slot was skipped` }, now);
     // The activity gate (#745): a quiet stretch costs nothing, no minion and no note, and the window keeps growing. It
     // gates calendar slots; a trigger's own count was just met, or was when Run anyway was pressed over its held run (#2842).
     const minions = store.schedules.minionsSince(s, by);
@@ -1037,45 +1091,56 @@ export class ScheduledRuns {
       }
     }
     try {
-      // A standard audit reads its kit template now, brief, model and effort, so a template edit reaches every scheme's next run (#799, #2821).
-      let t: ScheduleTemplate | undefined;
-      if (s.template) {
-        t = (this.d.templates ?? loadTemplates)().get(s.template);
-        if (!t) throw new Error(`its template kit/schedules/${s.template}.md is gone from the kit`);
-        s = { ...s, brief: renderTemplate(t, s.notes, { ...templateVars(store, this.d.dataDir, s.project_id), ...(memoryDir ? { memoryDir: memoryDir.dir } : {}) }) };
-        store.schedules.setBrief(s.id, s.brief);
-      }
-      // Its turns run for whoever made the schedule (their GitHub), or the scheme's owner once they're gone; it's theirs.
-      const maker = store.findUser('name', s.created_by);
-      // Counted before the minion exists: it is read on a worker, and a restart or failure then leaves no minion without its brief.
-      const ships = await store.schedules.shipsSince(s);
-      if (schemePause(store, s.project_id)) return; // paused during that read (#2803): the slot is a missed one
-      const made = await this.d.newMinion(project, runMinion(s, maker, t), by);
-      await this.begin(s, project, made, last, { minions, ships }, now, triggered);
+      await this.launch(s, project, last, minions, memoryDir?.dir, now, { triggered });
     } catch (err) {
       console.error(`Schedule ${s.id} "${s.name}" didn't start:`, err);
       store.schedules.ran(s.id, { error: thrown(err).message ?? String(err) }, now);
     }
   }
 
-  /** A run's minion exists: give it to the maker, mark the slot ran and send its brief. Safe to repeat up to the ran mark. */
-  private async begin(s: Schedule, project: Project, { id, number }: { id: number; number: number }, last: Ticket | null | undefined, { minions, ships }: { minions: number; ships: number }, now: number, triggered: boolean) {
+  /** Make the run's minion and begin it; null when its scheme was paused meanwhile. */
+  private async launch(s: Schedule, project: Project, last: Ticket | null | undefined, minions: number, memoryDir: string | undefined, now: number, how: Start): Promise<{ id: number; number: number } | null> {
+    const { store, by } = this.d;
+    // A standard audit reads its kit template now, brief, model and effort, so a template edit reaches every scheme's next run (#799, #2821).
+    let t: ScheduleTemplate | undefined;
+    if (s.template) {
+      t = (this.d.templates ?? loadTemplates)().get(s.template);
+      if (!t) throw new Error(`its template kit/schedules/${s.template}.md is gone from the kit`);
+      s = { ...s, brief: renderTemplate(t, s.notes, { ...templateVars(store, this.d.dataDir, s.project_id), ...(memoryDir ? { memoryDir } : {}) }) };
+      store.schedules.setBrief(s.id, s.brief);
+    }
+    // Counted before the minion exists: it is read on a worker, and a restart or failure then leaves no minion without its brief.
+    const ships = await store.schedules.shipsSince(s);
+    if (schemePause(store, s.project_id)) return null; // paused during that read (#2803): the slot is a missed one
+    const made = await this.d.newMinion(project, runMinion(s, this.payer(s, how), t), by);
+    await this.begin(s, project, made, last, { minions, ships }, now, how);
+    return made;
+  }
+
+  /** Whose a run is, its turns' login included: who pressed Run now, else who made the schedule, or the scheme's owner once they're gone. */
+  private payer(s: Schedule, { hand }: Start): User | undefined {
+    return hand ?? this.d.store.findUser('name', s.created_by);
+  }
+
+  /** A run's minion exists: give it to its payer, mark the slot ran and send its brief. Safe to repeat up to the ran mark. */
+  private async begin(s: Schedule, project: Project, { id, number }: { id: number; number: number }, last: Ticket | null | undefined, { minions, ships }: { minions: number; ships: number }, now: number, how: Start = {}) {
     const { store, runner, by } = this.d;
+    const { triggered, hand } = how;
     let marked = false;
     try {
-      const maker = store.findUser('name', s.created_by);
+      const payer = this.payer(s, how);
       // With the machines and media tools the schedule names (#2351), here so a run picked up after a restart starts with them too.
-      store.updateTicket(id, { person_id: maker && !maker.disabled_at ? maker.id : null, ...(s.machines ? { machines: s.machines } : {}), ...(s.media ? { media: 1 } : {}) });
+      store.updateTicket(id, { person_id: payer && !payer.disabled_at ? payer.id : null, ...(s.machines ? { machines: s.machines } : {}), ...(s.media ? { media: 1 } : {}) });
       await faultPoint('schedule-started'); // a drill's kill between the minion's start and the slot's ran mark (C3)
       const waited = store.openCardsOfRuns(s.id).filter((e) => e.ticket_id !== id);
       const old = waited.filter((e) => findingsCard(e.kind, JSON.parse(e.data)));
-      store.schedules.ran(s.id, { ticketId: id, triggered, takes: old.map((e) => e.id) }, now);
+      store.schedules.ran(s.id, { ticketId: id, triggered, takes: old.map((e) => e.id), startedBy: hand?.name }, now);
       marked = true;
       for (const t of new Set(waited.map((e) => e.ticket_id))) runner.broadcastTicket?.(t); // their chats stop saying it waits
       store.usage.used('schedule', s.name);
       const why = triggered ? `, early: ${s.trigger_kind === 'ships' ? ships : minions} ${s.trigger_kind} since its last run` : '';
-      runner.emit(id, 'note', { text: `Started by the schedule "${s.name}" (${describeCron(s.cron)}${why}).` });
-      const message = (s.type === 'bug' ? bugLine(project) : '') + runBrief(s, pacific(now), runWindow(s, last?.number ?? null, minions, ships, triggered), oldCardsBrief(store, old, number, project.small_bugs), project.small_bugs);
+      runner.emit(id, 'note', { text: hand ? `${hand.name} ran the schedule "${s.name}" now; its usual times stay.` : `Started by the schedule "${s.name}" (${describeCron(s.cron)}${why}).` });
+      const message = (s.type === 'bug' ? bugLine(project) : '') + runBrief(s, pacific(now), runWindow(s, last?.number ?? null, minions, ships, triggered), oldCardsBrief(store, old, number, project.small_bugs), project.small_bugs, hand?.name);
       const opts = { brief: true, schedule: s.name };
       const send = () => runner.send(id, by, message, [], opts);
       // The minion exists either way; while the box is starved its brief waits (up to 10 minutes) as a sealed row.
@@ -1083,9 +1148,10 @@ export class ScheduledRuns {
       else send();
       console.log(`Schedule ${s.id} "${s.name}" started #${number}`);
     } catch (err) {
+      // A trigger's or a press's minion exists, so it is the run: unmarked, the next hourly check or press would make another.
+      if ((triggered || hand) && !marked) store.schedules.ran(s.id, { ticketId: id, triggered, startedBy: hand?.name }, now);
+      if (hand) throw err; // the person who pressed hears it
       console.error(`Schedule ${s.id} "${s.name}" didn't start:`, err);
-      // A trigger's minion exists, so it is the run: unmarked, the next hourly check would make another.
-      if (triggered && !marked) store.schedules.ran(s.id, { ticketId: id, triggered }, now);
       store.schedules.ran(s.id, { error: thrown(err).message ?? String(err) }, now);
     }
   }

@@ -173,6 +173,18 @@ test('a schedule pauses and resumes from its row', { skip }, async () => {
   await until('the resume', async () => !(await saved()));
 });
 
+test('a schedule runs now from its row, and its page lists the run with who started it', { skip }, async () => {
+  const row = `a.schedule-item[href$="/${schedule.id}"]`;
+  const page = await open(`#/p/${scheme}/schedules/${schedule.id}`, row);
+  await rightClick(page, row);
+  await pick(page, 'Run now');
+  await waitFor(page, 'the run in its history', `document.querySelector('.schedule-runs-box')?.textContent.includes('run by Cara')`);
+  await until('the run', async () => {
+    const s = (await srv.call(`/api/projects/${scheme}/schedules`)).data.schedules.find((x: { id: number }) => x.id === schedule.id);
+    return s.runs[0]?.started_by === 'Cara' && s.runs[0].number != null;
+  });
+});
+
 test('a computer pauses for a time picked in its menu, and resumes', { skip }, async () => {
   const page = await open(`#/p/${scheme}/machines`, '.mrow-head');
   const paused = async () => (await srv.call('/api/machines')).data.find((m: { name: string }) => m.name === 'den-pc').paused?.length;

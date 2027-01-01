@@ -3565,6 +3565,7 @@ const app: App = {
   broadcast,
   notify,
   newMinion,
+  runSchedule: (id, hand) => scheduledRuns.runNow(id, hand),
   held: heldStarts,
   startChained: startChain,
   ticketBranch,

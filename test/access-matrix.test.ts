@@ -140,7 +140,7 @@ const NOT_AS_PERSON = new Set(['POST /api/me/claude', 'POST /api/me/codex', 'POS
 // after threads: a failed GitHub sign-in is kept for the account page, and a tune-up starts a
 // Taskmaster turn, which retires tmA's token. So does a schedule's run, a minute or so later: its minion fails twice
 // here, and the Taskmaster is told (#2901).
-const LAST = new Set(['GET /api/github/callback', 'POST /api/projects/:project/tune-up', 'POST /api/schedules/:schedule/run']);
+const LAST = new Set(['GET /api/github/callback', 'POST /api/projects/:project/tune-up', 'POST /api/schedules/:schedule/run', 'POST /api/schedules/:schedule/run-now']);
 const PEOPLE = ['person', 'member', 'outsider'];
 // Answers that look wrong, so they are probed but kept out of the snapshot until a person decides
 // (#452, handoffs/handoff-access-matrix-findings.md). Fixed or accepted: drop the line and pin the answer.

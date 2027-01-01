@@ -1,4 +1,4 @@
-// The scheme-wide pause (#2803): its switch, and running a schedule the pause made miss its slot.
+// The scheme-wide pause (#2803): its switch, and running a schedule by hand: one whose slot the pause made miss, or any (#3246).
 import { HttpError, json, readJson, type Route } from '../http.ts';
 import { tellWaiting } from '../schedule-cards.ts';
 import { kitRoundAt, pauseEnd, pauseScheme, resumeScheme, schemePause, setPauseEnd } from '../scheme-pause.ts';
@@ -39,6 +39,18 @@ export const schemePauseRoutes: Route[] = [
       tellWaiting(app, schedule.id);
       app.broadcast({ type: 'schedules', projectId: schedule.project_id });
       return json(res, 200, { running: schedule.id });
+    },
+  },
+  {
+    // Run now (#3246), from its menu or page: a run at once on the presser's own login, paused or not. Its next time stays.
+    method: 'POST',
+    path: '/api/schedules/:schedule/run-now',
+    who: ['person'],
+    async handler({ res, app, session, schedule }) {
+      const hand = app.store.findUser('name', session.name);
+      if (!hand) throw new HttpError(403, 'Sign in again to run a schedule');
+      if (app.preview) throw new HttpError(409, 'a preview starts no minions');
+      return json(res, 200, await app.runSchedule(schedule.id, hand));
     },
   },
 ];

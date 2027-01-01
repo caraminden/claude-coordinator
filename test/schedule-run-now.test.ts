@@ -1,0 +1,134 @@
+// Run now (#3246; Cara, 2027-01-01: "Lets do a pass on right click menus in citadel, they should be a lot more useful"):
+// a person starts a schedule's run by hand, in a scheme that isn't Citadel.
+import assert from 'node:assert/strict';
+import { after, test } from 'node:test';
+import { Store } from '../src/db.ts';
+import type { Runner } from '../src/runner.ts';
+import { pauseScheme } from '../src/scheme-pause.ts';
+import { ScheduledRuns, type ScheduledRunDeps } from '../src/schedules.ts';
+import { bootServer, tempRoot } from './helpers.ts';
+import { fake } from './typed.ts';
+
+const scratch = tempRoot('schedule-run-now-');
+after(() => scratch.teardown());
+
+const NOW = Date.UTC(2027, 0, 1, 12);
+
+function setup() {
+  const store = new Store(':memory:');
+  const cara = store.createUser({ name: 'Cara', login: 'cara' });
+  const josh = store.createUser({ name: 'Josh', login: 'josh' });
+  const project = store.createProject('Peek Auras', null, cara.id);
+  const sends: { id: number; text: string }[] = [];
+  let open = () => {};
+  let gate: Promise<void> | null = null;
+  const assigned: unknown[] = [];
+  const d: ScheduledRunDeps = {
+    store,
+    newMinion: async (p, m, by) => {
+      await gate;
+      assigned.push(m.props.assigned);
+      if (m.title === 'broken') throw new Error('no worktree');
+      const t = store.createTicket({ project_id: p.id, title: m.title, permission_mode: 'default', created_by: by });
+      return { id: t.id, number: t.number! };
+    },
+    runner: fake<ScheduledRunDeps['runner']>({
+      emit: fake<Runner['emit']>(() => {}),
+      send: fake<Runner['send']>((id: number, _from: string, text: string) => {
+        sends.push({ id, text });
+        store.updateTicket(id, { status: 'running' });
+      }),
+      limitWait: () => null,
+      netWait: () => null,
+      killWait: () => null,
+      failWait: () => null,
+    }),
+    broadcast: () => {},
+    by: 'Citadel',
+    dataDir: '/data',
+  };
+  const runs = new ScheduledRuns(d);
+  const schedule = (extra: object = {}) => store.schedules.create({ project_id: project.id, name: 'Clip triage', cron: '0 3 * * *', brief: 'Look at the flags.', type: 'chore', created_by: 'Cara', ...extra } as Parameters<typeof store.schedules.create>[0], NOW);
+  const hold = () => {
+    gate = new Promise((ok) => (open = ok));
+    return () => open();
+  };
+  return { store, project, josh, assigned, runs, sends, schedule, hold };
+}
+
+test("Run now starts a run on the presser's login, says who in the history, and leaves the next time", async () => {
+  const w = setup();
+  const s = w.schedule({ min_minions: 50 });
+  const { number } = await w.runs.runNow(s.id, w.josh, NOW);
+  const t = w.store.getTicket(w.sends[0].id)!;
+  assert.deepEqual([t.number, t.person_id, w.assigned], [number, w.josh.id, ['Josh']]);
+  assert.match(w.sends[0].text, /Josh started this run by hand[\s\S]*Look at the flags\./);
+  const after = w.store.schedules.get(s.id)!;
+  assert.deepEqual([after.next_run_at, after.paused, after.last_ticket_id, after.last_run_at], [s.next_run_at, 0, t.id, NOW]);
+  assert.deepEqual(
+    w.store.schedules.runs(s.id).map((r) => [r.ticket_id, r.started_by]),
+    [[t.id, 'Josh']],
+  );
+
+  // Its usual slot still comes, and that run is its maker's again.
+  w.store.updateTicket(t.id, { status: 'idle' });
+  w.store.db.prepare('UPDATE schedules SET min_minions = NULL WHERE id = ?').run(s.id);
+  await w.runs.runDue(s.next_run_at!);
+  assert.equal(w.sends.length, 2);
+  assert.equal(w.store.getTicket(w.sends[1].id)!.person_id, w.store.findUser('name', 'Cara')!.id);
+  assert.equal(w.store.schedules.runs(s.id)[0].started_by, null);
+});
+
+test('a paused schedule runs by hand and stays paused; a one-off keeps its own run', async () => {
+  const w = setup();
+  const paused = w.schedule();
+  w.store.schedules.update(paused.id, { paused: true });
+  await w.runs.runNow(paused.id, w.josh, NOW);
+  const after = w.store.schedules.get(paused.id)!;
+  assert.deepEqual([w.sends.length, after.paused, after.next_run_at], [1, 1, null]);
+  const once = w.schedule({ name: 'Once', once: 1 });
+  await w.runs.runNow(once.id, w.josh, NOW);
+  assert.deepEqual([w.store.schedules.get(once.id)!.paused, w.store.schedules.get(once.id)!.next_run_at], [0, once.next_run_at]);
+});
+
+test('pressed twice, while a run goes, or as its slot comes due, only one run starts', async () => {
+  const w = setup();
+  const s = w.schedule();
+  const open = w.hold();
+  const first = w.runs.runNow(s.id, w.josh, NOW);
+  await assert.rejects(w.runs.runNow(s.id, w.josh, NOW), /already starting/);
+  const slot = w.runs.runDue(s.next_run_at!); // the slot comes while the press is still starting its run
+  open();
+  const { number } = await first;
+  await slot;
+  await assert.rejects(w.runs.runNow(s.id, w.josh, NOW), new RegExp(`its last run, #${number}, is still going`));
+  assert.equal(w.sends.length, 1);
+  w.store.updateTicket(w.sends[0].id, { status: 'idle' });
+  await assert.rejects(w.runs.runNow(s.id, w.josh, s.next_run_at!), /already starting/, 'its slot is due: the next look starts it');
+  assert.equal(w.sends.length, 1);
+});
+
+test('a refused or failed press leaves the schedule as it was', async () => {
+  const w = setup();
+  const s = w.schedule({ name: 'broken' });
+  await assert.rejects(w.runs.runNow(s.id, w.josh, NOW), /no worktree/);
+  assert.deepEqual(w.store.schedules.get(s.id), s, 'no error kept on its page, and its next time stays');
+  await assert.rejects(w.runs.runNow(s.id, w.josh, NOW), /no worktree/, 'and it can be pressed again');
+  const tidy = w.schedule({ name: 'Memory curator', template: 'memory-curator' });
+  await assert.rejects(w.runs.runNow(tidy.id, w.josh, NOW), /no memory notes/);
+  pauseScheme(w.store, fake<Runner>({ emit: fake<Runner['emit']>(() => {}), broadcastTicket: () => {} }), w.project.id, 'Cara', NOW);
+  await assert.rejects(w.runs.runNow(s.id, w.josh, NOW), /scheme is paused/);
+  assert.equal(w.sends.length, 0);
+});
+
+test('over HTTP: the run is in the history with who started it, and a second press is told why not', async () => {
+  const srv = await bootServer({ root: scratch.dir });
+  scratch.track(srv.proc);
+  const { data: p } = await srv.call('/api/projects', { name: 'Genesis Tree' });
+  const { data: s } = await srv.call(`/api/projects/${p.id}/schedules`, { name: 'Clip triage', cron: '0 3 * * *', brief: 'Look at the flags.' });
+  await srv.call(`/api/schedules/${s.id}`, { paused: true }, 'PATCH');
+  const presses = await Promise.all([srv.call(`/api/schedules/${s.id}/run-now`, undefined, 'POST'), srv.call(`/api/schedules/${s.id}/run-now`, undefined, 'POST')]);
+  assert.deepEqual(presses.map((r) => r.status).sort(), [200, 409], JSON.stringify(presses.map((r) => r.data)));
+  const now = (await srv.call(`/api/projects/${p.id}/schedules`)).data.schedules.find((x: { id: number }) => x.id === s.id);
+  assert.deepEqual([now.runs.length, now.runs[0].started_by, now.runs[0].number, !!now.paused], [1, 'Cara', presses.find((r) => r.status === 200)!.data.number, true]);
+});

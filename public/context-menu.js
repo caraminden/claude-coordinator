@@ -18,7 +18,7 @@ import { managesRoles, pausePc } from './machine-role-cards.js';
 import { modelItems } from './model-pickers.js';
 import { otherOwner, takeOver } from './payer.js';
 import { openRename } from './rename-minion.js';
-import { pause, scheduleById } from './schedules.js';
+import { pause, runNow, scheduleById } from './schedules.js';
 import { markRead, markUnread } from './seen.js';
 import { renderMachineList } from './settings-machines.js';
 import { PAUSES } from './this-computer.js';
@@ -319,6 +319,7 @@ function scheduleMenu(row, s) {
       ...pointItems(row),
       { label: 'Open', icon: '→', keys: 'Enter', run: () => row.click() },
       s.last_number != null && { label: `Open its last run, #${s.last_number}`, icon: '↩', run: () => (location.hash = `#/p/${s.project_id}/t/${s.last_number}`) },
+      needsServer({ label: 'Run now', icon: '⚡', run: () => runNow(s) }),
       needsServer({ label: s.paused ? 'Resume' : 'Pause', icon: s.paused ? '▶' : '⏸', run: () => pause(s) }),
       { label: 'Copy link', icon: '🔗', run: () => copy(row.href, 'Link') },
     ],

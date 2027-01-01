@@ -245,12 +245,13 @@ const LAND_PROPS = {
 export const SHIP_LESSONS = {
   name: 'ship_lessons',
   description:
-    'Read this scheme\'s ship lessons queue: the up-to-three lines each minion wrote at ship about what its brief or the docs didn\'t tell it, with its #N and the files it touched, newest first, plus how many ships wrote lines this week. Lines a proposal already took are left out unless taken is true. To mark lines handled (turned into a proposed edit, or dropped), pass take with their ids and note saying what became of them: taken lines stop coming back. With unfixed: true it reads and marks the scheme\'s other list instead: the "Not fixed" and "Left" part of each ship\'s risk_reason, at most 200, so a fault a ship named gets an owner or a no. The weekly Ship lessons schedule reads both; so can a Taskmaster or the memory curator.',
+    'Read this scheme\'s ship lessons queue: the up-to-three lines each minion wrote at ship about what its brief or the docs didn\'t tell it, with its #N and the files it touched, newest first and 200 a read (the first line says how many are older, and before reads them), plus how many ships wrote lines this week. Lines a proposal already took are left out unless taken is true. To mark lines handled (turned into a proposed edit, or dropped), pass take with their ids and note saying what became of them: taken lines stop coming back. With unfixed: true it reads and marks the scheme\'s other list instead: the "Not fixed" and "Left" part of each ship\'s risk_reason, at most 200, so a fault a ship named gets an owner or a no. The weekly Ship lessons schedule reads both; so can a Taskmaster or the memory curator.',
   inputSchema: {
     type: 'object',
     properties: {
       days: { type: 'integer', minimum: 1, maximum: 365, description: 'How far back to read, in days (default 60)' },
       taken: { type: 'boolean', description: 'true: include lines already taken, with what became of them' },
+      before: { type: 'integer', description: 'The last lesson id of the read before: gives the next 200 older ones (not with unfixed)' },
       unfixed: { type: 'boolean', description: 'true: the faults ships named and did not fix, not the lessons; pass it with take too' },
       take: { type: 'array', items: { type: 'integer' }, maxItems: 200, description: 'Lesson (or, with unfixed, ship) ids to mark taken' },
       note: { type: 'string', maxLength: 300, description: 'With take: what became of them, e.g. "proposed: handoffs/handoff-x.md" or "dropped: one-off"; with unfixed, "owner: #N" or "no: <why>"' },
@@ -378,12 +379,12 @@ export async function runShipTool(name: string, args: Record<string, unknown>): 
         const { taken } = await call<{ taken: number[] }>('POST', `/api/projects/${C().PROJECT}/ship-lessons/take`, { ids: args.take, note: args.note, unfixed: args.unfixed === true });
         return `Marked ${taken.length} taken${taken.length ? `: #${taken.join(', #')}` : ''}${taken.length < (args.take as unknown[]).length ? " (the rest were already taken or not this scheme's)" : ''}.`;
       }
-      const q = new URLSearchParams({ ...(args.days ? { days: String(args.days) } : {}), ...(args.taken ? { taken: '1' } : {}), ...(args.unfixed === true ? { unfixed: '1' } : {}) });
-      const r = await call<{ total?: number; week: { ships: number; withLines: number }; window: { ships: number; withLines: number }; days: number; lessons: ShipLesson[] }>('GET', `/api/projects/${C().PROJECT}/ship-lessons?${q}`);
+      const q = new URLSearchParams({ ...(args.days ? { days: String(args.days) } : {}), ...(args.taken ? { taken: '1' } : {}), ...(args.before ? { before: String(args.before) } : {}), ...(args.unfixed === true ? { unfixed: '1' } : {}) });
+      const r = await call<{ total?: number; older?: number; week: { ships: number; withLines: number }; window: { ships: number; withLines: number }; days: number; lessons: ShipLesson[] }>('GET', `/api/projects/${C().PROJECT}/ship-lessons?${q}`);
       const head =
         args.unfixed === true
           ? `Ships of the last ${r.days} days that left something unfixed${args.taken ? '' : ', no owner or no yet'}: ${r.total}${r.total! > r.lessons.length ? `; the newest ${r.lessons.length} are below${args.taken ? '' : ', so mark these and read again for the rest'}` : ''}.`
-          : `This week: ${r.week.ships} ship${r.week.ships === 1 ? '' : 's'} answered, ${r.week.withLines} with lines. Last ${r.days} days: ${r.window.ships} answered, ${r.window.withLines} with lines.`;
+          : `This week: ${r.week.ships} ship${r.week.ships === 1 ? '' : 's'} answered, ${r.week.withLines} with lines. Last ${r.days} days: ${r.window.ships} answered, ${r.window.withLines} with lines.${r.older ? ` NOT ALL: ${r.older} older ${args.taken ? '' : 'open '}ones are not below; read on with before: ${r.lessons.at(-1)!.id}.` : ''}`;
       const rows = r.lessons.map(
         (l) =>
           `${args.unfixed === true ? 'ship' : 'lesson'} ${l.id} · #${l.number ?? '?'} · ${pacificDay(l.at)}${l.taken_at ? ` · taken: ${l.taken_note}` : ''}\n${l.lines

@@ -87,6 +87,12 @@ export function touchedFiles(cwd: string, bases: string[] = ['main', 'origin/HEA
 type Row = Omit<Lesson, 'files'> & { files: string };
 const row = (r: Row): Lesson => ({ ...r, files: JSON.parse(r.files || '[]') });
 
+type ListOpts = { since?: number; taken?: boolean; before?: number };
+const listed = (projectId: number, { since, taken, before }: ListOpts, now: number) => ({
+  sql: `FROM ship_lessons WHERE project_id = ? AND at >= ? AND lines != ''${taken ? '' : ' AND taken_at IS NULL'}${before ? ' AND (at, id) < (SELECT at, id FROM ship_lessons WHERE id = ? AND project_id = ?)' : ''}`,
+  args: [projectId, since ?? now - OPEN_WINDOW_MS, ...(before ? [before, projectId] : [])],
+});
+
 export class ShipLessons {
   private db: DatabaseSync;
 
@@ -116,11 +122,20 @@ export class ShipLessons {
     return r && row(r);
   }
 
-  /** A scheme's rows with lines since `since`, newest first: open ones only unless `taken` is true. Nothing-rows are left out. */
-  list(projectId: number, opts: { since?: number; taken?: boolean; limit?: number } = {}, now = Date.now()): Lesson[] {
-    const since = opts.since ?? now - OPEN_WINDOW_MS;
-    const rows = this.db.prepare(`SELECT * FROM ship_lessons WHERE project_id = ? AND at >= ? AND lines != ''${opts.taken ? '' : ' AND taken_at IS NULL'} ORDER BY at DESC, id DESC LIMIT ?`).all(projectId, since, Math.min(opts.limit ?? 200, 500)) as unknown as Row[];
+  /**
+   * A scheme's rows with lines since `since`, newest first: open ones only unless `taken` is true. Nothing-rows are left
+   * out. `before` (a lesson id) starts after that row, for the next page; an id the scheme doesn't have gives none.
+   */
+  list(projectId: number, opts: ListOpts & { limit?: number } = {}, now = Date.now()): Lesson[] {
+    const { sql, args } = listed(projectId, opts, now);
+    const rows = this.db.prepare(`SELECT * ${sql} ORDER BY at DESC, id DESC LIMIT ?`).all(...args, Math.min(opts.limit ?? 200, 500)) as unknown as Row[];
     return rows.map(row);
+  }
+
+  /** How many rows list() would give with no limit: 1,451 were open here when its 200 read as all of them (#3233). */
+  count(projectId: number, opts: ListOpts = {}, now = Date.now()): number {
+    const { sql, args } = listed(projectId, opts, now);
+    return (this.db.prepare(`SELECT COUNT(*) AS n ${sql}`).get(...args) as { n: number }).n;
   }
 
   /** Ships with an answer since `since`: how many, and how many had lines (the rest said nothing). */

@@ -37,6 +37,10 @@ fetch(`${api.replace(/\/$/, '')}/api/host-check`, {
     const text = answer.output.endsWith('\n') ? answer.output : `${answer.output}\n`;
     // A statement sqlite refused (a typo, a masked table): its message on stderr and a failing exit, as sqlite3 does.
     (answer.failed ? process.stderr : process.stdout).write(text);
+    // The cut is the answer's last line, so `> file` or `| head` hides it: say it on stderr too (#3233: a retro's two
+    // input files stopped 228 rows short).
+    const cut = /^… (?:cut|stopped at) .*$/.exec(text.trimEnd().split('\n').at(-1));
+    if (cut) console.error(`citadel-db: not every row: ${cut[0].slice(2)}`);
     if (answer.failed) process.exitCode = 1;
   })
   .catch((err) => fail(1, `couldn't reach the server at ${api}: ${err?.cause?.code ?? err?.message ?? err}`));

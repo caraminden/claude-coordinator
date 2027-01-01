@@ -216,6 +216,7 @@ test('citadel-db sends its SQL as a db check with the turn token, prints the row
     if (req.url !== '/api/host-check') return send(404, { error: 'no route' });
     if (body.sql === 'refuse') return send(403, { error: 'Only a Citadel admin may read the database' });
     if (body.sql === 'typo') return send(200, { output: 'no such table: tickts', failed: true });
+    if (body.sql === 'long') return send(200, { output: 'n\n1\n… cut after 1 rows to fit one answer: add a LIMIT' });
     send(200, { output: 'count(*)\n42' });
   });
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
@@ -237,13 +238,14 @@ test('citadel-db sends its SQL as a db check with the turn token, prints the row
   assert.equal(refused.code, 1);
   assert.match(refused.err, /Only a Citadel admin may read the database/);
   assert.deepEqual(await run(['typo'], env), { code: 1, out: '', err: 'no such table: tickts\n' }, 'a statement sqlite refused fails, its message on stderr');
+  assert.deepEqual(await run(['long'], env), { code: 0, out: 'n\n1\n… cut after 1 rows to fit one answer: add a LIMIT\n', err: 'citadel-db: not every row: cut after 1 rows to fit one answer: add a LIMIT\n' }, 'a cut shows when the rows go to a file (#3233)');
   const down = await run(['SELECT 1'], { ...env, COORDINATOR_API: 'http://127.0.0.1:9' });
   assert.equal(down.code, 1);
   assert.match(down.err, /couldn't reach the server/);
   assert.equal((await run([], env)).code, 2, 'no SQL is a usage error');
   assert.equal((await run(['SELECT', '1'], env)).code, 2, 'unquoted SQL is a usage error, not half a query');
   assert.match((await run(['SELECT 1'], {})).err, /no Citadel server here/);
-  assert.equal(asked.length, 3);
+  assert.equal(asked.length, 4);
 });
 
 test('a db read too long for one answer keeps its header and first whole rows and says it was cut; a journal keeps its tail (#3045)', async () => {

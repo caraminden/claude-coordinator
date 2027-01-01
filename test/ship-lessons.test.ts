@@ -61,6 +61,26 @@ test('the queue is per scheme: open lines list newest first, nothing-rows only c
   assert.equal(store.lessons.list(other.id).length, 1);
 });
 
+test('more than one read of lessons pages back with before, saying how many are left (#3233)', () => {
+  const store = newStore();
+  const [a, b] = [store.createProject('Peek Auras', null), store.createProject('Mandate', null)];
+  const t0 = Date.now();
+  // Two a millisecond, so a page's edge falls inside a tie.
+  const ids = Array.from({ length: 7 }, (_, i) => store.lessons.add({ project_id: a.id, ticket_id: null, number: i, lines: `line ${i}`, files: [], source: 'land' }, t0 - 100 + Math.floor(i / 2)).id).reverse();
+  const other = store.lessons.add({ project_id: b.id, ticket_id: null, number: 9, lines: 'mandate', files: [], source: 'land' }, t0).id;
+  const seen: number[] = [];
+  for (let before: number | undefined; ; before = seen.at(-1)) {
+    const page = store.lessons.list(a.id, { before, limit: 3 });
+    assert.equal(store.lessons.count(a.id, { before }), 7 - seen.length);
+    if (!page.length) break;
+    seen.push(...page.map((l) => l.id));
+  }
+  assert.deepEqual(seen, ids, 'every row once, newest first');
+  assert.deepEqual(store.lessons.list(a.id, { before: other }), [], "another scheme's id is no place to start");
+  store.lessons.take(a.id, [ids[6]], 'dropped');
+  assert.deepEqual([store.lessons.count(a.id), store.lessons.count(a.id, { taken: true })], [6, 7]);
+});
+
 test("log_learned's second call replaces its first within a few hours; a land always adds its own row", () => {
   const store = newStore();
   const p = store.createProject('Delve', null);
@@ -368,6 +388,14 @@ test('a handed-off land queues its lines with the files the branch touched; a fa
       assert.match(await tool({ unfixed: true }), new RegExp(`no owner or no yet: 1\\.\\nship ${faults[0].id} · #${row.number} · .+\\n  - Not fixed: fx flickers on resize$`));
       assert.match(await tool({ unfixed: true, take: [faults[0].id], note: 'no: cosmetic' }), /^Marked 1 taken/);
       assert.match(await tool({ unfixed: true, taken: true }), /taken: no: cosmetic/);
+      // 201 open lines: the first read says one is left, and before reads it (#3233).
+      for (let i = 0; i < 201; i++) store.lessons.add({ project_id: project.id, ticket_id: null, number: 900, lines: `page line ${i}.`, files: [], source: 'land' });
+      const first = await tool({});
+      const next = Number(/^.* NOT ALL: 1 older open ones are not below; read on with before: (\d+)\.\n/.exec(first)![1]);
+      assert.doesNotMatch(first, /page line 0\./);
+      const rest = await tool({ before: next });
+      assert.match(rest, /page line 0\./);
+      assert.doesNotMatch(rest, /NOT ALL|page line 1\./);
     } finally {
       agent.close();
     }

@@ -12,6 +12,9 @@ paths:
   - "src/codex*.ts"
   - "src/gemini*.ts"
   - "src/plan-usage.ts"
+  - "src/mcp-pool.ts"
+  - "src/pool-client.mjs"
+  - "public/machine-worker.mjs"
 ---
 
 # A new place for turns or CI to run
@@ -33,6 +36,10 @@ go in the same ship, not in follow-ups:
   in your brief's Done when. For CI: the CI page (`src/ci-view.ts`), the runner pool's
   books (`src/runner-pool.ts`), land reds and fallbacks. A reader you leave as it is goes in a handoff in this ship,
   not only in the risk reason, which nobody picks up.
+- **What a second container shares with the first.** A lent PC runs two (`boxOf` in `public/machine-worker.mjs`): one for
+  minions given the PC's own folders, one for the rest. They share the turns folder and the network but count process ids
+  apart, so a live process in one looks dead from the other. Give each container its own copy of any record kept by pid, as
+  `poolDir` in `src/turn-launch.ts` does, or store which container the pid belongs to, as `src/codex-lock.ts` does.
 - **A new runner** (a model other than Claude's, like Codex or Gemini): its readers are the files that already name
   an existing runner and not the new one. `comm -23 <(rg -l -i codex src public | sort) <(rg -l -i <new> src public | sort)`
   prints them; check each (the review gate, the progress bar's side checks, budgets, keepalives).
@@ -45,3 +52,5 @@ useful info on it?" (#2231), and the hold's desktop-shaped rules, named in #2209
 (`docs/retros/effort-github-ship-ci-2026-11-27.md`, fix 1).
 On 2026-12-01 Gemini (#2583) shipped as a runner while `src/review-gate.ts` still counted only Codex's review, and this
 rule never loaded on its files (`docs/retros/effort-minions-on-gemini-2026-12-01.md`, fix 2).
+On 2026-11-25 #2070 gave a lent PC its second container, sharing one tool-server record with the first; on 2026-12-31 both ran at
+once and turns lost their Citadel tools for good (`docs/retros/effort-turns-work-wherever-they-run-2026-12-31.md`, finding 1).

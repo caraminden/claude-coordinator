@@ -59,6 +59,7 @@ export function markSeen(ticketId) {
     if (drop || !me) return void answered();
     try {
       const { seen_at } = await api(`api/tickets/${ticketId}/seen`, { method: 'POST', body: {} });
+      if (reopened === ticketId) reopened = 0;
       if (!answered() || view?.kind !== 'project') return;
       if (view.seen[ticketId] === seen_at) return; // nothing changed: no second redraw per update (#1532)
       view.seen[ticketId] = seen_at;
@@ -81,15 +82,26 @@ function setHere(id) {
   };
 }
 
-// The chat a reload came back to: you didn't open it, so one you marked unread stays unread.
-let reloadedAt = /** @type {PerformanceNavigationTiming | undefined} */ (globalThis.performance?.getEntriesByType?.('navigation')[0])?.type === 'reload' ? location.hash : null;
+// The chat on screen, marked unread, when this tab reloaded: you didn't open it again, so it stays unread. Kept by id: after a
+// ship, a click reloads the page onto the chat it opens (core.js reloadOnNavigate), and that one is opened.
+const LEFT_UNREAD = 'citadel-left-unread';
+let leftUnread = 0;
+try {
+  const nav = /** @type {PerformanceNavigationTiming | undefined} */ (performance.getEntriesByType('navigation')[0]);
+  if (nav?.type === 'reload') leftUnread = Number(sessionStorage.getItem(LEFT_UNREAD));
+} catch {}
+addEventListener('pagehide', () => {
+  try {
+    sessionStorage.setItem(LEFT_UNREAD, String(view?.id && markedUnread(view.id) ? view.id : 0));
+  } catch {}
+});
 
 let reopened = 0; // the chat opened while marked unread: word of that mark may still be on its way here
 
 /** You opened this chat: seen, also when you had marked it unread. @param {number} ticketId */
 export function openedChat(ticketId) {
-  const reloaded = location.hash === reloadedAt;
-  reloadedAt = null;
+  const reloaded = ticketId === leftUnread;
+  leftUnread = 0;
   reopened = 0;
   if (!reloaded && view && markedUnread(ticketId)) {
     view.seen[ticketId] = -view.seen[ticketId];

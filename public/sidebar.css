@@ -167,7 +167,7 @@ details.orders-group[open] > summary::after { content: '▾'; }
 .thread-row.yours.active, .thread-group .thread-row.yours.active { background: color-mix(in srgb, var(--t) 26%, var(--panel)); }
 .thread-row .name { min-width: 0; overflow: hidden; font-weight: 450; /* a long ask wraps to a second line before it's cut: no hover on phones (#471), and desktop cut at 14 characters (#881) */ white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .thread-row.unread .name { font-weight: 650; }
-.thread-row .unread-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; }
+.thread-row .unread-dot, .inbox-row .unread-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; }
 .thread-row.unread .unread-dot { background: var(--c); }
 .thread-row .num { color: var(--muted); font-weight: 600; font-variant-numeric: tabular-nums; }
 .thread-row.coordinator { margin-top: 0.1rem; }
@@ -349,6 +349,8 @@ details.orders-group[open] > summary::after { content: '▾'; }
 .inbox-row:hover { background: var(--bg); }
 .inbox-row.active { background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
 .inbox-row.seen { opacity: 0.55; }
+.inbox-row.unread .name { font-weight: 650; }
+.inbox-row .unread-dot { background: var(--accent); }
 /* The panel is narrow: the title takes the first line, what it asks and when go below it. */
 .inbox-row .name { flex-basis: 100%; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .inbox-row .num { color: var(--muted); }

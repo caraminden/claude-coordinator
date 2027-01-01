@@ -266,7 +266,7 @@ function minionMenu(row, t) {
         if (view?.id === t.id) location.hash = `#/p/${t.project_id}`;
       },
     });
-  const unread = rowUnread(t, rowState(t, usage), isSeen(t), markedUnread(t.id)); // as its list row shows it; the chat title and Needs you have no dot
+  const unread = rowUnread(t, rowState(t, usage), isSeen(t), markedUnread(t.id)); // as its list row shows it; the chat title has no dot
   const owner = otherOwner(t);
   const mine = !!me && String(t.properties?.assigned ?? '').toLowerCase() === me.toLowerCase();
   const pins = view?.projectId === t.project_id ? view?.pins : null; // your pins of the open scheme are the only ones the page has

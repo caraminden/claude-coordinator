@@ -236,6 +236,15 @@ test('a read minion is marked unread: kept over a reload, on your other tabs, an
   await holds('unread on the server after a reload', async () => (await saved()) < 0, { ms: 1200 });
   await shows(page, true, 'unread after a reload of its open chat');
 
+  // After a ship, a click reloads the page onto the chat it opens: that is opening it, not a reload of what was open.
+  await list.eval(`window.old = true, location.hash = '#/p/${scheme}/t/${t.number}', location.reload()`);
+  await waitFor(list, 'the chat opened by a reload', `!window.old && !!document.querySelector('${title}')`);
+  await until('the opened chat to be read', async () => (await saved()) > 0);
+  await rightClick(list, title);
+  await pick(list, 'Mark unread');
+  await shows(list, true, 'unread again');
+  await list.eval(`location.hash = '#/p/${scheme}'`);
+
   // Marked read, then unread again from the list, then opened.
   await rightClick(list, row);
   await pick(list, 'Mark read');
@@ -258,6 +267,13 @@ test('Home, whose schemes are not open, shows each change on its own row', { ski
   store.addEvent(t.id, 'question', { id: 'q1', questions: [] }); // Home lists what waits on you
   store.db.close();
   const row = rowOf(t.id);
+  const needs = `a.inbox-row[data-keep="${t.id}"]`;
+  const strip = await open(`#/p/${scheme}`, needs);
+  for (const unread of [false, true]) {
+    await rightClick(strip, needs);
+    await pick(strip, unread ? 'Mark unread' : 'Mark read');
+    await waitFor(strip, `Needs you to show it ${unread ? 'un' : ''}read`, `!!document.querySelector('${needs}.unread .unread-dot') === ${unread}`);
+  }
   for (const first of ['#/home', `#/p/${scheme}`]) {
     // Home opened cold, then over its own scheme, whose list holds a second copy of the row's minion.
     const page = await open(first, first === '#/home' ? '.home-panel' : row);

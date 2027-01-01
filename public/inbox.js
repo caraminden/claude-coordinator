@@ -1,7 +1,7 @@
 // The Needs-you inbox: everything in the scheme waiting on a person, as a strip at the top of the
 // minions list, minimized to a count until you open it.
 import { hasProblems, justFixed, onProblems, problems, problemsPart, toFix } from './machine-problems.js';
-import { ago, api, h, heldWhilePressed, phase, isCoordinator, isSeen, jumpHref, schemeIcon, taskmasterLabel, threadHref, view } from './base.js';
+import { ago, api, h, heldWhilePressed, phase, isCoordinator, isSeen, jumpHref, markedUnread, schemeIcon, taskmasterLabel, threadHref, view } from './base.js';
 import { answeredItems, putBackCards, withoutCards, cardEvent, countMoved, deployingCount, isWorking, itemTicket, minionCount, openPill, otherSchemes, rowTarget, schemePill, seenInScheme, stripItems, syncBadge, turnMoved, wantsBadge } from './schemecounts.js';
 import { everyoneRow } from './mine.js';
 import { refreshRail } from './rail.js';
@@ -591,8 +591,8 @@ export function inboxRow(items) {
   const everyone = /** @type {View} */ (view).taskmasters?.some((x) => x.id === t.id && x.person_id != null && x.id !== /** @type {View} */ (view).coordinator?.id);
   return h(
     'a',
-    { class: `inbox-row${seen ? ' seen' : ''}${/** @type {View} */ (view).id === t.id ? ' active' : ''}`, 'data-keep': t.id, href: target ? jumpHref(t, target) : threadHref(t), onclick: everyone && everyoneRow.click },
-    h('span', { class: 'name' }, from ? `${from.scheme} ` : '', isCoordinator(t) ? (from ? 'Taskmaster' : taskmasterLabel(t.project_id)) : [h('span', { class: 'num' }, t.number ?? t.id), ' ', t.title]),
+    { class: `inbox-row${seen ? ' seen' : ''}${markedUnread(t.id) ? ' unread' : ''}${/** @type {View} */ (view).id === t.id ? ' active' : ''}`, 'data-keep': t.id, href: target ? jumpHref(t, target) : threadHref(t), onclick: everyone && everyoneRow.click },
+    h('span', { class: 'name' }, from ? `${from.scheme} ` : '', isCoordinator(t) ? (from ? 'Taskmaster' : taskmasterLabel(t.project_id)) : [markedUnread(t.id) ? h('i', { class: 'unread-dot' }) : '', h('span', { class: 'num' }, t.number ?? t.id), ' ', t.title]),
     h(
       'span',
       { class: 'asks' },

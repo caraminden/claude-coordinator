@@ -280,3 +280,34 @@ export async function fetchClosedIds(ids, list = /** @type {View} */ (view).tick
     }
   return added;
 }
+
+/** The dismissed minions chats' "#N"s turned out to be, by scheme and number: kept out of the scheme's list, so the Dismissed list's paging, count and search never see them. @type {Map<number, Map<number, Ticket>>} */
+const linked = new Map();
+/** Numbers each list already asked the server for. @type {WeakMap<TicketList, Set<number>>} */
+const askedNumbers = new WeakMap();
+/** @param {number} projectId @returns {ReadonlyMap<number, Ticket>} */
+export const linkedClosed = (projectId) => linked.get(projectId) ?? new Map();
+
+/**
+ * Ask which of `numbers` are dismissed minions (#3244), for linkedClosed: one read for them all, each number once per list.
+ * Resolves with whether the server answered; numbers past the first 100 wait for the next call.
+ * @param {Iterable<number>} numbers
+ * @param {(path: string) => Promise<{ tickets: Ticket[] }>} [read] the server read (a test's stand-in)
+ */
+export async function fetchLinkedClosed(numbers, read = api) {
+  const { projectId, tickets: list } = /** @type {View} */ (view);
+  const done = askedNumbers.get(list) ?? new Set();
+  askedNumbers.set(list, done);
+  const want = [...new Set(numbers)].filter((n) => !done.has(n)).slice(0, 100); // the route's most
+  if (!want.length) return false;
+  for (const n of want) done.add(n);
+  const got = await read(`api/projects/${projectId}?tickets=closed&number=${want.join(',')}`).catch(() => null);
+  if (!got) {
+    for (const n of want) done.delete(n); // a failed read is tried again on the next paint
+    return false;
+  }
+  const found = linked.get(projectId) ?? new Map();
+  linked.set(projectId, found);
+  for (const t of got.tickets) found.set(t.number, t);
+  return true;
+}

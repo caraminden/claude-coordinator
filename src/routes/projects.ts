@@ -725,13 +725,15 @@ export const projectRoutes: Route[] = [
       const coordinator = caller ? only : (app.store.coordinatorFor(project.id, session.uid ?? null) ?? only);
       const which = url.searchParams.get('tickets');
       // ?number=N sends only that minion: the Taskmaster's tools turn a number into an id this way, on each call (#609).
-      const number = url.searchParams.has('number') ? Number(url.searchParams.get('number')) : null;
+      // ?number=N,M several: the "#N"s in a chat that may be dismissed minions (#3244).
+      const numbers = url.searchParams.has('number') ? [...new Set(url.searchParams.get('number')!.split(',').map(Number).filter(Number.isInteger))] : null;
+      if (numbers && numbers.length > 100) throw new HttpError(400, 'number takes at most 100 numbers');
       const dismissed = app.store.countMinions(project.id).closed;
       const wanted = (t: { kind: string; status: string }) => t.kind === 'ticket' && (which === 'open' ? t.status !== 'closed' : which === 'closed' ? t.status === 'closed' : which !== 'none');
       let picked: Ticket[] = [];
-      // A lookup by number reads that one row. The dismissed list filters and pages on a few columns, and reads the whole rows of the page it sends.
+      // A lookup by number reads only those rows. The dismissed list filters and pages on a few columns, and reads the whole rows of the page it sends.
       let lines: ReturnType<typeof app.store.minionLines> | null = null;
-      if (number !== null) picked = [app.store.getTicketByNumber(project.id, number)].flatMap((t) => (t && wanted(t) ? [t] : []));
+      if (numbers) picked = numbers.map((n) => app.store.getTicketByNumber(project.id, n)).filter((t) => t != null && wanted(t)) as Ticket[];
       else if (which === 'closed') lines = app.store.minionLines(project.id, true).filter(wanted);
       else if (which !== 'none') picked = app.store.listTickets(project.id, which === 'open').filter(wanted); // no ?tickets= asks for every minion
       // The dismissed list is read a page at a time, newest first (closed-list-on-demand): ?limit= a page, ?before=<updated_at>&before_id=

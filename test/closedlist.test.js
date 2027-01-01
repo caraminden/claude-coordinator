@@ -69,3 +69,23 @@ test('fetchClosedIds: the dismissed minions a release still waits on are read in
   assert.equal(await fetchClosedIds([1121, 1123, 1125, 1133, 1130, 99], view.tickets, read), false, 'nothing new');
   assert.equal(asked.length, 1, 'not asked again, the missing one included');
 });
+
+test('fetchLinkedClosed: unknown numbers go 100 to a read, each once per list; a failed read is asked again', async () => {
+  const { fetchLinkedClosed, linkedClosed } = await import('../public/closedlist.js');
+  const asked = [];
+  let down = true;
+  const read = async (path) => {
+    if (down) throw new Error('offline');
+    const numbers = new URL(path, 'http://x').searchParams.get('number').split(',').map(Number);
+    asked.push(numbers);
+    return { tickets: numbers.filter((n) => n === 7).map((n) => row(1000 + n, 10, { number: n, status: 'closed' })) };
+  };
+  setView({ kind: 'project', projectId: 4, tickets: new Map() });
+  const numbers = Array.from({ length: 150 }, (_, i) => i + 1);
+  assert.equal(await fetchLinkedClosed(numbers, read), false);
+  down = false;
+  while (await fetchLinkedClosed([...numbers, 7], read));
+  assert.deepEqual(asked, [numbers.slice(0, 100), numbers.slice(100)]);
+  assert.deepEqual([...linkedClosed(4).keys()], [7]);
+  assert.equal(view.tickets.size, 0, 'the Dismissed list never sees it');
+});

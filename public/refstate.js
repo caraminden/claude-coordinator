@@ -1,7 +1,8 @@
 // Minion links in chat (a.thread-ref) coloured by their minion's state (#1743). The links are plain HTML from threadrefs.js, so this
-// paints them in the DOM from the scheme's list already on screen (no fetch per link): a data-ref-state attribute (the CSS draws the
+// paints them in the DOM from the scheme's list already on screen (no fetch per link; numbers it doesn't know are asked for in one read): a data-ref-state attribute (the CSS draws the
 // colour and a glyph from it, in thread.css) and the state in words in the hover title.
 import { h, threadLabel, view } from './base.js';
+import { fetchLinkedClosed, linkedClosed } from './closedlist.js';
 import { threadNumberHref } from './threadrefs.js';
 import { REF_WORDS, refBucket, refTitle } from './threadstate.js';
 import { pendingRelease, releasesLoaded } from './releases.js';
@@ -22,12 +23,18 @@ export function paintRefs(root = document) {
   if (view?.kind !== 'project' || !view.tickets) return;
   const unknown = /** @type {NodeListOf<HTMLElement>} */ (root.querySelectorAll(UNKNOWN));
   if (!unknown.length && !root.querySelector(TARGET)) return;
-  const byNumber = new Map([...view.tickets.values()].map((t) => [t.number, t]));
+  const byNumber = new Map(linkedClosed(view.projectId));
+  for (const t of view.tickets.values()) byNumber.set(/** @type {number} */ (t.number), t);
+  /** @type {number[]} */
+  const ask = [];
   for (const el of unknown) {
     const [p, n] = /** @type {string} */ (el.dataset.bareRef).split('/').map(Number);
     const t = p === view.projectId ? byNumber.get(n) : null;
     if (t) el.replaceWith(h('a', { class: 'thread-ref', href: threadNumberHref(p, n), title: threadLabel(t) }, ...el.childNodes));
+    else if (p === view.projectId) ask.push(n);
   }
+  // One dismissed before the page loaded isn't in the list (#3244).
+  if (ask.length) void fetchLinkedClosed(ask).then((answered) => answered && schedulePaintRefs());
   const links = [.../** @type {NodeListOf<HTMLAnchorElement>} */ (root.querySelectorAll(TARGET))];
   for (const a of links) {
     const m = THREAD_HREF.exec(/** @type {string} */ (a.getAttribute('href')));

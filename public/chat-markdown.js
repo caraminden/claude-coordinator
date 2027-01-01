@@ -199,9 +199,9 @@ function linkPrRefs() {
   for (const a of /** @type {NodeListOf<HTMLAnchorElement>} */ (document.querySelectorAll('a[href^="https://github.com/"]'))) pointPrLink(a);
   for (const span of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('span.pr-ref'))) {
     const to = prRefRoute(Number(span.dataset.project), Number(span.dataset.pr));
-    const minion = span.dataset.minion ?? null; // a bare "#N" stays open to becoming minion N's link (refstate.js)
-    if (to?.hash) span.replaceWith(h('a', { class: 'thread-ref', href: to.hash, title: to.title, 'data-minion': minion }, ...span.childNodes));
-    else if (to?.url) span.replaceWith(h('a', { href: to.url, target: '_blank', rel: 'noopener', title: to.title, 'data-minion': minion }, ...span.childNodes));
+    const bare = span.dataset.bareRef ?? null; // a bare "#N" stays open to becoming minion N's link (refstate.js)
+    if (to?.hash) span.replaceWith(h('a', { class: 'thread-ref', href: to.hash, title: to.title, 'data-bare-ref': bare }, ...span.childNodes));
+    else if (to?.url) span.replaceWith(h('a', { href: to.url, target: '_blank', rel: 'noopener', title: to.title, 'data-bare-ref': bare }, ...span.childNodes));
   }
 }
 /** @param {HTMLAnchorElement} a */ export function pointPrLink(a) {

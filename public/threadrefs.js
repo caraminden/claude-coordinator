@@ -98,11 +98,11 @@ const linkList = (list, lead, link) => list.replace(/^\D*\d{1,6}|#\d{1,6}/g, (m,
 
 /**
  * A PR mention as a link to `to` (from prNumberRoute), or a plain-looking span linkPrRefs can link later. A `bare` "#N" also
- * carries data-minion, so paintRefs (refstate.js) makes it the minion's link if minion N turns up; a "PR #N" never does.
+ * carries data-bare-ref, so paintRefs (refstate.js) makes it the minion's link if minion N turns up; a "PR #N" never does.
  */
 /** @param {number} projectId @param {number} number @param {string} text @param {PrTarget | null} to @param {boolean} [bare] */
 const prRefHtml = (projectId, number, text, to, bare = false) => {
-  const minion = bare ? ` data-minion="${projectId}/${number}"` : '';
+  const minion = bare ? ` data-bare-ref="${projectId}/${number}"` : '';
   if (to?.hash) return `<a class="thread-ref" href="${escapeAttr(to.hash)}" title="${escapeAttr(to.title)}"${minion}>${text}</a>`;
   if (to?.url) return `<a href="${escapeAttr(to.url)}" target="_blank" rel="noopener" title="${escapeAttr(to.title)}"${minion}>${text}</a>`;
   return `<span class="pr-ref" data-project="${projectId}" data-pr="${number}"${minion}>${text}</span>`;

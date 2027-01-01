@@ -9,7 +9,7 @@ import { pendingRelease, releasesLoaded } from './releases.js';
 
 const TARGET = 'a.thread-ref[href], a[data-pr-url][href]';
 /** A bare "#N" drawn when the page knew no minion N (prRefHtml in threadrefs.js): plain text, or a PR or issue's link. */
-const UNKNOWN = '[data-minion]';
+const UNKNOWN = '[data-bare-ref]';
 const WATCHED = `${TARGET}, ${UNKNOWN}`;
 const THREAD_HREF = /^#\/p\/(\d+)\/t\/(\d+)$/;
 
@@ -24,7 +24,7 @@ export function paintRefs(root = document) {
   if (!unknown.length && !root.querySelector(TARGET)) return;
   const byNumber = new Map([...view.tickets.values()].map((t) => [t.number, t]));
   for (const el of unknown) {
-    const [p, n] = /** @type {string} */ (el.dataset.minion).split('/').map(Number);
+    const [p, n] = /** @type {string} */ (el.dataset.bareRef).split('/').map(Number);
     const t = p === view.projectId ? byNumber.get(n) : null;
     if (t) el.replaceWith(h('a', { class: 'thread-ref', href: threadNumberHref(p, n), title: threadLabel(t) }, ...el.childNodes));
   }

@@ -249,7 +249,7 @@ const ghPr = (n, text) => `<a href="https://github.com/o/r/pull/${n}" target="_b
 const issue = (n, text) => `<a href="https://github.com/o/r/issues/${n}" target="_blank" rel="noopener" title="o/r issue #${n} on GitHub">${text}</a>`;
 
 /** A bare "#N"'s markup: marked so minion N's link can take its place once the page knows it. */
-const bare = (html, n) => html.replace('>', ` data-minion="1/${n}">`);
+const bare = (html, n) => html.replace('>', ` data-bare-ref="1/${n}">`);
 
 test("a bare #N with no minion of that number links its repo's PR or issue, or stays plain", () => {
   const minions = new Map([

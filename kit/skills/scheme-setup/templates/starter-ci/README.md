@@ -27,8 +27,8 @@ check, both on the scheme's own Linux runner. An app with a Windows desktop part
 
 ## What the boot check does
 
-It reads `citadel-app.json` (`build`, `build_timeout` (default 20 min, the build's one clock), `start`, `workdir`, `env`, `health`) and needs no settings. The app gets the variables
-Citadel sets (`PORT`, `DATA_DIR`, `CITADEL_KEYS`, `CITADEL_URL`, `BASE_PATH`) and its manifest's `env`, with an empty data folder, a
+It reads `citadel-app.json` (`build`, `build_timeout` (default 20 min, the build's one clock), `start`, `workdir`, `env`, `health`) and needs no settings. The app gets five of the
+variables Citadel sets (`PORT`, `DATA_DIR`, `CITADEL_KEYS`, `CITADEL_URL`, `BASE_PATH`), not `CITADEL_HEAVY`, and its manifest's `env`, with an empty data folder, a
 HOME of its own, a throwaway identity key and a Citadel that doesn't answer. Two 2xx answers within 60 s pass, redirects followed, as at a deploy;
 with no `health`, an open port counts. An app that can't start on a fresh database, or while Citadel is away, fails:
 CI has no real data to start on, and Citadel does restart, so fix the app. A repo with no `citadel-app.json` leaves out `boot.yml` and `boot-check.ts` (steps 4 and 6's boot half with them).
@@ -52,6 +52,6 @@ squashed onto main, to `pre/<branch>` (and main as `pre-base/<branch>`), and tel
 a red wakes it (#2210, Citadel's `src/pre-ship.ts`). It does so only for a public repo whose scheme doesn't set GitHub's
 runners to never, and only once a workflow on main names `pre/**`. To take it, add `'pre/**'` to a workflow's
 `push: branches:` and give that push GitHub's own runners, which cost nothing on a public repo, so it never takes a
-lent PC from ships: `runs-on: ${{ startsWith(github.ref, 'refs/heads/pre/') && 'ubuntu-latest' || fromJSON(format('["self-hosted", "<scheme-slug>-ci-linux", "job-{0}-check"]', github.run_id)) }}`.
+lent PC from ships: `runs-on: ${{ (inputs.route == 'github' || startsWith(github.ref, 'refs/heads/pre/')) && 'ubuntu-latest' || fromJSON(format('["self-hosted", "<scheme-slug>-ci-linux", "job-{0}-check"]', github.run_id)) }}`.
 A new commit pushes over the last, so put `cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/pre/') }}` in its
 `concurrency`. A private repo gets none: GitHub's runners spend Actions minutes there.

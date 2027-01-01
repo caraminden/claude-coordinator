@@ -1,9 +1,9 @@
 # Citadel's Windows CI kit (kit/skills/scheme-setup/templates/windows-ci/README.md), from Peek Auras' windows.yml.
 # Copy to .github/workflows/windows.yml, swap <scheme-slug> for the scheme's runner label stem, and fill in the build.
 #
-# Everything that needs no desktop runs here, on the scheme's build runners (<scheme-slug>-ci: Windows services under
-# NETWORK SERVICE on a computer lending the scheme CI, which registers one by itself once this asks for the label).
-# Jobs that open windows or read the screen are desktop.yml, a workflow of its own on the session runner, so a desktop runner that is gone or busy never holds this workflow's
+# Everything that needs no desktop runs here, on the scheme's build runners (<scheme-slug>-ci: the runner pool starts a
+# one-job runner, as NETWORK SERVICE, on a computer lending the scheme CI for each job that asks for the label).
+# Jobs that open windows or read the screen are desktop.yml, a workflow of its own on a runner in a signed-in session, so a desktop runner that is gone or busy never holds this workflow's
 # concurrency group, and a landing gets a build verdict even while the desktop is away (Peek Auras, 2026-11-06).
 # A run started with the input route=github goes to GitHub's windows-latest (minutes billed at 2x there): Citadel's runner
 # pool starts one when no machine could take a job for 10 minutes (a public repo, or a private one under 80% of its included

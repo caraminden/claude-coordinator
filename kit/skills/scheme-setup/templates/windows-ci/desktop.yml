@@ -38,7 +38,7 @@ defaults:
     shell: bash
 
 jobs:
-  # A few seconds: whether the session runner can read its screen the way the tests do (tools/ci-win/screen-check.ps1).
+  # A few seconds: whether this job's runner can read its screen the way the tests do (tools/ci-win/screen-check.ps1).
   # A locked PC, a Remote Desktop session left disconnected and a desktop that is never shown all refuse it, and then
   # every desktop test would fail on that, not on the scheme's code.
   screen:
@@ -62,7 +62,7 @@ jobs:
             exit 1
           else
             echo "screen=fail" >> "$GITHUB_OUTPUT"
-            echo "::warning title=desktop tests NOT RUN::$RUNNER_NAME can't read its screen ($(echo $why)), so the desktop jobs are skipped. The PC is locked, or a Remote Desktop session was closed instead of handed back with tscon (Citadel's tools/ci-runner/README.md, session runners)."
+            echo "::warning title=desktop tests NOT RUN::$RUNNER_NAME can't read its screen ($(echo $why)), so the desktop jobs are skipped. The PC is locked, or a Remote Desktop session was closed instead of handed back with tscon (Citadel's tools/ci-runner/README.md, "Jobs that open windows")."
           fi
 
   # One job per group of desktop tests; each waits for `screen` only.

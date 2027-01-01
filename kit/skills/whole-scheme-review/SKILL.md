@@ -87,5 +87,6 @@ One choices page per scheme (`citadel:docs-and-mocks`): fix batches, architectur
 problems and ideas, in plain words, new first, your recommendation marked, a handoff ready for each
 option. The person picks; nothing starts before that. The report and the page end with **what was not
 read**; that, what was assumed or couldn't be checked, and each problem only estimated are also measured by a
-handoff or named on the page as left out (`citadel:briefing`, "Writing a handoff"). The first half of a two-minion scheme posts no page: it sends the report's path and counts to
-the Taskmaster, and the second half carries its findings, and those gaps, onto the page.
+handoff or named on the page as left out (`citadel:briefing`, "Writing a handoff"). The first half of a two-minion
+scheme posts no page: it sends the report's path and counts to the Taskmaster, and the second half carries
+its findings, and those gaps, onto the page.

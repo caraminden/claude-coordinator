@@ -396,6 +396,8 @@ test('a handed-off land queues its lines with the files the branch touched; a fa
       const rest = await tool({ before: next });
       assert.match(rest, /page line 0\./);
       assert.doesNotMatch(rest, /NOT ALL|page line 1\./);
+      // An id the scheme doesn't have must not read as the end of the list.
+      for (const before of ['999999', 'abc']) assert.equal((await call(pr.id, `/api/projects/${project.id}/ship-lessons?before=${before}`)).status, 400);
     } finally {
       agent.close();
     }

@@ -1515,7 +1515,9 @@ export const projectRoutes: Route[] = [
       // unfixed (#2926): the faults ships named and left, in the same shape.
       if (url.searchParams.get('unfixed') === '1') return json(res, 200, { days, ...(await shipUnfixed(app.store, project.id, { since, taken: url.searchParams.get('taken') === '1' })) });
       const week = app.store.lessons.stats(project.id, Date.now() - 7 * 86_400_000);
-      const opts = { since, taken: url.searchParams.get('taken') === '1', before: Number(url.searchParams.get('before')) || undefined };
+      const before = url.searchParams.get('before');
+      if (before && app.store.lessons.get(Number(before))?.project_id !== project.id) throw new HttpError(400, `before is a lesson id of this scheme, which ${before.slice(0, 20)} is not`);
+      const opts = { since, taken: url.searchParams.get('taken') === '1', before: Number(before) || undefined };
       const lessons = app.store.lessons.list(project.id, opts);
       return json(res, 200, { days, lessons, older: app.store.lessons.count(project.id, opts) - lessons.length, week, window: app.store.lessons.stats(project.id, since) });
     },

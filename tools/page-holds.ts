@@ -124,9 +124,15 @@ export function whatHeld(profile: Profile, holds: [number, number][], navStartUs
 
 /** The page's holds, each [start, duration] in ms from `navStartUs`; throws when the trace can't show them, which is not "no holds". */
 export function holdsIn(events: TraceEvent[], navStartUs: number, lost = false): [number, number][] {
-  const mark = events.findLast((e) => e.name === MARK); // INIT's, on the page's own main thread
+  const mark = events.findLast((e) => e.name === MARK); // INIT's: the page's main thread, before any of its own work
   if (lost || !mark) throw new Error(`a round measured nothing: Chrome's trace ${lost ? 'lost events' : 'does not show the page loading'}. Run it again.`);
-  return events.filter((e) => e.name === 'RunTask' && e.pid === mark.pid && e.tid === mark.tid && e.ts >= navStartUs && (e.dur ?? 0) > HOLD_MS * 1000).map((e) => [(e.ts - navStartUs) / 1000, e.dur! / 1000]);
+  return events
+    .filter((e) => e.name === 'RunTask' && e.pid === mark.pid && e.tid === mark.tid)
+    .map((e): [number, number] => {
+      const from = Math.max(e.ts, mark.ts); // the same task can have taken the old page down first
+      return [(from - navStartUs) / 1000, (e.ts + (e.dur ?? 0) - from) / 1000];
+    })
+    .filter(([, ms]) => ms > HOLD_MS);
 }
 
 /** Why these numbers can't be trusted, or null when they can. */

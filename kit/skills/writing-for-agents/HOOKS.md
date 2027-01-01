@@ -19,8 +19,8 @@ Prefer a narrow matcher and the end of a turn over every call.
 | Hook | When | What it does | Mode |
 | --- | --- | --- | --- |
 | `job-check.ts` | Stop, minions | Turn ends while its own background Bash job runs | sends back, twice at most per prompt |
-| `answer-check.ts` | Stop (run by job-check.ts) | Proposal with no card | sends back once per prompt |
-| | | Thin last message, `<placeholder>` in a command, live-state claim with no read; minions: no or unreadable status line, title still the opening words, ship with no self-review | counts |
+| `answer-check.ts` | Stop (run by job-check.ts) | Proposal with no card; a claim of another minion's state with no read; a by-hand ask with no card; minions: a "Needs from you: nothing" line while own cards are open | sends back once per prompt |
+| | | Thin last message, `<placeholder>` in a command, a CI, deploy or waiting-on-a-person claim with no read; minions: no or unreadable status line, title still the opening words, ship with no self-review | counts |
 | `grunt-model.ts` | PreToolUse on Agent | A Grunt's model or effort left to chance | sends back |
 | `big-read.ts` | PreToolUse on Read, Bash (runs inside the turn's `hook-run.ts`; not in hooks.json) | A whole read of a big file | sends back |
 | `heavy-nudge.ts` | PreToolUse on Bash (runs inside the turn's `hook-run.ts`; not in hooks.json) | A whole-workspace cargo build/test/check/clippy, a release or cross-target build, a full `npm test`: adds the citadel-heavy line (#1577) | adds context |
@@ -39,9 +39,9 @@ Prefer a narrow matcher and the end of a turn over every call.
 
 | Hook | When | What it does | Mode |
 | --- | --- | --- | --- |
-| `hook-run.ts` | PreToolUse on what its checks read | Runs the side guard, tripwire, wording, scheme-refs and the kit's big-read and heavy-nudge in one node process, each on its own matcher, in that order (#1296) | as each check; a hard check's crash blocks |
+| `hook-run.ts` | PreToolUse on what its checks read | Runs the side guard, tripwire, wording, scheme-refs, a boxed Taskmaster's command box (`command-box.ts`), its read-only allow (`taskmaster-reads.ts`), the scratch `rm` rewrite (`scratch.ts`) and the kit's big-read and heavy-nudge in one node process, each on its own matcher, in that order (#1296) | as each check (command box and reads allow, scratch rewrites); a hard check's crash blocks |
 | `tripwire.ts` | PreToolUse on Bash, file tools, Skill (inside `hook-run.ts`) | Writes outside the turn's folders, live data, destructive git, kills by name | refuses (a few go to a person's card) |
-| `link-check.ts` | Stop, minions and Taskmasters | A file link that won't open; a card mentioned without its link (`card-links.ts`); a choice asked in prose with no card; a choices page no card opens | sends back once |
+| `link-check.ts` | Stop, minions and Taskmasters | A file link that won't open; a card mentioned without its link (`card-links.ts`); a choice asked in prose with no card; a choices page no card opens; a linked page with an answer or copy button of its own; "waiting on a person" with no card; a card linked "above"/"below" wrongly or already answered; a "closing" claim that doesn't close; a document with no fresh judge (`judge-gate.ts`) | sends back once |
 | `wording.ts` | PreToolUse on messages, cards, shared-folder writes; and in link-check | A retired or misused word ("fold", "merge" for main) | sends back once per sentence |
 | `scheme-refs.ts` | PreToolUse on messages and cards; and in link-check | A bare #N that likely means another scheme's minion | sends back once per number |
 | `side-guard.ts` | PreToolUse, side-question forks only | Any write | refuses |
@@ -51,6 +51,8 @@ Prefer a narrow matcher and the end of a turn over every call.
 | Check | Where | What it does |
 | --- | --- | --- |
 | Brief lint | `src/brief-lint.ts`, on create_ticket | Warns when a brief has no person's quoted words, no "Done when", no "Already shipped on this" or no "Leave alone", or a feature or design brief with no sign past decisions were searched, or a feature, design, art or research brief with no `Existing software:` line |
+| Proof check | `src/brief-lint.ts` (`proofWarnings`), on create_ticket | Warns, on a proof brief, when it names an open minion it doesn't start after, a machine lacks what its Done when needs, or another open minion names the same machine |
+| Handoff check | `src/brief-lint.ts` (`handoffSetWarning`), on posting a card with two or more handoffs | Warns when a Done when names a button, route, tool or flag with no `rg -n` line or "new: built here" mark |
 | Status line | `src/status-trailer.ts`, at a turn's end | Reads the reply's status line; clips an over-long note, reads `null` as state null |
 | Land preflight | `src/ship-handoff.ts` (`checkHandoff`), on hand_off_land | Refuses a ship land.sh would refuse at once |
 

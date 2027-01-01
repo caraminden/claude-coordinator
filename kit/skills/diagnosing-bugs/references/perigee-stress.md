@@ -20,8 +20,8 @@ run needs a different tool: an event-loop stall preloaded into the test process 
 
 **Stress runs don't share the ship gate's queue.** A runner that serves ships is theirs first. A run in
 the gate workflow's concurrency group (Citadel's `citadel-tests`, shared only on the desktop runner) holds it for the whole run, and a change
-shipping meanwhile waits behind it. land.sh waits up to 15 min for a busy runner (90 s when none is online) and then falls back to the suite
-on the host: Citadel #564's probes, each started only while the group was idle, still sent two ships to
+shipping meanwhile waits behind it. land.sh waits up to 15 min for a busy runner (2 h while Citadel's runner pool holds the job for room;
+3 min when all are asleep, 90 s when none is registered) and then falls back to the suite on the host: Citadel #564's probes, each started only while the group was idle, still sent two ships to
 perigee that way. So loop where ships don't wait (a stress workflow with its own group on a runner
 ships don't use), or ask a person for a quiet window first. Checking for a queued ship before each push
 isn't enough, because the ship arrives after the check.

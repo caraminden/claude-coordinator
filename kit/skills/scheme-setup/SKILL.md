@@ -135,7 +135,7 @@ content folder, the deploy scripts) goes in a path-scoped rule instead (step 7, 
 
 **Project facts** opens with: *The kit's skills and agents read this repo's paths and commands
 from here. "None" means that skill step is skipped or uses its default.* Then one bullet per
-key, `- **Key:** value`, every key present, "none" written out where it is none. Read `references/project-facts.md` for what each key holds, who reads it and what "none" means. The keys are the table's rows there (its list is the only one), among them Verifier's copy and Real-hardware ledger (native-app schemes only, with how to write `docs/unproven.md`).
+key, `- **Key:** value`, every key present, save the exceptions the reference names, "none" written out where it is none. Read `references/project-facts.md` for what each key holds, who reads it and what "none" means. The keys are the table's rows there (its list is the only one), among them Verifier's copy and Real-hardware ledger (native-app schemes only, with how to write `docs/unproven.md`).
 
 **Check it** before moving on: read each line as a session new to this repo would, against four
 tests.
@@ -156,14 +156,14 @@ rest in your done note. A tune-up also splits an existing CLAUDE.md the same way
 area-only section to a path-scoped rule, and its done note names what moved, the globs, and the
 file's bytes before and after.
 
-*Done when* every key in the table has a line, each command was run or is marked untried,
+*Done when* every key in the table has a line (save those exceptions), each command was run or is marked untried,
 each path named exists or is the stated place its first file goes, and every line passes the
 check or its failure is in your done note.
 
 ### 4. Install the push guard
 
 Read `references/push-guard.md` and do it as written: copy `guard.sh`, `pre-push` and `settings.json` from `templates/`, prove the
-guard, then point every workflow job at the scheme's shared runner (`<scheme-slug>-ci`), each job with a label of its own beside it
+guard, then point every workflow job at the scheme's shared runner (`<scheme-slug>-ci-linux` for a Linux job, `<scheme-slug>-ci` for a Windows one), each job with a label of its own beside it
 (`"job-${{ github.run_id }}-<job id>"`, as the templates' `runs-on` has it: GitHub hands a runner any waiting job its labels
 cover, so without it a ship's runner can be handed another job). Nobody adds the runner: a computer
 lending the scheme CI registers it by itself once a workflow asks for the label. A repo with no workflows, when the plan
@@ -181,7 +181,7 @@ same card. The first CI run waits for the owner's answer.
 **Windows CI tools** need no step of yours: Citadel reads the repo's default branch (a `*.csproj` or `global.json` naming .NET 8, a
 Godot 4.7 C# `project.godot`, a workflow asking for a GPU) and ticks the scheme's "Tools its Windows jobs need" on its CI page by
 itself, once the setup commit that adds those files is on that branch; a person's own pick is never overwritten. After the setup ships,
-name in your done note the tools it ticked (the CI page says "Ticked by itself from what the repo shows") and any the repo shows that it
+name in your done note the tools it ticked (the CI page says "Ticked from the repo: ...") and any the repo shows that it
 left unticked.
 
 *Done when* `git config core.hooksPath` prints `.githooks`, `tools/guard.sh --self-test` ends `0 failed`, a push to main through

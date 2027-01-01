@@ -34,7 +34,8 @@ Read each rubric in the review set's folder (frontmatter first) and keep those w
 
 - `diff:` a changed path of `git diff --name-only main...HEAD` matches a glob; with `lines: <n>`, the matched
   files' lines added plus removed (`git diff --numstat main...HEAD`) come to n or more. A critic
-  that matches must run before you ship: `hand_off_land` refuses until it has a run on record from you;
+  that is on and off trial must run before you ship (comment-only changes don't count): `hand_off_land` refuses until
+  it has a run on record from you;
 - `creative:` the work is a new piece, take or rework that makes creative choices. A small change to
   a design a person already saw (a size, a colour, one detail they named) skips it, and what you show
   them says the critic didn't judge it;
@@ -66,8 +67,8 @@ The rubric's other `when:` parts still match as above.
 ## 3. Run the critic
 
 Start a `citadel:critic` Grunt per batch with `model` and `effort` on the call from the rubric. A
-rubric that names neither gets the format's defaults, and you write them into the rubric the next
-time you touch it. Send about 6 items a call, several calls in parallel for a bigger set. Brief:
+rubric that names neither gets the format's defaults; a person or the Taskmaster can set them on the
+Reviews page. Send about 6 items a call, several calls in parallel for a bigger set. Brief:
 
 > Follow `<kit>/agents/critic.md`. Rubric: `<path>`; kit: `<kit>`. Round `<n>` of `<max_rounds>`[; the next round is the last].
 > [Max findings: `<max_findings>` an item.]

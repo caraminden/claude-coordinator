@@ -2,7 +2,7 @@
 name: ui-screenshots
 judges: front-end changes, from desktop and phone screenshots of each view the change touches and the measuring script's numbers
 when: "diff: public/**, **/*.css, **/*.html"
-input: each view the change touches at 1440 and 390 wide, taken by the checks' --shots (an after-the-click shot for each action the change adds or changes, from --click, and one for each existing control in the view that failed its click, from --sweep)
+input: each view the change touches at 1440 and 390 wide, taken by the checks' --shots (an after-the-click shot for each action the change adds or changes, from --click <selector> added to the check with one run and one --shots folder per action, and one for each existing control in the view that failed its click, from --sweep)
 checks: ["node <kit>/skills/critique/scripts/ui-measure.mjs <url of each view the change touches> --scope <the part it changed> --sweep --shots $TMPDIR/ui-shots --out $TMPDIR/ui-measure.json"]
 mode: blind
 model: sonnet
@@ -147,8 +147,10 @@ ignored finding as a note, never a blocker.
   app, and not shown fixed by this: TWIReader #36 (cut off), VoiceAnalyzer #27 (misframed), TripPresenter #23's
   card (a shot flow that timed out in 3 of 4 runs). A shot is the window's size, so a view taller than it needs
   `--before` to scroll.
-- `--sweep` really clicks: run the script against a dev copy or preview, never live data, and `--ignore` a control
-  that sends, runs or approves something real (only delete, remove, sign-out, log-out, discard, erase and destroy labels are skipped for you).
+- `--sweep` and `--click` really click: run the script against a dev copy or preview, never live data. `--ignore` does
+  not stop a click (it only drops findings): keep a control that sends, runs or approves something real out with
+  `--scope`, or run only where it can do no harm (`--sweep` skips only delete, remove, sign-out, log-out, discard,
+  erase and destroy labels).
 - What happens over time can't be seen in a still: a layout shift when a status changes (rule 13),
   motion, focus order. The script's `--click` covers the click; the rest stays with the author's own
   check (`citadel:contraption-ui`, `references/status.md`).

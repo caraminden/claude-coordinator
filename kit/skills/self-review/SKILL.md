@@ -70,7 +70,7 @@ names they see on screen, as in "The stray word “null” is gone from the left
 to try. It is `nothing` only when no person would notice the change. Read it against the diff again after your fixes: each
 part true, no file, function or #N in it, nothing visible left out.
 
-**Critics run before any `hand_off_land`.** Run each critic in your scheme's review set whose `when:` matches the diff; none matches, none is needed. Names and globs are each scheme's own (Citadel's `ui-screenshots` takes any `public/` file, even a timing-only change the shots can't show; another may call its UI critic `ui`, or have none). A diff that matches a critic not on trial is refused until that critic's run is on record: run `citadel:critique` with the rubric from your turn's review-set folder, then `review_set` with `run: {round, verdict}`.
+**Critics run before any `hand_off_land`.** Run each critic in your scheme's review set whose `when:` matches the diff; none matches, none is needed. Names and globs are each scheme's own (Citadel's `ui-screenshots` takes any `public/` file the browser draws from (not the agents that run on PCs), even a timing-only change the shots can't show; another may call its UI critic `ui`, or have none). A diff that matches a critic not on trial is refused until that critic's run is on record: run `citadel:critique` with the rubric from your turn's review-set folder, then `review_set` with `run: {round, verdict}`.
 
 The review always comes before the hand-off; nothing ships first and is reviewed after.
 
@@ -224,7 +224,10 @@ radius** is a word or two for how far a slip reaches (`page`, `route`, `server`,
   `other` takes the High route; when two fit, name the one that isn't `other`. These are `other` (Cara, 2026-12-23, "Only
   what's hard to undo"): a delete or rewrite that Undo, a kept copy or a put-back restores or that a person presses for
   themselves, and a safety check that only gets stricter. So is an app restarting itself on people's PCs (our reading; her pick didn't name it). The server still
-  asks about any change to the tripwire's or push guards' own files, stricter or not: it can't tell which way one goes. The answer may be that ships are on hold:
+  asks about an `other` one, and says why, when it changes how changes ship (`tools/land.sh`, `land.local.sh`,
+  `land/`, `deploy.sh`, `guard.sh`, `.githooks/`, `tools/pipeline-files.txt`'s entries), when the scheme has no passing
+  test run on main on record or its ship check can't vouch for the change, and, in a scheme on Citadel's own code, when it
+  changes a file on main's "High risk by file" list (the tripwire's among them, stricter or not). The answer may be that ships are on hold:
   end your turn, the server ships it after. Never raise or lower a label to change who is asked.
 - **The fix route:** at or above the threshold, a bug fix with a recorded red-then-green test, a clean
   deep review, no data or auth change and a plain revert can ship with no go. When your minion's

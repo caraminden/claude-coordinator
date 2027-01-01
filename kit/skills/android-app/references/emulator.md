@@ -23,7 +23,7 @@ citadel-android down               # when you're done
   covers only `citadel-android`'s own calls, so a raw install can land mid-way through someone
   else's test. `install` is `-r -t`, an upgrade in place. On `INSTALL_FAILED_UPDATE_INCOMPATIBLE` it
   prints a hint: uninstall only a build that is yours.
-- `install`, `open`, `offline`, `sms` and `mic` boot it first if needed.
+- `install`, `open`, `offline`, `sms`, `mic` and `mic-check` boot it first if needed.
 - **Fake texts with `sms`, never `adb emu sms send`.** The console wants a token turns can't read, so
   plain `adb emu` answers "KO: unknown command". `sms` hands the text to the emulator's service on the
   host, which sends it. The sender is digits with an optional leading `+` (up to 20); the text is one

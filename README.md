@@ -52,9 +52,10 @@ This is the proof-of-concept stage: minions, chat, live output and a board.
   server-sent events.
 - Messages sent while a turn is running are queued and sent together as the
   next turn. Messages reach Claude as `[Name]: text`.
-- Tool calls stay out of the chat. Turns run with
-  `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` so Claude can plan with
-  TaskCreate/TaskUpdate, and `public/progress.js` (shared by the server and the
+- Tool calls stay out of the chat. Minions plan with the
+  `plan` tool (#1275), and a Taskmaster's turns run with `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` to
+  plan with
+  TaskCreate/TaskUpdate; `public/progress.js` (shared by the server and the
   browser) replays the events into a readout in the minion bar:
   "Running tests… · 3 of 7 done", expandable to each step and the tool calls made while
   it was in progress. Each turn leaves one collapsed "Turn finished · N
@@ -66,7 +67,7 @@ This is the proof-of-concept stage: minions, chat, live output and a board.
   write (`--add-dir`, plus a line in the system prompt) for handoffs, specs and notes. Its
   documents, pages, pictures and clips are listed in the scheme's Files view (`public/files.js`, with what
   minions linked), where people also upload into it: `inbox/` unless they pick a folder. The Taskmaster can
-  also read and write the repo's Claude Code memory folder, still with no shell.
+  also read and write the repo's Claude Code memory folder.
 - Opening a scheme creates its Taskmaster minion on first visit. Its turns
   run with an extra MCP server (`src/mcp.ts`) whose tools call this app's API
   with a bearer token that only reaches that scheme's minions (never the
@@ -74,7 +75,8 @@ This is the proof-of-concept stage: minions, chat, live output and a board.
   messages another scheme's Taskmaster (never its minions): one the turn's person is also in (an admin is
   in all), or Citadel's from anywhere, labelled with who asks and whether they're a Citadel member;
   Citadel's may answer a scheme for 7 days after it last wrote (`src/access.ts`). A loop guard allows
-  6 messages per pair of Taskmasters in 10 minutes. The token is passed in the environment, not on the
+  by default 6 messages per pair of Taskmasters in 10 minutes (a scheme can set 3–20, in 5–60
+  minutes). The token is passed in the environment, not on the
   command line, so other users on the box can't read it from `ps`.
 - A **contraption**'s own server (local, with its contraption key, never through Caddy) sends its people's
   bug reports and feature asks to its home scheme with `POST /api/contraptions/asks`: files (16 MiB in all
@@ -99,20 +101,28 @@ This is the proof-of-concept stage: minions, chat, live output and a board.
   with its `get_project_instructions` and `set_project_instructions` tools.
 - **Machines** lend minions MCP servers that run on people's own computers, such as a
   Godot editor that runs builds on a laptop. Add one in Settings, on the Machines tab,
-  by name (#439); the app shows its token and one install line for that computer
-  (Windows, or macOS and Linux), which downloads `public/machine-agent.mjs` (Node 18+, no
-  installs) and runs it in the background from then on. The agent reports what it found there:
+  with **Connect a computer**: it shows one line for that computer (Windows, Linux or macOS)
+  carrying a
+  join code (one use, 15 minutes), which downloads `public/machine-agent.mjs` (Linux and macOS need
+  Node 18+) and runs it in the background from then on. The row is named from the computer's
+  hostname,
+  which you can change. The agent reports what it found there:
   the names (never the commands or env) of the MCP servers in that computer's Claude Code
   config, servers its owner wrote under `"servers"` in `machine-agent.json` beside it, and
   that file's workspaces. A person ticks, in the machine's line, the one server and the folders
   it lends; the agent serves only what is ticked and what it found itself, so the app can
   name a server and never a command, and a tick needs no new token. The agent dials out to the app and holds an event stream open, so the computer
-  needs no open ports and can be anywhere. Every minion turn (not the Taskmaster) gets each
-  machine that is online when it starts as an MCP server named after the machine
+  needs no open ports and can be anywhere. A machine is off for a minion's turn unless the
+  minion names it (#2351; the prompt
+  lists the rest, to ask for; `windows` names the pooled screen tools, and server tools go by
+  name too). A minion turn
+  (never the Taskmaster's) gets each named machine that is online when it starts as an MCP
+  server named after it
   (`mcp__<name>__…`): the turn's shared tool server links it through the app
   (`src/pool-machine.ts`, `src/machines.ts`) on its first call, answering its start from the
   machine's remembered tool list, and the agent runs a separate copy of the MCP server per session.
-  Tokens are checked by their hash; a sealed copy (#1355) lets a machine's owner (an admin, for a shared one) Show
+  Tokens are checked by their hash; a sealed copy (#1355) lets a machine's owner, and no one
+  else, Show
   and Copy it again on its line, to set up another tool there. A new token or removing the machine disconnects it. With
   `MACHINES_URL` set (perigee uses its tailnet name), agents connect only there, on a second
   listener that serves nothing else, and the public address refuses them.
@@ -126,7 +136,8 @@ This is the proof-of-concept stage: minions, chat, live output and a board.
   **Workspace tools** (#90): the agent reads workspaces from that file, which only the computer's owner (or an admin, from the Machines page) edits:
   a folder, extra read-only folders, and named tasks with a fixed argv (no shell; a minion's
   arguments are appended only to a task that says `"args": true`). With a folder ticked (an older agent: its "All its folders" switch on),
-  turns also get `mcp__<name>-ws__…`: `workspaces`, `git_sync` (fetch origin, detached
+  turns that name the machine also get `mcp__<name>-ws__…`: `workspaces`, `git_sync` (fetch
+  origin, detached
   checkout; stops rather than overwrite local changes), `run_task`/`job` (one job per
   workspace, long ones return a job id), `read_file`, `list_files`, and `fetch_file`, which
   copies a file of up to 20 MB into the minion's shared files under `machine-files/<machine>/`.
@@ -138,8 +149,8 @@ This is the proof-of-concept stage: minions, chat, live output and a board.
   `"git_sync": false`: `git_sync` refuses there, `workspaces` and the Machines page say it's off,
   and an agent whose workspaces all have it off doesn't offer the tool.
   A folder is added (#2373), and its tasks, read folders, `git_sync` and the `screenshots` switch are edited (#2468), from its row on the Machines page: the agent writes only that entry of the file, keeps the rest byte for byte with a `.bak` beside it, and refuses a file it can't splice safely, naming the line to write by hand. Task hints, `screen`, servers and the jobs block stay hand edits in that file.
-  A CI runner host (`tools/ci-runner/`) is added from its own button under the list, with
-  its own install line.
+  CI runners (`tools/ci-runner/`) are a role on the computer's row: switch it on and press
+  **Set up** for the runner agent's install line.
   The agent re-reads the file when it changes. Builds still run whatever the repo's project
   files say, so this limits what minions can ask for; it is not a sandbox.
   The Taskmaster sees them too (#307): `list_machines` gives each machine its scheme can see
@@ -168,7 +179,8 @@ This is the proof-of-concept stage: minions, chat, live output and a board.
 
 No dependencies: Node 24+ runs the TypeScript directly (type stripping) and
 uses the built-in `node:sqlite`. Nothing in `src/` imports a package: the devDependencies are
-`fast-check`, for the property tests only (`test/lanes-property.test.ts`, `test/claims-property.test.ts`;
+`@biomejs/biome`, the formatter (`biome.json`), `fast-check`, for the property tests only
+(`test/lanes-property.test.ts`, `test/claims-property.test.ts`;
 `docs/adr/0029-fast-check-for-tests-only.md`), and `typescript` with `@types/node`, for the type check
 (`tsconfig.json` and the front end's two, `test/typecheck.test.ts`; `docs/adr/0034-typecheck-ratchet.md`). A fresh worktree gets them from `npm ci`.
 
@@ -299,7 +311,7 @@ uses the built-in `node:sqlite`. Nothing in `src/` imports a package: the devDep
 | `src/ci-told.ts` | What CI health keeps past GitHub's short run lists: which dispatched runs' attempts their minions heard, and when the ship fallback streak was last cleared |
 | `src/runner-slots.ts` | One-job runners in warm slot folders (runner pool P2, #2269): mints a slot's just-in-time runner config, holds it under a one-time id for the slot's low-rights launcher, asks the runner agent to start the slot, takes its reports and removes what its runners left on GitHub |
 | `src/pre-ship.ts` | The full suite on GitHub while a minion waits for its go to ship (#2210): its branch squashed onto main is pushed to `pre/<branch>` in every scheme whose repo is public and has a workflow on `pre/**`; the newest commit only, the result in the minion's chat (a red wakes it), and cancelled for a ship's run (land.sh's `pre_yield`), then run again |
-| `src/ci-store.ts`, `src/routes/ci-store.ts`, `kit/skills/ci-store/` | Citadel's own store for what CI builds, in place of GitHub's artifact storage: a job on a scheme's runner uploads to the machines address with GitHub's run token for the job (no secret), files are kept in each scheme's own folder (`projects/<id>/ci-store/`) with a `ci_files` row, read by URL or the `ci_files` tool, and swept by rule (reports 7 days, the newest 5 build runs and 10 release runs per workflow and target, 20 GiB a scheme, 60 GiB in all). The kit skill carries the upload script and the rules for workflows |
+| `src/ci-store.ts`, `src/routes/ci-store.ts`, `kit/skills/ci-store/` | Citadel's own store for what CI builds, in place of GitHub's artifact storage: a job on a scheme's runner uploads to the machines address with GitHub's run token for the job (no secret), files are kept in each scheme's own folder (`projects/<id>/ci-store/`) with a `ci_files` row, read by URL or the `ci_files` tool, and swept by rule (reports 7 days, the newest 5 build runs and 10 release runs per workflow and target, plus any release younger than 180 days, 20 GiB a scheme, 60 GiB in all). The kit skill carries the upload script and the rules for workflows |
 | `src/routes/all.ts`, `src/routes/app.ts`, `src/routes/judge.ts`, `src/routes/projects.ts`, `src/routes/proposals.ts`, `src/routes/tickets.ts`, `src/routes/ticket-cards.ts`, `src/routes/ticket-calls.ts` | The HTTP routes `server.ts` mounts, one file per area: `all.ts` is the table that mounts the rest, `app.ts` the app-wide ones (status, health, settings), `projects.ts` schemes (and `LINE_FIELDS`, what a minion's line in `list_tickets` carries), `tickets.ts` minions and their chats, `ticket-cards.ts` the cards waiting on people in them (questions, secrets, the answers), `ticket-calls.ts` what a minion's own turn asks of the server (status, messages, shipping, waits, closing), `proposals.ts` what a minion asks a person for in its chat (plans, machine notes and lending, host tools, release keys, tool-call approvals) and their verdicts |
 | `src/routes/ci-pool.ts`, `src/routes/cloud-helpers.ts`, `src/routes/contraptions.ts`, `src/routes/desktop.ts`, `src/routes/files.ts`, `src/routes/gone-live.ts`, `src/routes/jobs.ts`, `src/routes/machines.ts`, `src/routes/heavy.ts`, `src/routes/heavy-builds.ts`, `src/routes/memory-curator.ts`, `src/routes/minion-jobs.ts`, `src/routes/push.ts`, `src/routes/sched-jobs.ts`, `src/routes/sched-ask.ts`, `src/routes/reviews.ts`, `src/routes/schedule-api.ts`, `src/routes/skills.ts`, `src/routes/units.ts`, `src/routes/urgent.ts`, `src/routes/usage.ts`, `src/routes/workers.ts` | More routes: the runner pool's line (`/api/ci/pool`), cloud helpers (their switch and the nightly cloud sweep), contraption apps, desktop update feeds, the shared folder's files, host jobs, machines, the memory curator, Web Push, the Jobs page's read (Plot 13 S2, #2433: the books by place, with each place's room and the Waiting order; its page is `public/sched-jobs.js`), the one ask call for a job (Plot 13 S7: minions and apps ask for a build, GPU job or cloud step and are told placed, waiting or refused; citadel-heavy's book, citadel-cloud's ask and queue_job are fronts on it), the Reviewers page, a schedule's request and reply (fields, standard audit part, view), skills, systemd units, and usage |
 | `src/db/artifacts.ts`, `src/db/cabals.ts`, `src/db/cards.ts`, `src/db/ci-numbers.ts`, `src/db/claude-state.ts`, `src/db/contraption-runs.ts`, `src/db/contraptions.ts`, `src/db/credentials.ts`, `src/db/deliveries.ts`, `src/db/events.ts`, `src/db/flakes.ts`, `src/db/health.ts`, `src/db/machines.ts`, `src/db/minions.ts`, `src/db/people.ts`, `src/db/push.ts`, `src/db/read-warm.ts`, `src/db/releases.ts`, `src/db/runner-pool.ts`, `src/db/sched-jobs.ts`, `src/db/app-requests.ts`, `src/db/schemes.ts`, `src/db/seen.ts`, `src/db/settings.ts`, `src/db/slow-moments.ts`, `src/db/turns.ts`, `src/db/views.ts`, `src/db/wait-records.ts` | `src/db.ts`'s area files (`test/db-areas.test.ts`): a new query goes in its area's file. Artifacts, cabal boards' rows, asks and logs, CI files and pins, open and recent cards, CI numbers, saved Claude state, contraption stop and restart runs, contraptions (sessions, turns, audits, errors), credentials and secrets (OpenRouter calls too), delivery rows, the chat log's events, flaky tests, health events and host samples, machines, minions, people (users, members, what each can see), push subscriptions, the readers' warm-up, releases and what shipped, the runner pool's jobs, the books' rows (`sched_jobs`), schemes and instructions, what a person has seen and pinned (the recap too), settings, the slow moments pages report (#1752), turns and what they cost, and the read-only views; SQL two of them share goes in `src/db-rows.ts` |
@@ -572,9 +584,11 @@ down mid-turn, the link is marked expired and the turn says so. Unlinking an acc
 it out and removes its folder; unlinking the last one also stops both containers and deletes the volume. A turn in a container lands with the
 `land` tool (mcp__thread), which runs `tools/land.sh` on the host for it, since
 podman and systemd aren't reachable from inside, and a land.sh in the container can't see
-the host's landings in line. That goes for every scheme, so landing is the one thing a
-container turn runs outside its container: its worktree's `tools/land.sh`, as the server's
-user and with the box's GitHub login. The tripwire keeps turns away from
+the host's landings in line. That goes for every scheme. A container turn runs two
+of its worktree's scripts outside its container, as the server's user: `tools/land.sh`, with the
+box's
+GitHub login, and `tools/judge-replay.ts`, through `host_check`'s `judge_replay` (admin asks
+only). The tripwire keeps turns away from
 `citadel-claude-*` containers and podman's storage.
 
 **Codex reviews (#330).** The image also has the Codex CLI, pinned, so self-review
@@ -594,8 +608,9 @@ names that container in their Codex config and a review from them runs there (#3
 `podman exec` of a copy of the driver and the turn's tripwire, put in the person's
 mounted turns folder, against the same worktree path; that copy checks the hook and
 sign-in itself. A host turn also starts that container if it stopped. It reads the person's Codex
-usage first and skips the review when the 5-hour or weekly window is 80% used or
-running ahead of an even pace to its reset, so reviews never max out their plan.
+usage first and skips the review when the 5-hour or weekly window is 80% used (or at
+the ceiling the person set for it) or running ahead of an even pace to its reset, so reviews
+never max out their plan.
 `--image <path>` (repeatable, #408) attaches a screenshot or art sheet as one of Codex's
 local image inputs, for critique's cross-family pass on visual work; it takes only image
 files inside the worktree or the turn's shared folders.
@@ -619,7 +634,8 @@ contraption mode give the agent only the app's own MCP tools, and a blind turn s
 **Gemini reviews (#2589).** Beside Codex's, `citadel-gemini-review` (`src/gemini-review.ts`,
 on every turn's PATH) gives self-review a second opinion on the person's own Gemini plan:
 `--check` prints `ready` once `agy models` says they're signed in, in a container that has
-the hook. It reads their `/usage` first and skips (exit 4) when a quota is 80% used, then
+the hook. It reads their `/usage` first and skips (exit 4) when a quota is 80% used (or at the
+person's own ceiling), then
 runs `agy` once with a fresh `HOME` whose hook gets the turn's tripwire config in mode
 `review`. agy has no read-only sandbox, so that hook is the guard: file reads and
 `run_command` with a short list of reading programs (git's reading commands, rg, grep, cat,
@@ -631,8 +647,8 @@ runs in the server login's Codex container, as Codex's does.
 in Settings → Your account, and a turn pushes and opens pull requests as the
 person it runs for (who sent its messages; a relay counts as its sender's
 person). A turn for someone who hasn't linked gets no GitHub login at all, so it
-commits but can't push, and says so. Without the OAuth App, turns use the box's
-own `gh` login as before. To set it up, once:
+commits but can't push, and says so. With neither that nor the GitHub App (below), turns use the
+box's own `gh` login as before. To set it up, once:
 
 1. On github.com: Settings → Developer settings → [OAuth Apps](https://github.com/settings/developers) → New OAuth App.
    Homepage `https://citadel.zip`, and a redirect URI per hostname people
@@ -693,7 +709,11 @@ leaves every link needing linking again. Deploys still push `main` with the box'
 A minion lands its branch with `tools/land.sh`, run from its worktree. Under
 the deploy lock it rebases the branch onto the local `main`, waits for the full
 suite to pass on that exact commit, fast-forwards `main` in the scheme repo, then
-runs `tools/deploy.sh`. The suite runs on GitHub's own runners, 19 shards and a burn-in job
+runs `tools/deploy.sh`. Landings waiting in line ride one ship train
+(`tools/land/train.sh`, ADR 0020): the front one stacks up to 6 of them on its commit, runs CI
+once on
+the top, then moves `main` and deploys once for all. The suite runs on GitHub's own runners, 19
+shards and a burn-in job
 (`.github/workflows/tests.yml`, on a scratch branch `land/<branch>`; ADR 0043). When a shard hasn't
 started within `LAND_CI_GH_START` or one fails before its tests, `land.sh` cancels the run and starts it on Cara's desktop; when no
 desktop runner is registered, none wakes or CI doesn't answer in time, `land.sh` prints `CI FALLBACK` and
@@ -780,13 +800,16 @@ interrupt turns:
    - only docs and config no code reads (the light lane) and `test/`: no restart and
      no boot check; a change with no `test/` files skips step 1's tests too.
 3. Otherwise it queues the fixed-name `cc-restart-when-idle` unit (a second
-   deploy joins the one already queued), which restarts straight away. Turns
+   deploy joins the one already queued), which restarts straight away. It first tries a warm
+   handover
+   (`SIGUSR2`: the running server starts the new one beside it, up to 160 s, `src/handover.ts`), and
+   restarts cold only if that is off, refused or too slow, or the env file changed. Turns
    in units of their own carry on and the new server re-attaches to them; it
    only waits while turns a restart would cut off are running (`/api/health`'s
    `interruptible`: turns an older server started as its own children), and
    gives up after 2 h of that. On `SIGTERM` the old server has 5 s to finish
-   its requests. Then it waits up to 30 s for `/api/health` to answer from the
-   new commit, checks again 30 s later (the same 30 s to answer, as the first
+   its requests. Then it waits up to 60 s for `/api/health` to answer from the
+   new commit, checks again 30 s later (the same 60 s to answer, as the first
    minute after a restart is slow, and the same server process), and only then
    tags it `last-good` and reports. If it doesn't come up or stay up, it resets
    to `last-good` and restarts again. `tools/deploy.sh --now` restarts without
@@ -807,8 +830,8 @@ interrupt turns:
 
 How a queued restart went is posted in the deploying minion's chat (a failure
 as an error, which pushes) and in the journal: `journalctl --user -u
-cc-restart-when-idle` and `-u claude-coordinator`. A rollback leaves the bad
-commit on `main`, so fix forward. Before every restart the unit copies the
+cc-restart-when-idle` and `-u claude-coordinator`. A landing takes its rolled-back commit off
+`main`; a deploy by hand leaves it there, so fix forward. Before every restart the unit copies the
 database to `backups/pre-deploy-<commit>.db` (no copy, no restart; a retry
 keeps the first copy; the newest 3 are kept, rotated only after a healthy
 deploy), and a rollback report names it. `src/db.ts` keeps a `schema_version`
@@ -843,7 +866,7 @@ a run (the defaults are set for perigee; each script's comments say more):
 | `CITADEL_HEAVY_CI_SLOTS` | 1 | `citadel-heavy`: heavy jobs one repo may have on its CI at once; the rest wait on perigee |
 | `CITADEL_HEAVY_CI_QUEUE` | 600 s | `citadel-heavy`: a CI job no runner takes this long, while nothing else runs on the repo's CI either (the desktop is off), is cancelled and runs on perigee; while the runners are busy it keeps waiting |
 | `CITADEL_HEAVY_PLAIN_SLOTS` | 1 | `citadel-heavy`: perigee slots plain jobs share, at nice 19; deploy and APK builds get one more of their own |
-| `CITADEL_HEAVY_JUDGE` | on | `citadel-heavy`: `0` sends every job to the line, as before #1629; otherwise only heavy jobs queue and light ones run here at once |
+| `CITADEL_HEAVY_JUDGE` | on | `citadel-heavy`: `0` sends every job to the line; otherwise only heavy jobs queue and light ones run here at once |
 | `CITADEL_HEAVY_MIN_RUN` | 180 s | `citadel-heavy`: a job is heavy only when its last runs' median is at least this long… |
 | `CITADEL_HEAVY_MIN_CPU` | 75 % | `citadel-heavy`: …and their median CPU time (over all cores) is at least this share of it; jobs that run Claude are always light |
 | `CITADEL_HEAVY_GUESS` | light | `citadel-heavy`: what a job with no past runs counts as; `heavy` is `--heavy` for every job |
@@ -876,8 +899,9 @@ prompt; everything else runs as before. (`--permission-prompts none` would deny
 them outright, even with a prompt tool.) The prompt goes to the `thread` MCP
 server's `approve` tool, which posts an Approve / Deny card in the chat and waits
 until someone signed in clicks; the chat records who. Only a person's Approve
-allows the call. Cards live in memory with the turn that asked: Stop, a failed
-turn or a server restart expires them, and an expired card denies. The turn runs
+allows the call. Cards live in memory with the turn that asked: Stop or a failed
+turn expires them, a server restart restores the cards of turns that survive it (#209) and expires
+the rest, and an expired card denies. The turn runs
 with `MCP_TOOL_TIMEOUT` raised to a week so a card can wait overnight; a timeout
 also denies. With the scheme's rules set, anything else that would prompt in
 `bypassPermissions` gets a card too, instead of being denied.
@@ -939,9 +963,11 @@ checkout (except `tools/deploy.sh` itself, and in a scheme with no `tools/deploy
 fast-forward `git pull` there), `~/.config/claude-coordinator/` and the systemd and Quadlet
 unit folders; `systemctl --user restart|stop|kill` of the app's or Godot's units;
 reading `~/.ssh` or the Claude login; people's Claude containers and podman's
-storage; and running `server.ts` without `DATA_DIR`
-and `PORT`. It reads the command text, so it's a tripwire, not a sandbox: a script,
-an interpreter or a path in a variable gets past it. The table of blocked and
+storage; the credentials table; signing Claude in; running `server.ts` without `DATA_DIR`
+and `PORT`; and git habits that lose work (`src/tripwire-git.ts`: `git stash`, a checkout,
+merge or reset over uncommitted changes, a push to main or a plain force push from a
+minion's worktree). It reads the command text, so it's a tripwire, not a sandbox: a
+script, an interpreter or a path in a variable gets past it. The table of blocked and
 allowed commands is `test/tripwire.test.ts`.
 
 Some blocks are things a person may reasonably want once, so in a minion's turn
@@ -977,8 +1003,8 @@ starts: another person's typed message waits for a turn of its own rather than s
 Host and container turns alike.
 
 The Taskmaster itself runs in `acceptEdits` with only its MCP tools
-pre-approved, so it can read the code and manage minions but can't run shell
-commands; it hands the real work to minions.
+pre-approved, so it can read the code and manage minions; its shell commands run in the command box
+(above) or wait on a card, and it hands the real work to minions.
 
 ## stale-docs (#1164)
 

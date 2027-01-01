@@ -17,7 +17,8 @@ its own copy with `--plugin-dir`, so the kit only changes through `tools/land.sh
     through): it sends back, once per prompt, a proposal with no card (#1106), a claim of
     another minion's state ("#N is shipped") with no read of it in the turn (#1113), and a
     `**Needs from you:**` line asking a person to do something by hand with no card posted (#2474), neither card one when the turn found the card tools out of reach
-    (`card-tools-down.ts`, #3212); the
+    (`card-tools-down.ts`, #3212), and, for minions, a `Needs from you:` line saying nothing while cards of its own are
+    open (#2760); the
     other shapes only count, among them a `<placeholder>` in a tagged command block (#900). It writes a
     `would refuse` retro-log line when a turn of five or more tool calls ends on a thin last
     message (under 200 characters, or ending in a colon), or when its final text proposes work
@@ -30,7 +31,7 @@ its own copy with `--plugin-dir`, so the kit only changes through `tools/land.sh
     which the runner sets), and a hand-off to ship in a session with no self-review in it. A turn a
     steer reached is skipped. The weekly process digest counts the lines to decide on refusal.
   - `retro-log.ts`: one line per tripwire or guard.sh refusal, red test (a test runner the command
-    runs, counted from that runner's own summary), failed push, refused stop, would-refuse stop (answer-check.ts) or `process` line (a self-review's `Process:` line, also answer-check.ts) in `$COORDINATOR_SHARED_DIR/retro-log/<date>/<session>.md`, for the retro skill. `tools/land.sh`, `tools/run-tests.sh` and `tools/deploy.sh` add their own lines to `<date>/land.md` (conflicts, smoke refusals, timing, flakes, trains, restarts and more: its header, written by `tools/land/common.sh`, lists them). seen.ts adds `re-read` lines to the session's file.
+    runs, counted from that runner's own summary), failed push, refused stop, would-refuse stop (answer-check.ts) or `process` line (a self-review's `Process:` line, also answer-check.ts) in `$COORDINATOR_SHARED_DIR/retro-log/<date>/<session>.md`, for the retro skill. `tools/land.sh`, `tools/run-tests.sh` and `tools/deploy.sh` add their own lines to `<date>/land.md` (conflicts, smoke refusals, timing, flakes, restarts, trains, guards, preflight holds, retries and more; the header `tools/land/common.sh` writes explains the main ones). seen.ts adds `re-read` lines to the session's file.
   - `test-first.ts` (PostToolUse on edits and Bash, never blocks): the first time a session edits
     a source file (not a test, doc, config or UI file) before any red test run, it adds one line
     saying to write the failing test first. Once per session; a red run first keeps it quiet.
@@ -55,11 +56,12 @@ its own copy with `--plugin-dir`, so the kit only changes through `tools/land.sh
     size and the cheaper way (grep -n, then offset/limit or a small sed range). `allow_large: true`
     on Read, or `# allow_large` in the command, gets past it; anything it can't read plainly goes through.
   - `heavy-nudge.ts` (PreToolUse on Bash, every Citadel turn; not in hooks.json: it runs inside the turn's one
-    PreToolUse process like big-read, #1577): adds the line on `citadel-heavy` (what it covers, how it judges a job
-    light or heavy and `--heavy` for an unseen long one (#1629), `--here`, `--long`,
-    variables don't go along) when a command is a whole-workspace cargo build/test/check/clippy, a release or
-    cross-target cargo build, or a full `npm test`. Silent for single-crate checks, dev servers, land.sh and
-    commands already wrapped in citadel-heavy. Never blocks.
+    PreToolUse process like big-read, #1577): when a command is a whole-workspace cargo build/test/check/clippy, a
+    release or cross-target cargo build, or a full `npm test`, adds the line on `citadel-heavy` (what it covers, how
+    it judges a job light or heavy and `--heavy` for an unseen long one (#1629), `--here`, `--long`, variables don't
+    go along). With the Cloud helpers switch on it adds the `citadel-cloud` line instead, on a hand-typed
+    `tools/burn-in.sh` too. Silent for single-crate checks, dev servers, land.sh and commands already wrapped in
+    citadel-heavy or citadel-cloud. Never blocks.
   - `grunt-model.ts` (PreToolUse on Agent, every session, Grunts included): sends back an Agent
     call whose Grunt would get no chosen model or effort (neither the call nor the agent's
     definition sets it, or the definition says `inherit`; effort may also come from
@@ -96,5 +98,5 @@ its own copy with `--plugin-dir`, so the kit only changes through `tools/land.sh
   CLAUDE.md needs that section; Citadel's own is the example.
 
 Shared Claude Code settings live in the per-turn `--settings` file `src/turn-launch.ts` writes, not here:
-`TURN_SETTINGS` (compact window, Bash output cap, skill overrides) and, for minions only, `MERGE_ASKS` in
-`permissions.ask`.
+`TURN_SETTINGS` (compact window, Bash output cap, skill overrides, thinking summaries off) and, for minions and boxed
+Taskmasters, `MERGE_ASKS` in `permissions.ask`.

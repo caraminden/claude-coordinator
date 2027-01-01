@@ -118,9 +118,10 @@ Installed (named as `PACKAGES` in `tools/android/install-sdk.sh` writes them): `
 
 - **A Capacitor contraption publishes itself after every deploy** (every ship to main deploys it).
   Once the deploy is live, Citadel checks whether `android/`, `capacitor.config.*` or the
-  Capacitor `webDir` changed since the published APK. If so, it builds a release APK in its own
+  Capacitor `webDir` changed since the published APK, or a native package the Android project uses changed in the
+  lockfile. If so, it builds a release APK in its own
   checkout (`~/.cache/citadel-apk/<app>/`, log in `build.log` there), signs it with the app's
-  release key and publishes it. A change elsewhere (the server, a web layer loaded from
+  release key and publishes it. Any other change (the server, a web layer loaded from
   `server.url`) builds nothing. A `webDir` the deploy builds (a gitignored `dist/`) is copied
   from the live slot, and then every deploy with a new commit builds an APK.
   - **versionCode is the commit count on main** (`git rev-list --count HEAD`), or one past the
@@ -159,9 +160,9 @@ Installed (named as `PACKAGES` in `tools/android/install-sdk.sh` writes them): `
   as that versionCode (rewrite it in `build.gradle` before Gradle runs), or the button refuses.
   After one, the published versionCode is above main's, so the next release bumps past the
   published one, not main's.
-- Publish a CI or hand-built APK into the contraption's feed with the `publish_release` tool (from
+- Publish a release run's APK into the contraption's feed with the `publish_release` tool (from
   any turn, container ones too) or the Deploy button on its card on the Releases page, not by
-  copying files. Both refuse an APK signed with a different key from the published one, and
+  copying files. Neither takes an APK file, so a hand-built one doesn't go into a feed this way. Both refuse an APK signed with a different key from the published one, and
   record who published it.
 - **An app on the shared shell (above) gets the native update dialog and needs no banner**; `mountUpdate()`
   steps aside there. Otherwise **the update banner is Citadel UI's `update.js`**: in the web layer,

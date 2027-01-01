@@ -27,7 +27,7 @@ build minion's whole-build review at the end stays as it is.
 
 **Codex and Gemini second opinions (light and deep):** run `citadel-codex-review --check` and
 `citadel-gemini-review --check`. Each that prints `ready` (the turn's person has signed in to
-Codex or Gemini in their container; for Codex, the server login's host turns too, in its Codex
+Codex or Gemini in their container; for either one, the server login's host turns too, in its Codex
 container) gets a review of the same diff, read-only, from a model of another family on that
 person's own plan. When both print `ready`, run both. Start each in the background before the
 reviewer (see "Side by side" below): `S=<kit>/skills/self-review/scripts/side-check.sh`, then one

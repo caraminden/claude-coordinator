@@ -20,13 +20,13 @@ On wide screens the rail goes in your container. On a phone, hide the container 
 import { mountRail } from '/apps/_citadel/rail.js';
 // el: your container. Desktop: your left edge, 56px wide, full height. Phone: display: none (with drawers.js).
 const hasRail = await mountRail(el);
-if (!hasRail) { /* nothing enabled besides you: drop the slot and the swipe page */ }
+if (!hasRail) { /* no rail here: drop the slot and the swipe page */ }
 ```
 
 - **One container for both widths.** The script lays the rail out by the container's width, not the screen's: under 120 px wide it's the icon column (34 px icons, Citadel at the top, a divider, then the contraptions); 120 px and over, it's the switcher list (36 px icon and title per row, the current app highlighted), filling the container.
 - **Give the container a definite width** (`56px` on desktop, `100vw` or your page width on a phone) and a height. The script sets `container-type: inline-size` on it, so its width can't come from its content.
 - **Preact:** call `mountRail(ref.current)` once in a `useEffect` after the container mounts, and don't render children into it; the script owns its contents. Calling it again (say, after your layout swaps the container) moves the rail to the new one.
-- `mountRail` resolves to `false` when the person has no contraption besides yours, which is when Cara wants no rail at all ("Only shows if you have an app enabled"). Hide the slot and the swipe page then.
+- `mountRail` resolves to `false` when there is no rail to draw: framed in Citadel, in an app's own native shell, with no app enabled for the person, or with no list yet (Citadel restarting; it asks again). With only your app enabled there is still a rail (Citadel and you). Hide the slot and the swipe page on `false`.
 - In this mode the script adds no padding, no fixed column, no handle and no edge swipe: your layout and gestures are entirely yours.
 - **Container hidden on a phone** (`display: none`): `openRail()`, which drawers.js calls past your left drawer, moves the rail out of the container and slides it out as the switcher list. It goes back into the container when the screen widens past 800 px.
 
@@ -114,5 +114,5 @@ const drawers = initDrawers({
 
 ## Not here yet (the rail)
 
-- The list is fetched once per page load: someone newly enabled for a contraption sees it on their next load. A greyed-out app (down when the page loaded, say mid-restart) is asked about again every 15 s while the page is showing, and drawn again once it's back (#311). An icon that failed to load is tried again every 15 s, up to eight times (about two minutes).
+- On your own page the list is fetched once per load: someone newly enabled for a contraption sees it on their next load. Citadel's own rail (the one you see framed) also refetches when a request to an app opens or settles, and when you enable yourself. A greyed-out app (down when the page loaded, say mid-restart) is asked about again every 15 s while the page is showing, and drawn again once it's back (#311). An icon that failed to load is tried again every 15 s, up to eight times (about two minutes).
 - The only per-app state on an icon is its request count: the app's requests waiting on the person, shown as "9+" above nine. There are no unread badges.

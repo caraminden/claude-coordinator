@@ -11,7 +11,8 @@ in `guard.sh` and to the `case` in `pre-push`. For any trunk not called `main` (
 `land.local.sh` and change `main` in the `REBASE` steps of `test/format.test.ts`, if the repo has it. Adapt the
 copies of `guard.sh`, `pre-push` and `ponytail.md` freely (`land.sh` stays byte for byte, below):
 when the kit changes one, Citadel's server merges the change into the scheme's copy, keeping the
-scheme's own edits, and ships it on a member's go (Citadel #1100).
+scheme's own edits, and ships it by itself once the scheme's quick check is green (Citadel #1100,
+#2833); a card comes only where a person is needed.
 
 Opt-in live-app check: `guard.sh` carries an `is_live` helper that refuses a listed app's live folder
 (`~/apps/<name>`, `~/apps/.<name>`, anything under either, or whatever those links lead to, `..`

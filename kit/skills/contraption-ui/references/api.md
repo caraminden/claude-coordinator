@@ -63,7 +63,7 @@ repo that isn't the scheme's.
 
 | Field | What | Rules |
 |---|---|---|
-| `name` | Slug in every path and the key folder; never changes | `^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$`; not `mine`, `turns`, `sessions`, `asks`, `relay`, `home`, `minions`, `media`, `openrouter`, `push`, `requests` (Citadel's own `/api/contraptions/` route words) or `scheme-<n>` |
+| `name` | Slug in every path and the key folder; never changes | `^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$`; not `mine`, `turns`, `sessions`, `asks`, `relay`, `home`, `minions`, `media`, `openrouter`, `push`, `requests`, `shared-history` (Citadel's own `/api/contraptions/` route words) or `scheme-<n>` |
 | `title` | Shown in the rail and in Citadel's messages | 1 to 60 characters |
 | `port` | Your server's port on 127.0.0.1 | 1024 to 65535 |
 | `icon` | A path for the rail's tile, from your base, like `/icon.svg` | Starts with `/`. Every contraption has one: left empty, a deploy fills it from your manifest's first PNG icon |
@@ -740,7 +740,7 @@ has no home scheme.
 | Field | Meaning |
 |---|---|
 | `status` | `new` (no turn yet), `running` (a turn is under way), `idle`, `error` (its last turn failed) or `closed` (dismissed) |
-| `state` | Where its last turn left things, as the minions list shows it: `ready`, `try`, `parked` (the minions list says "sealed"), `blocked`, `outside`, `pending-deploy`, `limited` (waiting out a usage limit) or `null`. Cleared when the next turn starts, except `pending-deploy` |
+| `state` | Where its last turn left things, as the minions list shows it: `ready`, `complete` (no work left; it closes once a member has seen it), `try`, `parked` (the minions list says "sealed"), `blocked`, `outside`, `pending-deploy`, `limited` (waiting out a usage limit) or `null`. Cleared when the next turn starts, except `pending-deploy` |
 | `note` | Its own one-line status (at most 60 characters), or `null` |
 | `line` | The minions list's progress line: `Showing the rune cost… · 1 of 6 done` while running, `Paused at: … · 1 of 6 done`, `Done · 6/6 steps`, `Working… Running commands · 1 of 6 done` (a new turn that hasn't moved its plan yet), `Working… Ran the tests`, `Finished · 14 actions`; `null` before any work |
 | `step` | Its task list: the step under way (`n`, or the count done when none is), the total (`of`), how many are `done`, and the step's `label` (`null` between steps); `null` with no task list |
@@ -838,7 +838,7 @@ Your server can queue a container job (usually for a GPU) on a machine lent to y
 whose owner's `machine-agent.json` has a `jobs` block. The owner gets a go card in your home
 scheme's Taskmaster chat and answers "Run in job hours", "Run now", "Always allow this kind" or
 "No"; jobs run one at a time per machine, in its job hours (23:00 to 08:00 Pacific by default)
-unless the owner said "now". A change to the kind (anything but its name) asks again. An owner can
+unless the owner said "now", and not while the owner's lending hours, battery or metered connection hold it (`waits`, below). A change to the kind (anything but its name) asks again. An owner can
 let jobs start by themselves on a machine: one queued in job hours then takes no card, and one
 queued outside them starts when they open, its card offering only "Run now", "Wait for job hours" or
 "No" (the job's `auto` is true while that card waits, and its `go` is "auto" once it needs none).
@@ -862,7 +862,9 @@ upload_bytes, created_at, started_at, ended_at }`. `state` is one of `needs-go`,
 `starting`, `running`, `paused`, `uploading`, `done`, `failed`, `stopped`, `refused`; `waits` says
 why a queued one hasn't started ("machine is offline", "machine has its jobs paused", "machine is
 being removed", "machine failed its GPU Set up", "waiting for room", "outside job hours (opens 23:00
-PST)", "behind job #N"). Poll `GET` for the end; there is no callback yet.
+PST)", "behind job #N", "machine outside its lending hours (lending again at 22:00 PST)", "machine on battery",
+"machine on a metered connection", or a held test box's "machine paused: …"). The owner's lending hours, battery and
+metered connection hold a job too; "Run now" passes only the hours. Poll `GET` for the end; there is no callback yet.
 
 What the job writes to `/out` lands in your `DATA_DIR/jobs/<id>/` (2 GB per job, 20 GB of results
 per scheme; results older than 14 days are deleted). Another app's job answers 404. No home scheme

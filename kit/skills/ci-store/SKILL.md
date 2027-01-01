@@ -28,10 +28,12 @@ measured use (profile placing) packs jobs closer to their real use, but a job's 
 in one place, so split anyway.
 
 - **How the pool sizes a job.** A job kind is its repo and job name. It books its labels' size until its runs are
-  measured: 4 threads for a plain job, or the size of a `citadel-heavy-<kind>` label (`suite` 6, `apk` 8, `desktop` 8; an unknown kind books 8). Then it
-  books the 90th percentile of its last 10 measured runs (a Windows job never under its label's size). Renaming a job
+  measured: 4 threads for a plain job, or the size of a `citadel-heavy-<kind>` label (`suite` 6, `apk` 8, `desktop` 8; an unknown kind books 8). Then, from
+  its first traced run, it books its steady level (the mean threads over its last 10 traced runs; a job too short to trace,
+  its highest sample). A desktop or perf job, and a test-box VM, go by the 90th percentile of the last 10 measured runs (a
+  Windows job never under its label's size). Renaming a job
   makes a new kind, which starts at the label's size again. A new heavy job takes the nearest
-  `citadel-heavy-<kind>` label so its first runs book about what they use; its third or so run sets its real size.
+  `citadel-heavy-<kind>` label so its first runs book about what they use; its first traced run sets its real size.
 - **How you find out.** CI health lists a job over its line ("books 20 threads, over its line of 6") and wakes the
   scheme's Taskmaster once; nobody's phone rings. The CI page's pool view shows each waiting job's size. The listing
   stays until the old job name has not run for 7 days. A job a person decided to keep that size stays marked: they press

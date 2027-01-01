@@ -18,6 +18,7 @@ page or pictured options on a card, or post a plan card, and sends you back when
 A scheme critic marked `creative:` that covers the work (section 1 of the skill) runs as well.
 When `citadel-codex-review --check` or `citadel-gemini-review --check` prints `ready`, that model reads it too, as an
 extra (the skill's section 7 has the command). It never replaces the judge, and not ready means skip it.
+On a Codex or Gemini turn there are no Grunts: that outside review is the judge.
 
 ## No judge
 

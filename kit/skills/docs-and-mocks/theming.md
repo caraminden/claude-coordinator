@@ -11,7 +11,7 @@ linked after `mockkit.css`. It sets the tokens, and may load fonts and style hea
 :root, :root:not([data-mk-light]) {   /* both selectors: beats the kit's dark block too */
   --mk-bg: #0f1014;        /* the page */
   --mk-panel: #1f2129;     /* boards, cards, tables */
-  --mk-sunk: #1a1c24;      /* stages, code, table heads */
+  --mk-sunk: #1a1c24;      /* stages, code */
   --mk-ink: #e6e3dc;       /* body text */
   --mk-muted: #9ea8bd;     /* secondary text */
   --mk-line: #34364a;      /* borders */

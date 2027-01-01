@@ -245,6 +245,9 @@ feature, design, art or research minion, no `Existing software:` line (part 6; a
 doesn't count). The minion is still created: add the
 missing part with message_ticket in the same turn, or say in the brief why there is none. create_ticket
 also notes a missing "Expected cost" line; that minion starts anyway, its alarms counted from the usual cost.
+create_ticket also warns when the brief names a repo file, function or tool that isn't there, says an open
+minion shipped something that no commit on main is, or, where high risk ships by itself, tells the minion to
+stop for a go on it with no kind that always asks.
 A proof brief (its title or Goal says prove, or its machine needs name a machine) also warns when it
 names an open minion without starting after it, when a machine it names doesn't show a capability its
 Done when names, and when another open minion names the same machine: tell those two of each other.

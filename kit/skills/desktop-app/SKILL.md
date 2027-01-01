@@ -70,8 +70,8 @@ its current build is good and the builds it refused stay refused.
   and still write the start signal. An app that does neither only takes updates on a start.
 - **Read-only build folder.** Each build lives in its own `versions\<n>\` folder, which goes away two
   builds later. Keep settings and saves elsewhere (`%APPDATA%\<app>`).
-- **The build** is a `.zip` or `.tar.gz` of the app's folder (a lone top folder is stripped), with the
-  exe at its top or named by `exe` ("bin/App.exe"). Links and special files are refused.
+- **The build** is a `.zip`, `.tar.gz` or `.tgz` of the app's folder (a lone top folder is stripped), with the
+  exe at its top or named by `exe` ("bin/App.exe"), or the `.exe` alone. Links and special files are refused.
 
 ## Publishing
 

@@ -47,9 +47,9 @@ and re-synced to the pins above by #354 (2026-11-06). Licence texts are at the e
 - **ponytail-audit** and **ponytail-debt** live inside `ponytail-review` as `AUDIT.md` and
   `DEBT.md` (#362, from the #353 stocktake): three skills with near-identical descriptions made
   every session read three where one would do, and each is something a person asks for, so one
-  description and two pointer lines reach them. The files are verbatim, frontmatter and
-  `/ponytail-audit`-style names included, so a sync stays a plain copy; sessions follow the
-  pointer line, not those names. `ponytail-review`'s description is rewritten to cover all
+  description and two pointer lines reach them. The files moved verbatim, frontmatter and
+  `/ponytail-audit`-style names included; `AUDIT.md` has local changes since (its row), which a sync
+  re-applies; sessions follow the pointer line, not those names. `ponytail-review`'s description is rewritten to cover all
   three and to leave "code review" and "review my PR" to `citadel:self-review` (turns switch
   off the built-in `code-review` and `simplify` since #760).
 - **diagnosing-bugs** and the kit's `bug-fixing` skill both matched every bug

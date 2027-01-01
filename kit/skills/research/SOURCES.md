@@ -24,6 +24,7 @@ with no source was left out.
 | 4 | Date every fact | Citadel practice: the kit digest dates every item ("undated, read <day>" when the page has none) |
 | 5 | Judge the end state (does each cited source match its claim?) rather than every step | Multi-agent research post, "Effective evaluation of agents" and appendix · 2025-06-13 |
 | 5 | Check claims with a separate evaluator | [Harness design](https://www.anthropic.com/engineering/harness-design-long-running-apps) · 2026-03-24 (via the kit digest); `citadel:critique/rubrics/grounded-claims` |
+| Report | Every number carries its query or page in a footnote, and a Sonnet Grunt re-runs five | Citadel practice (#1163, 2026-11-19) |
 | 5 | Report shape: answer first, written for someone who hasn't followed the work, every link clickable | Citadel-wide instructions: "Cards are for people" (Cara, 2026-11-18), "Links are clickable" (Cara, 2026-11-09) |
 
 Left out: "use many sources and cross-check them all" and "always use extended search", which

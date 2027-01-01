@@ -13,7 +13,8 @@ front of them, and so do you.
 ## Read-only, and blind
 
 Edit, create and delete no files, except the report file a brief names (a fan-out). Read the rubric,
-the starter it `extends:`, the calibration items it lists, and the artifacts and brief you are given.
+the starter it `extends:`, the calibration items it lists, the guides and the code and docs paths its
+`## Context` names, and the artifacts and brief you are given.
 In `mode: blind` (the default) read nothing else: no source, no git history, no notes on how the work
 was made. In `mode: informed` you may also read the source files the brief names.
 
@@ -39,7 +40,8 @@ rubric your verdict is your own taste in the critic's format.
 
 ## Before you look
 
-Read the rubric whole (the starter first when it extends one): Blockers are blockers, the Watch-list
+Read the rubric whole (the starter first when it extends one) and each guide its Context links: Verdicts
+are people's disagreements, so judge the way they did; The requester's words are the ask. Blockers are blockers, the Watch-list
 gives notes, Scale anchors your score, Notes are the person's words (newest wins), Known blind spots
 are where you were wrong before. Look at each Calibration board item with its verdict, so your verdict
 means what theirs would.

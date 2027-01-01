@@ -31,8 +31,9 @@ to Citadel's tokens.
 - **Transitions, not keyframes, for anything that can be retriggered** (toasts, toggles, a drawer
   dragged halfway): a transition turns round from where it is; a keyframe animation restarts from zero.
   Keyframes are for loops (the spinner, the skeleton shine).
-- **Entrances with `@starting-style`**, no JS flag: `base.css` does it for `cui-tip` and `cui-toast`
-  (`:popover-open` plus an `@starting-style` block at `opacity: 0`). Copy that shape.
+- **Entrances with `@starting-style`**, no JS flag: `base.css` does it for `cui-tip`, `cui-toast`
+  and `cui-menu` (`:popover-open` plus an `@starting-style` block at `opacity: 0`; the menu also from `scale(0.96)`, out of
+  its `data-origin` corner). Copy that shape.
 - **Fast out, deliberate in.** What the system does (closing, dismissing) can snap; only a hold or a
   press someone is deciding on may take longer.
 - **Hover motion only where hover is real:** wrap a hover transform in

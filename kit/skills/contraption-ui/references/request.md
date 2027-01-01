@@ -29,7 +29,12 @@ const frame = requestFrame({
   // An "anyone" request: the first to open its page takes it on (your server calls /claim?person=<id>).
   onClaim: async () => {
     const res = await fetch(`api/requests/${r.id}/claim`, { method: 'POST' });
-    if (res.status === 409) return (await res.text()).replace(/ is on it$/, ''); // "Josh is on it" → "Josh"
+    if (res.status === 409) {
+      const text = await res.text();
+      if (!/has already ended/.test(text)) return text.replace(/ is on it$/, ''); // "Josh is on it" → "Josh"
+      frame.ended(/ended: answered/.test(text) ? 'answered in Citadel' : 'cancelled'); // it ended as the page opened
+      return null;
+    }
     if (!res.ok) throw new Error(await res.text());
     return null;
   },

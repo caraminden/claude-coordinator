@@ -43,7 +43,9 @@ asks, merges since your last wake, then every other open ask, answered together.
 ## 2. Starting and running members
 
 - Start each approved row with `cabal_start` once its `after` is met; past your width it waits as next up and starts
-  by itself. A row in another scheme starts on its own people's go. Members chained on another's work start when it is in.
+  by itself. A row in another scheme starts on its own people's go: once approved there, ask its Taskmaster with
+  `message_taskmaster` action start (`cabal_start` refuses it), and unseal, stop or seal its member the same way.
+  Members chained on another's work start when it is in.
   A member started on a sibling's unshipped branch waits for that base's self-review, or its brief says it
   re-reads that review's diff first.
 - A feature piece people didn't approve (a new row, a changed handoff, model or cost) goes on a new forming card.

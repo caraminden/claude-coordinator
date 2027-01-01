@@ -26,7 +26,15 @@ The app rail has an **Install <your title>** button for you, framed in Citadel o
 which picks the way this browser can install you (the browser's dialog, your page in a new tab or in
 Chrome itself, or the iOS Share hint; [rail-and-drawers.md](../rail-and-drawers.md), "Installing you"). Opened from Citadel's
 rail, your page is in a frame and Chrome only sees Citadel's page, so that button is the way in.
-Every deploy checks the above (Citadel's `src/pwa-check.ts`) and fills an empty registry icon from
+Every deploy checks most of the above (Citadel's `src/pwa-check.ts`), not `crossorigin`, so check that one yourself. It fills an empty registry icon from
 your manifest; what's wrong comes back as **To do** lines, and goes to your home scheme's Taskmaster
-(references/api.md, "Running and deploying"). Full detail and the Android caveats:
-`shared/project/specs/contraptions/app-rail.md`, "Installing your contraption as its own app".
+(references/api.md, "Running and deploying").
+
+Two Android caveats:
+
+- **Icons are fetched without your login** by Android's app builder, so it gets a 401 and uses the icon the page already
+  loaded. Installing still works, but Chrome may then offer needless updates. To stop that, an admin adds just the icon
+  files to your open paths (like `/icon-192.png`), and your server serves them without asking for an identity.
+- **A device that installed Citadel before #270** still has Citadel's old scope `/`, which claims every `/apps/` page:
+  Chrome shows "Open in Citadel" or nothing instead of Install. If `chrome://webapks` shows Citadel's scope as `/`,
+  uninstall Citadel's app and install it again from `/c/`.

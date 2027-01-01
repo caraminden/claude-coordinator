@@ -314,6 +314,7 @@ finding (`citadel:self-review`, "UI findings"). Its "UI checks for every front e
 - A dialog (its focus and naming are yours), or a tooltip, live region, drawer or disclosure built by hand: [references/component-checks.md](references/component-checks.md).
 - A new page, view or flow, or a request to QA an app: [references/dogfood.md](references/dogfood.md).
 
-Each rule shown right and wrong (14 to 23 listed, no demo yet), with every part drawn live in both modes: Citadel's living
-design-system home, `docs/design-system/index.html` in Citadel's repo (Citadel's minions keep it
+Rules 1 to 13 shown right and wrong (not 9 or 12), 14 to 23 described with no demo yet, and every part drawn live in both
+modes: Citadel's living design-system home, `docs/design-system/index.html` in Citadel's repo. Rules 24 to 27 above aren't
+on it (its own rule 24, on `:has()`, is a different one). Citadel's minions keep it
 true; ask your Taskmaster for a copy if you need the page itself).

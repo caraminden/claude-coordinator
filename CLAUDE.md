@@ -48,7 +48,7 @@ skill step is skipped or uses its default. The detail behind these lines is in `
 - **Front end:** `public/`, plain JS with no build step.
 - **High risk by file (self-review):** auth (`src/auth.ts`); deploy and restart code
   (`tools/deploy.sh`, `tools/land.sh` and its parts in `tools/land/`, `tools/boot-check.ts`, `deploy/`); the tripwire
-  (`src/tripwire.ts`, `src/tripwire-git.ts`, `src/tripwire-base.ts`, `tools/guard.sh`, `.githooks/`); who sees what and
+  (`src/tripwire.ts`, `src/tripwire-git.ts`, `src/tripwire-base.ts`, `src/tripwire-judge.ts`, `tools/guard.sh`, `.githooks/`); who sees what and
   whose turns run (`src/access.ts`, and `turnPerson` in `src/runner.ts`: whose Claude login a turn runs on); the kit's scheme-setup templates
   (`kit/skills/scheme-setup/templates/`). `src/db.ts` and `src/db/<area>.ts`, and a change `node tools/types-only.ts`
   calls `same`, are judged by what they do (the rules file above, "Risk by file").

@@ -96,8 +96,9 @@ On the app's side, before saving:
 
 A row per grade, keyed by the item: the JSON, the rubric version, the model that ran (`end`'s `provider` and `model`), the time, and
 later the person's action. A re-grade adds a row; nothing is overwritten. The verdict lives in the
-app's own store. Citadel keeps no turn content, but the turn is a session in the person's own
-Claude folder, item and source included, as their own chats with the app are.
+app's own store. Citadel keeps each turn's audit (system, prompt, reply) for 14 days, read by the
+scheme's Taskmaster and members. A blind turn leaves no session in the person's Claude folder; any
+other turn does, item and source included, as their own chats with the app do.
 
 ## 5. Show it in plain words
 
@@ -120,7 +121,7 @@ On the item's own screen, next to the item, using Citadel UI (`citadel:contrapti
   (`gpt-6.1-sol`; the names are in `src/codex.ts`), another family from the Claude agent that wrote
   it, since a judge favours its own family's text. What runs may not be what you asked: a Codex ask
   from a person who hasn't linked Codex falls back to the app's `default_model` (or Claude Code's
-  default), and a person's "Enable Codex override" turns a Haiku ask into Codex. `start` says which
+  default), and a person's "Enable Codex override" turns a Haiku ask that isn't `blind` into Codex. `start` says which
   runs (`provider`, `model`): a gate whose `start.provider` isn't `codex` cancels the turn and shows
   "couldn't check" rather than accept a Claude grade of Claude's work. Name the grader from `end`.
 - **Never Opus per item.**

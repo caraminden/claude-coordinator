@@ -35,11 +35,11 @@ Part of `citadel:self-review`, opened by name from its SKILL.md; section numbers
   Hold, with your pick marked recommended and `why_not` on the other). A feeder's change merges into its build, so its card says Merge: header "Merge", "Merge this <label>-risk change into Build <n>?" (Merge / Hold). Set state null, note `risk <label>: waiting for a go`,
   and end the turn. Ship only on a go.
 - **Prepare the ship with the card** (#1930): when your change goes to main by `hand_off_land`, commit everything first
-  and pass `hand_off` on that card: the arguments you would hand it off with, without `go` (`summary`, `risk`, `risk_reason`,
+  and pass `hand_off` on that card: the arguments you would hand it off with, without `go` (`summary`, `words`, `words_page`, `words_try`, `risk`, `risk_reason`,
   `risk_kind`, `learned`, `deploy`, `stay_open`, `waiting_on`; `fix` only for a rolled-back deploy's; anything else is refused). One option is labelled exactly `Ship It`. A refusal comes back
   at once, when the ship would have been refused (a claim the ship needs is read at the press): fix it and post the card again. Then pressing Ship It starts the ship with
   no turn of yours, and the press is the go. Change nothing after the card: a new commit, an uncommitted edit or a person's
   message makes the press come to you as an ordinary answer with a line saying why, and you hand off yourself. Leave
-  `hand_off` out on a card for a minion in a Plot, in a pull-request scheme or in a repo with no `tools/land.sh`, for an `outage` ship, and when you owe steps between the go and the ship.
+  `hand_off` out on a card for a Plot's Overseer or a member of a Plot with its own branch, in a pull-request scheme or in a repo with no `tools/land.sh`, for an `outage` ship, and when you owe steps between the go and the ship.
   Where ships go by `hand_off_land`, a Ship It card is refused until a reviewer has read the change, with or without
   `hand_off` (#3139); on a Codex or Gemini turn whose review failed it goes up, so a person can decide.

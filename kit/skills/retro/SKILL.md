@@ -28,16 +28,17 @@ Create either file when it is first needed.
   scheme. Its brief lists the minions; the retro asks what went wrong across them (the split, the order,
   briefs that left the next minion guessing) and writes `effort-<slug>.md` in the retro folder. An effort
   that is mostly one Plot gets none: that one's retro covers it.
-- A trouble post-mortem: the server starts a `citadel:post-mortem` minion (Sonnet medium, read-only) for a
-  closed minion that went past four times its budget or whose model or effort a Taskmaster stepped up (a fix that didn't
-  hold). It is one minion, not the process's retro: it proposes one fix to the minion's owner.
+- A trouble post-mortem (log-only for now: the server only notes the one it would start): a
+  `citadel:post-mortem` minion (Sonnet medium, read-only) for a closed minion that went past four times its
+  budget or whose model or effort a Taskmaster stepped up (a fix that didn't hold). It is one minion, not the process's retro: it proposes one fix to the minion's owner.
 
 ## Steps
 
 1. **Gather evidence.** Collect the PR diff and the spec's open Proposals, the
    conversation (what was asked, corrected or complained about), every subagent report,
    every hook failure, and the steps that took longest. The kit's hooks log each tripwire or
-   guard.sh refusal, red test, failed push, refused stop and `process` line (what sent a self-review the wrong way) to the scheme's shared folder:
+   guard.sh refusal, red test, failed push, refused stop, `would refuse` (a check still only counting), `re-read` and `process` line (what sent a
+   self-review the wrong way) to the scheme's shared folder:
    `grep -l '<your branch>' "$COORDINATOR_SHARED_DIR"/retro-log/*/*.md` finds your sessions'
    logs. land.sh's rebase conflicts (`land conflict` lines naming the files) and its
    `smoke` refusals (what the quick checks before the line caught, in seconds) go in the

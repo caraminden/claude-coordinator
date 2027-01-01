@@ -148,14 +148,15 @@ function toolsPicker(chatId) {
  * Set one of the pickers' fields on the minion: shown at once, sent behind (one chat's changes in click order),
  * and put back if the server refuses. plugin_dirs goes as a list and is kept, as the server gives it, one per line.
  */
-/** @param {number} chatId @param {string} field @param {string | boolean | string[] | null} value @param {string} shown */
-function setTicketField(chatId, field, value, shown) {
-  const t = /** @type {Ticket & Record<string, unknown>} */ (openView().ticket);
-  if (view?.id !== chatId || !t) return;
+/** @param {number} chatId @param {string} field @param {string | boolean | string[] | null} value @param {string} shown @param {Ticket | null} [row] the minion, when it isn't the open chat's (a right-click on its row) */
+export function setTicketField(chatId, field, value, shown, row = null) {
+  const open = view?.id === chatId ? openView().ticket : null;
+  const t = /** @type {Ticket & Record<string, unknown>} */ (open ?? row);
+  if (!t) return;
   const was = t[field];
   /** @param {unknown} v */
   const show = (v) => {
-    t[field] = v;
+    for (const x of new Set([t, row, view?.tickets?.get(chatId)])) if (x) Object.assign(x, { [field]: v });
     if (view?.ticket === /** @type {unknown} */ (t)) renderModelPicker();
   };
   const mine = Array.isArray(value) ? value.join('\n') : value;
@@ -167,6 +168,23 @@ function setTicketField(chatId, field, value, shown) {
     undo: () => t[field] === mine && show(was), // unless something else changed it since
     label: `set ${field === 'plugin_dirs' ? 'plugins' : field} to ${shown}`,
   });
+}
+
+/**
+ * The model and effort pickers as rows of a minion's right-click menu (#3242): Claude's models; the others need a sign-in
+ * only the chat's own picker explains. @param {Ticket} t @returns {import('./ui/menu.js').MenuItem[]}
+ */
+export function modelItems(t) {
+  /** @param {'model' | 'effort'} field @param {string | null} value @param {string} label @returns {import('./ui/menu.js').MenuItem} */
+  const choice = (field, value, label) => ({ label, checked: (t[field] || null) === value, run: () => setTicketField(t.id, field, value, value ? label : 'the default', t) });
+  const def = (/** @type {string | null | undefined} */ v) => `Default${v ? ` (${v})` : ''}`;
+  const fableOff = view?.projectId === t.project_id && view?.project?.fable_ok === 'off';
+  const models = MODELS.filter(([id]) => t.model === id || !(fableOff && /fable/.test(id)));
+  const other = t.model && !models.some(([id]) => id === t.model) ? [[t.model, modelName(t.model)]] : [];
+  return [
+    { label: `Model: ${t.model ? modelName(t.model) : 'default'}`, icon: '◆', items: [choice('model', null, def(!t.model && t.last_model ? modelName(t.last_model) : null)), ...[...other, ...models].map(([id, name]) => choice('model', id, name))] },
+    { label: `Effort: ${t.effort ?? 'default'}`, icon: '◔', items: [choice('effort', null, def(t.default_effort)), ...EFFORTS.map((e) => choice('effort', e, e))] },
+  ];
 }
 
 /**

@@ -202,6 +202,10 @@ const rowHref = (t, items) => {
 /** The schemes' order: the server's (your shelf's), then any a row kept from earlier in the visit came from. */
 const schemeOrder = () => (data?.schemes ?? []).map((s) => ({ id: s.id, name: s.name }));
 
+/** A row's own minion on Home, whose schemes aren't open, and the page drawn again after a menu changed one (#3242). @param {number} id */
+export const homeTicket = (id) => (view?.home ? data?.tickets.find((t) => t.id === id) : undefined);
+export const redrawHome = () => view?.home && drawPanel();
+
 function drawPanel() {
   if (!panel || heldWhilePressed(drawPanel)) return;
   steady(panel, drawRows);

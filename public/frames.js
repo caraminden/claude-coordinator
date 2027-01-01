@@ -393,6 +393,19 @@ function reloadFrame(frame) {
   }, 1500);
 }
 
+/** Reload a loaded app from its icon's menu; null while it has no frame here. @param {string} name */
+export const appReload = (name) => {
+  const frame = frames.get(name);
+  if (!frame) return null;
+  return () => {
+    try {
+      frame.contentWindow?.location.reload(); // where it is
+    } catch {
+      frame.src = frame.src; // an app on its own address
+    }
+  };
+};
+
 /** @param {boolean} on */
 function setFramed(on) {
   document.documentElement.classList.toggle('framed', on);

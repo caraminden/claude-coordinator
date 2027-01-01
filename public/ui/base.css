@@ -339,6 +339,7 @@
 :where(.cui-menu-icon) { flex: none; width: 18px; text-align: center; }
 :where(.cui-menu-label) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :where(.cui-menu-keys) { flex: none; color: var(--citadel-muted); font: 11px/1 ui-monospace, "SF Mono", Menlo, monospace; }
+:where(.cui-menu-item[aria-haspopup])::after { content: "›"; flex: none; color: var(--citadel-muted); }
 :where(.cui-menu-point) { color: var(--citadel-accent); font-weight: 600; }
 :where(.cui-menu-danger) { color: var(--citadel-danger); }
 :where(.cui-menu-item[aria-disabled="true"]) { opacity: 0.45; cursor: default; }

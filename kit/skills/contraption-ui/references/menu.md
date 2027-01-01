@@ -49,6 +49,7 @@ mountMenus({                      // once per page; returns an unmount function
       items: [
         { label: 'Open', icon: '↗', run: () => open(row.dataset.id) },
         { label: 'Copy link', icon: '🔗', run: () => copy(row.href) },
+        { label: 'More…', items: [{ label: 'Copy id', run: () => copy(row.dataset.id) }] },  // rare ones: opens in the menu's place, ‹ or ← goes back; `checked` ticks the choice in use
         '-',                                                         // a line
         offline && { label: 'Delete', danger: true, disabled: true, reason: 'reconnecting…' },
       ],

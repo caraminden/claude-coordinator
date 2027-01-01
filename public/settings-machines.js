@@ -326,7 +326,7 @@ function guessOs() {
 
 /** A redraw is waiting for the folder box to be left. */
 let redrawWaits = false;
-function renderMachineList() {
+export function renderMachineList() {
   const el = document.getElementById('machine-list');
   if (!el) return;
   // A redraw replaces the card: with the path box or any dropdown in use it waits until they are left, so an open

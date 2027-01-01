@@ -150,6 +150,9 @@ function runsOnField(s, key) {
   );
 }
 
+/** The schedule a row of the list is, for its right-click menu. @param {number} id */
+export const scheduleById = (id) => data?.schedules?.find((s) => s.id === id);
+
 // ---------- the list, in the panel ----------
 
 /** A compact row: name and status chip, then when it runs and when next. */
@@ -619,7 +622,7 @@ function save(s, patch) {
 
 // Shows at once and sends behind; the server's broadcast then refetches, and a refusal puts it back.
 /** @param {Schedule} s */
-function pause(s) {
+export function pause(s) {
   const was = s.paused;
   optimistic({
     key: `schedule:${s.id}`,

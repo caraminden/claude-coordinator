@@ -1,11 +1,12 @@
 // Seen marks and leaving: the open chat is marked seen while it can be seen (base.js chatInSight), and a finished
 // minion you saw closes once you leave it (#811, #1851).
-import { api, chatInSight, me, openView, view } from './base.js';
+import { api, chatInSight, me, openView, threadLabel, view } from './base.js';
 import { showFrame } from './frames.js';
 import { refreshHomeSoon } from './home.js';
 import { onSeenItems, refreshInbox } from './inbox.js';
 import { reportPresence } from './presence.js';
 import { scheduleSidebar } from './sidebar.js';
+import { optimistic } from './ui/optimistic.js';
 
 /** @param {number | null | undefined} id */
 const listed = (id) => (view?.kind === 'project' ? (view.tickets?.get(/** @type {number} */ (id)) ?? (view.coordinator?.id === id ? view.coordinator : null)) : null);
@@ -62,6 +63,23 @@ export function markSeen(ticketId) {
   };
   const timer = setTimeout(send, 800);
   seenTimers.set(ticketId, send);
+}
+
+/** Mark a minion read from its row's menu (#3242), without opening it: its unread mark goes at once. @param {import('./types.js').Ticket} t */
+export function markRead(t) {
+  const was = view?.seen?.[t.id];
+  /** @param {number | undefined} at */
+  const show = (at) => {
+    if (view) view.seen = { ...view.seen, [t.id]: /** @type {number} */ (at) };
+    scheduleSidebar();
+  };
+  optimistic({
+    sets: `seen:${t.id}`,
+    apply: () => show(t.updated_at),
+    send: () => api(`api/tickets/${t.id}/seen`, { method: 'POST', body: {} }),
+    undo: () => show(was),
+    label: `mark ${threadLabel(t)} read`,
+  }).then(refreshInbox, () => {});
 }
 
 /** You read a minion, maybe in another tab or on another device; what others read isn't yours. */

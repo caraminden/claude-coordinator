@@ -455,13 +455,12 @@ export function setAsleep(t, on) {
 
 /** Ask for a Taskmaster's fresh session (#406): the button goes at once, and comes back if the server refuses. */
 /** @param {Ticket} t */
-function freshSession(t) {
+export function freshSession(t) {
   if (!confirm('Start the Taskmaster on a fresh session? It saves what lasts to memory and writes a handoff, then its context resets. The chat stays as it is.')) return;
   /** @param {boolean} on */
   const mark = (on) => {
-    if (openView().ticket?.id !== t.id) return;
-    /** @type {Ticket} */ (openView().ticket).fresh_pending = on;
-    renderTicketHead();
+    for (const x of [t, view?.ticket]) if (x?.id === t.id) x.fresh_pending = on;
+    if (view?.id === t.id) renderTicketHead();
   };
   optimistic({
     label: 'start a fresh session',
@@ -577,22 +576,26 @@ function editPersonNote(t) {
 
 /** Pin or unpin the minion to the Pinned section atop your own list. */
 /** @param {Ticket} t */
-function pinButton(t) {
-  const pinned = openView().pins?.includes(t.id);
+export function togglePin(t) {
+  const pinned = !!view?.pins?.includes(t.id);
   // The stream says so too, maybe later; a click after this one redraws first, so it unpins again.
   /** @param {boolean} on */
   const show = (on) => onTicketPin({ name: /** @type {string} */ (me), projectId: t.project_id, ticketId: t.id, pinned: on });
-  const toggle = () =>
-    optimistic({
-      sets: `pin:${t.id}`,
-      apply: () => show(!pinned),
-      send: () => api(`api/tickets/${t.id}/pin`, { method: 'PUT', body: { pinned: !pinned } }),
-      undo: () => !!openView().pins?.includes(t.id) !== pinned && show(pinned), // unless something else changed it since
-      label: `${pinned ? 'unpin' : 'pin'} ${threadLabel(t)}`,
-    });
+  optimistic({
+    sets: `pin:${t.id}`,
+    apply: () => show(!pinned),
+    send: () => api(`api/tickets/${t.id}/pin`, { method: 'PUT', body: { pinned: !pinned } }),
+    undo: () => !!view?.pins?.includes(t.id) !== pinned && show(pinned), // unless something else changed it since
+    label: `${pinned ? 'unpin' : 'pin'} ${threadLabel(t)}`,
+  });
+}
+
+/** @param {Ticket} t */
+function pinButton(t) {
+  const pinned = openView().pins?.includes(t.id);
   return h(
     'button',
-    { type: 'button', 'data-part': 'pin-minion', class: `note-btn pin-btn${pinned ? ' on' : ''}`, title: pinned ? 'Unpin from the top of your list' : 'Pin to the top of your list (only you see your pins)', 'aria-label': pinned ? 'Unpin' : 'Pin', 'aria-pressed': String(!!pinned), onclick: toggle },
+    { type: 'button', 'data-part': 'pin-minion', class: `note-btn pin-btn${pinned ? ' on' : ''}`, title: pinned ? 'Unpin from the top of your list' : 'Pin to the top of your list (only you see your pins)', 'aria-label': pinned ? 'Unpin' : 'Pin', 'aria-pressed': String(!!pinned), onclick: () => togglePin(t) },
     icon('pin'),
     h('span', { class: 'wide-only' }, pinned ? 'Pinned' : 'Pin'),
   );

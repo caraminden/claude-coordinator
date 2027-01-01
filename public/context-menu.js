@@ -3,12 +3,24 @@
 // or empty space: a menu headed by what it is, "Point at this", "Point and draw…" and "That was wrong" (#3143: with the page's last minute) first (they took the 🎯 button's
 // place on a mouse), then that thing's own actions. Every action is one a button already does. Text boxes and
 // Shift+right-click keep the browser's menu. The menu itself is Citadel UI's (ui/menu.js), which apps get too.
-import { account, dismissedWhen, jumpHref, pacificIso, taskmasterName, threadHref, view } from './base.js';
+import { account, dismissedWhen, isCoordinator, jumpHref, me, pacificIso, taskmasterName, threadHref, view } from './base.js';
 import { drawAll } from './bubbles.js';
 import { stopChat } from './core.js';
 import { renderSidebar } from './sidebar.js';
 import { jobOf } from './threadstate.js';
-import { renderTicketHead, setStatus, unpark } from './thread-head.js';
+import { freshSession, renderTicketHead, setAsleep, setStatus, togglePin, unpark } from './thread-head.js';
+import { fileRows, setPinned } from './artifacts.js';
+import { appReload } from './frames.js';
+import { homeTicket, redrawHome } from './home.js';
+import { allRows } from './machine-rows.js';
+import { managesRoles, pausePc } from './machine-role-cards.js';
+import { modelItems } from './model-pickers.js';
+import { otherOwner, takeOver } from './payer.js';
+import { openRename } from './rename-minion.js';
+import { pause, scheduleById } from './schedules.js';
+import { markRead } from './seen.js';
+import { renderMachineList } from './settings-machines.js';
+import { PAUSES } from './this-computer.js';
 import { PICKABLE, describe, pageName, pointAtElement, pointChoices, pointElsewhere } from './pick.js';
 import { isHidden, setHidden } from './hidden.js';
 import { pausedScheme, setPaused } from './scheme-pause.js';
@@ -35,6 +47,10 @@ const KIND = {
   card: { kind: 'Card', hue: 'var(--waiting)' },
   release: { kind: 'Release', hue: 'var(--done)' },
   part: { kind: 'Part', tone: 'neutral' },
+  app: { kind: 'App', hue: 'var(--cat-4)' },
+  schedule: { kind: 'Schedule', hue: 'var(--held)' },
+  machine: { kind: 'Computer', hue: 'var(--cat-3)' },
+  ci: { kind: 'CI run', hue: 'var(--cat-6)' },
   page: { kind: 'Page', tone: 'neutral' },
 };
 // The desktop app (Electron) has no menu of its own to fall back to, and sends a Citadel link opened "in a new tab"
@@ -160,16 +176,23 @@ export function menuFor(target) {
     }
   }
 
-  const file = /** @type {HTMLAnchorElement | null} */ (target.closest('a.file-card, a.file-preview, a.file-chip[href]'));
+  const file = /** @type {HTMLAnchorElement | null} */ (target.closest('a.file-card, a.file-preview, a.file-chip[href], a.artifact-item'));
   if (file) return fileMenu(file);
   const scheme = schemeOf(target);
   if (scheme) return schemeMenu(scheme.el, scheme.p);
-  const row = /** @type {HTMLAnchorElement | null} */ (target.closest('a.thread-row[data-id]'));
-  if (row) {
-    const id = Number(row.dataset.id);
-    const t = view?.tickets?.get(id) ?? (view?.coordinator?.id === id ? view.coordinator : null);
-    if (t) return minionMenu(row, t);
-  }
+  const minion = minionOf(target);
+  if (minion) return minionMenu(minion.el, minion.t);
+  const app = /** @type {HTMLAnchorElement | null} */ (target.closest('.citadel-rail a[data-app]:not([data-app=""])'));
+  if (app) return appMenu(app);
+  const planned = /** @type {HTMLAnchorElement | null} */ (target.closest('a.schedule-item'));
+  const schedule = planned && scheduleById(Number(planned.hash.split('/').pop()));
+  if (schedule) return scheduleMenu(planned, schedule);
+  const pc = /** @type {HTMLElement | null} */ (target.closest('.mrow-head[id^="machine-row-"]'));
+  const machine = pc && allRows(/** @type {import('./types.js').MachineRow[]} */ (view?.machines ?? [])).find((m) => `machine-row-${m.id}` === pc.id);
+  if (machine) return machineMenu(pc, machine);
+  const run = target.closest('.ci-run');
+  const onGithub = /** @type {HTMLAnchorElement | null | undefined} */ (run?.querySelector('a[href^="http"]'));
+  if (run && onGithub) return ciMenu(run, onGithub);
   const release = releaseOf(target);
   if (release) return releaseMenu(release.ver, release.row);
   const link = /** @type {HTMLAnchorElement | null} */ (target.closest('a[href]'));
@@ -190,25 +213,62 @@ export function menuFor(target) {
 }
 
 /**
- * @param {HTMLAnchorElement} row
+ * The minion a click is on: its row in a list, on Home or under Needs you, its name over its own chat or a Plot, or a link to its chat.
+ * @param {Element} target
+ */
+function minionOf(target) {
+  const el = target.closest('a.thread-row[data-id], a.inbox-row[data-keep], #ticket-head h2, a.cabal-name, a[href^="#/p/"]');
+  if (!el) return null;
+  const all = [...(view?.tickets?.values() ?? []), ...[view?.coordinator, view?.ticket].filter((x) => !!x)];
+  /** @type {Ticket | undefined} */
+  let t;
+  if (el.matches('h2')) t = view?.ticket ?? undefined;
+  else if (el.matches('.thread-row, .inbox-row')) {
+    const id = Number(/** @type {HTMLElement} */ (el).dataset.id ?? /** @type {HTMLElement} */ (el).dataset.keep);
+    t = all.find((x) => x.id === id) ?? homeTicket(id);
+  } else {
+    // Only a link to the chat itself: one to a place in it keeps the link's own menu, which copies that place.
+    const [, project, number] = /^#\/p\/(\d+)\/t\/(\d+)$/.exec(el.getAttribute('href') ?? '') ?? [];
+    t = number ? all.find((x) => x.project_id === Number(project) && x.number === Number(number)) : undefined;
+  }
+  return t ? { el: /** @type {HTMLElement} */ (el), t } : null;
+}
+
+/**
+ * @param {HTMLElement} row
  * @param {Ticket} t
  * @returns {MenuSpec}
  */
 function minionMenu(row, t) {
-  const coord = t.id === view?.coordinator?.id;
-  const ref = coord ? taskmasterName() : `#${t.number ?? t.id}`;
+  const coord = isCoordinator(t);
+  const ref = coord ? taskmasterName(t.project_id) : `#${t.number ?? t.id}`;
+  const link = abs(threadHref(t));
+  const live = t.status !== 'closed';
+  // Each action shows in the list it was picked from: the sidebar and the open chat, and Home's own rows.
   const redraw = () => {
     renderSidebar();
     if (view?.id === t.id) renderTicketHead();
+    redrawHome();
   };
+  /** @param {MenuItem} item @returns {MenuItem} */
+  const act = (item) =>
+    needsServer({
+      ...item,
+      run: (e) => {
+        item.run?.(e);
+        redrawHome();
+      },
+    });
   /** @type {MenuItem | undefined} */
   let state;
-  if (t.status === 'running' || t.limit_resume_at || t.approvals || jobOf(t)) state = needsServer({ label: t.status === 'running' || t.limit_resume_at || t.approvals ? 'Stop turn' : 'Stop its job', icon: '■', run: () => stopChat(t, redraw) });
-  else if (t.status === 'closed') state = { label: `Dismissed ${dismissedWhen(t.closed_at)?.short ?? ''}`.trim(), icon: '✕', disabled: true };
-  else if (t.state === 'parked' || t.parked_for) state = needsServer({ label: 'Unseal', icon: '⏵', run: () => unpark(t) });
+  if (t.status === 'running' || t.limit_resume_at || t.approvals || jobOf(t)) state = act({ label: t.status === 'running' || t.limit_resume_at || t.approvals ? 'Stop turn' : 'Stop its job', icon: '■', run: () => stopChat(t, redraw) });
+  else if (!live) state = act({ label: 'Reopen', icon: '⏵', keys: `Dismissed ${dismissedWhen(t.closed_at)?.short ?? ''}`.trim(), run: () => setStatus(t, 'idle') });
+  else if (t.state === 'parked' || t.parked_for) state = act({ label: 'Unseal', icon: '⏵', run: () => unpark(t) });
+  // The head's Fresh session, which asks first.
+  else if (coord) state = t.session_id && !t.fresh_pending ? act({ label: 'Fresh session…', icon: '✦', run: () => freshSession(t) }) : undefined;
   // The head's Dismiss, behind a question here: a right-click is easier to slip on (the spec: "Asks first").
-  else if (!coord)
-    state = needsServer({
+  else
+    state = act({
       label: 'Dismiss minion',
       icon: '✕',
       danger: true,
@@ -218,22 +278,113 @@ function minionMenu(row, t) {
         if (view?.id === t.id) location.hash = `#/p/${t.project_id}`;
       },
     });
+  const owner = otherOwner(t);
+  const mine = !!me && String(t.properties?.assigned ?? '').toLowerCase() === me.toLowerCase();
+  const pins = view?.projectId === t.project_id ? view?.pins : null; // your pins of the open scheme are the only ones the page has
   return {
     ...KIND.minion,
     name: coord ? ref : `${ref} ${t.title ?? ''}`.trim(),
     foot: FOOT,
     items: [
       ...pointItems(row),
-      { label: `Open ${ref}`, icon: '→', keys: 'Enter', run: () => row.click() },
-      newTab(row.href),
-      { label: 'Copy link', icon: '🔗', run: () => copy(abs(threadHref(t)), 'Link') },
-      !coord && { label: `Copy “${ref}”`, icon: '#', run: () => copy(ref, ref) },
-      !coord && t.status !== 'closed' && needsServer({ label: t.urgent ? `Take off Urgent (set by ${t.urgent.by})` : 'Mark Urgent', icon: '!', run: () => toggleUrgent(t) }),
-      !coord && t.status !== 'closed' && (t.start_now || (t.worker_wait && !t.worker_wait.machine)) && needsServer({ ...(t.start_now ? { label: 'Release', icon: '⏏', keys: heldSaid(t.start_now).replace('since ', '') } : { label: 'Start now', icon: '▶' }), run: () => toggleStartNow(t) }),
-      !coord && t.status !== 'closed' && needsServer({ label: `Runs on: ${t.runs_on?.on ?? 'anywhere'}…`, icon: '⌂', run: () => openRunsOn(t) }),
+      view?.id !== t.id && { label: `Open ${ref}`, icon: '→', keys: 'Enter', run: () => (row instanceof HTMLAnchorElement ? row.click() : (location.hash = threadHref(t))) },
+      row.matches('.unread') && act({ label: 'Mark read', icon: '◌', run: () => markRead(t) }),
+      !coord && pins && act({ label: pins.includes(t.id) ? 'Unpin' : 'Pin to the top of my list', icon: '📌', run: () => togglePin(t) }),
+      !coord && live && !!me && !mine && act({ label: owner ? `Take over from ${owner}` : 'Assign to me', icon: '☺', run: () => takeOver(t, redraw) }),
+      !coord && live && act({ label: t.urgent ? `Take off Urgent (set by ${t.urgent.by})` : 'Mark Urgent', icon: '!', run: () => toggleUrgent(t) }),
+      !coord && live && (t.start_now || (t.worker_wait && !t.worker_wait.machine)) && act({ ...(t.start_now ? { label: 'Release', icon: '⏏', keys: heldSaid(t.start_now).replace('since ', '') } : { label: 'Start now', icon: '▶' }), run: () => toggleStartNow(t) }),
+      !coord && live && act({ label: t.asleep ? 'Wake' : 'Put to sleep', icon: '☾', run: () => setAsleep(t, !t.asleep) }),
+      { label: 'Copy link', icon: '🔗', run: () => copy(link, 'Link') },
+      ...(coord ? [newTab(link), ...modelItems(t).map(needsServer)] : []),
+      !coord && {
+        label: 'More…',
+        icon: '⋯',
+        items: [
+          newTab(link),
+          { label: `Copy “${ref}”`, icon: '#', run: () => copy(ref, ref) },
+          act({ label: 'Rename…', icon: '✎', run: () => openRename(t, redraw) }),
+          ...(live ? modelItems(t).map(needsServer) : []),
+          live && act({ label: `Runs on: ${t.runs_on?.on ?? 'anywhere'}…`, icon: '⌂', run: () => openRunsOn(t) }),
+        ],
+      },
       state && '-',
       state,
     ],
+  };
+}
+
+/**
+ * A schedule's row in the list.
+ * @param {HTMLAnchorElement} row
+ * @param {NonNullable<ReturnType<typeof scheduleById>>} s
+ * @returns {MenuSpec}
+ */
+function scheduleMenu(row, s) {
+  return {
+    ...KIND.schedule,
+    name: s.name,
+    foot: FOOT,
+    items: [
+      ...pointItems(row),
+      { label: 'Open', icon: '→', keys: 'Enter', run: () => row.click() },
+      s.last_number != null && { label: `Open its last run, #${s.last_number}`, icon: '↩', run: () => (location.hash = `#/p/${s.project_id}/t/${s.last_number}`) },
+      needsServer({ label: s.paused ? 'Resume' : 'Pause', icon: s.paused ? '▶' : '⏸', run: () => pause(s) }),
+      { label: 'Copy link', icon: '🔗', run: () => copy(row.href, 'Link') },
+    ],
+  };
+}
+
+/**
+ * A computer's row on the Machines page.
+ * @param {HTMLElement} row
+ * @param {import('./types.js').MachineRow} m
+ * @returns {MenuSpec}
+ */
+function machineMenu(row, m) {
+  const open = row.getAttribute('aria-expanded') === 'true';
+  const paused = !!m.paused?.length;
+  return {
+    ...KIND.machine,
+    name: m.name,
+    foot: FOOT,
+    items: [
+      ...pointItems(row),
+      { label: open ? 'Close its settings' : 'Open its settings', icon: '⚙', keys: 'Enter', run: () => row.click() },
+      managesRoles(m) && (paused ? needsServer({ label: 'Resume', icon: '▶', run: () => pausePc(m, null, renderMachineList) }) : m.roles?.some((r) => r.on) && needsServer({ label: 'Pause…', icon: '⏸', items: PAUSES.map(([kind, label]) => ({ label, run: () => pausePc(m, kind, renderMachineList) })) })),
+      { label: 'Copy link', icon: '🔗', run: () => copy(abs(`#/p/${view?.projectId}/machines/${encodeURIComponent(m.name)}`), 'Link') },
+    ],
+  };
+}
+
+/**
+ * A CI run's row: its page on GitHub, and the minion it tests.
+ * @param {Element} row
+ * @param {HTMLAnchorElement} run
+ * @returns {MenuSpec}
+ */
+function ciMenu(row, run) {
+  const who = /** @type {HTMLAnchorElement | null} */ (row.querySelector('a.ci-run-who'));
+  return {
+    ...KIND.ci,
+    name: shorten(run.textContent),
+    foot: FOOT,
+    items: [...pointItems(row), { label: 'Open on GitHub', icon: '↗', run: () => run.click() }, who && { label: `Open ${shorten(who.textContent, 40)}`, icon: '→', run: () => who.click() }, { label: 'Copy link', icon: '🔗', run: () => copy(run.href, 'Link') }],
+  };
+}
+
+/**
+ * An app's icon on the rail.
+ * @param {HTMLAnchorElement} a
+ * @returns {MenuSpec}
+ */
+function appMenu(a) {
+  const name = a.querySelector('.label')?.textContent ?? '';
+  const reload = appReload(/** @type {string} */ (a.dataset.app));
+  return {
+    ...KIND.app,
+    name,
+    foot: FOOT,
+    items: [...pointItems(a), { label: `Open ${name}`, icon: '→', keys: 'Enter', run: () => a.click() }, newTab(a.href), reload && { label: `Reload ${name}`, icon: '↻', run: reload }, { label: 'Copy link', icon: '🔗', run: () => copy(a.href, 'Link') }],
   };
 }
 
@@ -298,7 +449,10 @@ function codeMenu(pre, msg, form) {
 function fileMenu(a) {
   const path = a.dataset.file;
   const m = /^#\/f\/(\d+)\//.exec(a.getAttribute('href') ?? '');
-  const download = a.hasAttribute('download') ? a.href : m && path ? abs(`api/tickets/${m[1]}/file?path=${encodeURIComponent(path)}&download`) : null;
+  // A row of the Files page or the artifacts panel knows its file: where it's served, its pin, whose chat linked it.
+  const { file, src } = fileRows.get(a) ?? {};
+  const from = file && 'ticket_number' in file && file.ticket_kind === 'ticket' && file.ticket_number != null ? { ref: `#${file.ticket_number}`, hash: `#/p/${file.project_id}/t/${file.ticket_number}` } : null;
+  const download = src ? abs(`${src}&download`) : a.hasAttribute('download') ? a.href : m && path ? abs(`api/tickets/${m[1]}/file?path=${encodeURIComponent(path)}&download`) : null;
   return {
     ...KIND.file,
     name: a.querySelector('.name, .caption')?.textContent || path || a.textContent,
@@ -309,6 +463,8 @@ function fileMenu(a) {
       newTab(a.href),
       // `download` can be '' (falsy, skipped like false by the menu)
       /** @type {MenuItem | false} */ (download && { label: 'Download', icon: '⤓', run: () => Object.assign(document.createElement('a'), { href: download, download: '' }).click() }),
+      file && needsServer({ label: file.pinned_at ? 'Unpin' : 'Pin to the artifacts panel', icon: file.pinned_at ? '★' : '☆', run: () => setPinned(file, !file.pinned_at) }),
+      from && { label: `Open ${from.ref}, which linked it`, icon: '💬', run: () => (location.hash = from.hash) },
       { label: 'Copy link', icon: '🔗', run: () => copy(a.href, 'Link') },
     ],
   };
@@ -402,7 +558,7 @@ function withInspect(spec, target, e) {
 
 // A phone's long press (#1664) opens the sheet on the things Cara listed (rows, cards, files, code blocks, releases,
 // links), not on message text, which keeps the phone's own selection, or on bare page and part menus.
-const LONG_PRESS = new Set(['Scheme', 'Minion', 'Card', 'File', 'Code block', 'Release', 'Link']);
+const LONG_PRESS = new Set(['Scheme', 'Minion', 'Card', 'File', 'Code block', 'Release', 'Link', 'App', 'Schedule', 'Computer', 'CI run']);
 mountMenus({
   menuFor: desktop ? (target, e) => withInspect(menuFor(target), target, /** @type {MouseEvent | null} */ (e)) : menuFor,
   longPress: (t, spec) => LONG_PRESS.has(/** @type {string} */ (spec.kind)) && !t.closest('[data-reorder]'),

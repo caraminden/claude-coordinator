@@ -4,7 +4,7 @@
 // upload option and folder sorting from B, but everything else from A looks nicer" and "One Files view".
 import { lookBookLink } from './look-book.js';
 import { ago, api, fileExt, fileKind, formatSize, h, noAutofill, sharedHref, sharedUrl, threadLabel, view } from './base.js';
-import { pinButton, previewBody } from './artifacts.js';
+import { fileRows, pinButton, previewBody } from './artifacts.js';
 import { optimistic } from './ui/optimistic.js';
 import { loadingLine } from './ui/state.js';
 import { toast } from './ui/status.js';
@@ -494,6 +494,7 @@ function row(it, where) {
     h('span', { class: 'when' }, when, h('br'), formatSize(it.size)),
     it.file ? pinButton(it.file) : h('span', { class: 'pin-space' }),
   );
+  fileRows.set(a, it.missing ? { file: it.file } : it);
   if (it.href)
     /** @type {HTMLElement} */ (a).addEventListener('click', (e) => {
       // With room for the preview, a plain click shows it there; otherwise the link opens the full viewer.

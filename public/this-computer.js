@@ -291,7 +291,7 @@ function startSwitch() {
 
 /** @type {Record<TrayState['tone'], string>} */
 const HUES = { ok: 'done', paused: 'muted', needs: 'waiting', trouble: 'danger', none: 'running' };
-const PAUSES = /** @type {const} */ ([
+export const PAUSES = /** @type {const} */ ([
   ['hour', '1 hour'],
   ['morning', 'Until 8 AM'],
   ['resumed', 'Until I resume'],

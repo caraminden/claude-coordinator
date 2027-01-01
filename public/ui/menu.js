@@ -81,8 +81,8 @@ const el = (tag, cls, text) => {
 
 /**
  * Open a menu at (`x`, `y`) in the window. `spec`: { kind, hue?, tone?, name?, items, foot?, label?, returnTo?,
- * onClose? }. An item is { label, run?, icon?, keys?, point?, danger?, disabled?, reason?, from? }, or '-' for a
- * line. Returns the menu element; openMenu() again replaces it.
+ * onClose? }. An item is { label, run?, items?, checked?, icon?, keys?, point?, danger?, disabled?, reason?, from? }, or '-' for a
+ * line; one with `items` opens them in the menu's place, with a way back on top. Returns the menu element; openMenu() again replaces it.
  * @type {typeof import('./menu.js').openMenu}
  */
 export function openMenu(spec, x, y) {
@@ -123,46 +123,90 @@ export function openMenu(spec, x, y) {
     head.append(name);
   }
   menu.append(head);
-  /** @type {string | null} */
-  let from = null;
-  const items = /** @type {Array<MenuItem | '-'>} */ ((spec.items ?? []).filter(Boolean));
-  items.forEach((it, i) => {
-    if (it === '-') {
-      if (i && i < items.length - 1 && items[i - 1] !== '-') menu.append(el('hr', 'cui-menu-sep'));
-      return;
-    }
-    // An app's own items sit under a "From <app>" line.
-    if (it.from && it.from !== from) menu.append(el('div', 'cui-menu-from', `From ${it.from}`));
-    from = it.from ?? null;
+  // The rows, redrawn when one with `items` of its own opens them in the menu's place.
+  const rows = el('div');
+  rows.setAttribute('role', 'presentation');
+  menu.append(rows);
+  /** Back out of the rows showing now, or null on the first ones. @type {(() => void) | null} */
+  let back = null;
+  /** @type {(it: MenuItem, pick: (e: Event, row: HTMLElement) => void) => HTMLElement} */
+  const row = (it, pick) => {
     const b = /** @type {HTMLButtonElement} */ (el('button', `cui-menu-item${it.point ? ' cui-menu-point' : ''}${it.danger ? ' cui-menu-danger' : ''}`));
     b.type = 'button';
-    b.setAttribute('role', 'menuitem');
+    b.setAttribute('role', it.checked === undefined ? 'menuitem' : 'menuitemradio');
+    if (it.checked !== undefined) b.setAttribute('aria-checked', String(it.checked));
     b.tabIndex = -1;
-    const icon = el('span', 'cui-menu-icon', it.icon ?? '');
+    const icon = el('span', 'cui-menu-icon', it.icon ?? (it.checked ? '✓' : ''));
     icon.setAttribute('aria-hidden', 'true');
     b.append(icon, el('span', 'cui-menu-label', it.disabled && it.reason ? `${it.label} · ${it.reason}` : it.label));
     if (it.keys) b.append(el('span', 'cui-menu-keys', it.keys));
     if (it.disabled) b.setAttribute('aria-disabled', 'true');
+    else if (it.items) b.setAttribute('aria-haspopup', 'menu');
     b.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      if (it.disabled) return;
-      close(false);
-      it.run?.(e);
+      if (!it.disabled) pick(e, b);
     });
-    menu.append(b);
-  });
+    return b;
+  };
+  /** @type {(list: MenuSpec['items']) => void} */
+  const fill = (list) => {
+    /** @type {string | null} */
+    let from = null;
+    const items = /** @type {Array<MenuItem | '-'>} */ (list.filter(Boolean));
+    items.forEach((it, i) => {
+      if (it === '-') {
+        if (i && i < items.length - 1 && items[i - 1] !== '-') rows.append(el('hr', 'cui-menu-sep'));
+        return;
+      }
+      // An app's own items sit under a "From <app>" line.
+      if (it.from && it.from !== from) rows.append(el('div', 'cui-menu-from', `From ${it.from}`));
+      from = it.from ?? null;
+      rows.append(
+        row(it, (e, b) => {
+          if (it.items) return enter(it, b);
+          close(false);
+          it.run?.(e);
+        }),
+      );
+    });
+  };
+  /** @type {(it: MenuItem, opener: HTMLElement) => void} */
+  const enter = (it, opener) => {
+    const was = [...rows.childNodes];
+    const up = back;
+    back = () => {
+      back = up;
+      rows.replaceChildren(...was);
+      place();
+      focusRow(opener);
+    };
+    const name = it.label.replace(/…$/, '');
+    const top = row({ label: name, icon: '‹' }, () => back?.());
+    top.setAttribute('aria-label', `Back from ${name}`);
+    rows.replaceChildren(top, el('hr', 'cui-menu-sep'));
+    fill(/** @type {MenuSpec['items']} */ (it.items));
+    menu.scrollTop = 0;
+    place();
+    focusRow(buttons()[1] ?? top);
+  };
+  // A touch sheet shows no focus ring: the sheet itself has the focus, and the arrows still work from there.
+  const focusRow = (/** @type {HTMLElement} */ b) => (spec.sheet ? menu : b).focus({ preventScroll: !spec.sheet });
+  fill(spec.items ?? []);
   if (spec.foot) menu.append(el('div', 'cui-menu-foot', spec.foot));
   home.append(menu);
   menu.showPopover?.();
-  if (!spec.sheet) {
-    const vw = document.documentElement.clientWidth;
-    const p = placeMenu(x, y, menu.offsetWidth, menu.offsetHeight, vw, innerHeight);
+  const place = () => {
+    if (spec.sheet) return;
+    menu.style.maxHeight = '';
+    const p = placeMenu(x, y, menu.offsetWidth, menu.offsetHeight, document.documentElement.clientWidth, innerHeight);
     menu.style.left = `${p.left}px`;
     menu.style.top = `${p.top}px`;
     menu.style.maxHeight = `${p.maxHeight}px`;
     menu.dataset.origin = `${p.flipY ? 'bottom' : 'top'} ${p.flipX ? 'right' : 'left'}`;
-  } else {
+  };
+  place();
+  if (spec.sheet) {
     // Swipe down on the head to close: it follows the finger, and past 60 px (or let go) it closes or springs back.
     /** @type {{ y: number, id: number, dy: number } | null} */
     let drag = null;
@@ -215,6 +259,12 @@ export function openMenu(spec, x, y) {
     } else if (e.key === 'End') {
       e.preventDefault();
       focusAt(-1);
+    } else if (e.key === 'ArrowRight' && list[i]?.getAttribute('aria-haspopup')) {
+      e.preventDefault();
+      list[i].click();
+    } else if (e.key === 'ArrowLeft' && back) {
+      e.preventDefault();
+      back();
     } else if (e.key === 'Tab') {
       e.preventDefault();
       close(true);
@@ -268,7 +318,6 @@ export function openMenu(spec, x, y) {
     spec.onClose?.();
   };
   open = { el: menu, close };
-  // A touch sheet has no use for a focus ring on its first row: focus the sheet, and the arrows still work from there.
   if (spec.sheet) {
     menu.tabIndex = -1;
     menu.focus({ preventScroll: true });

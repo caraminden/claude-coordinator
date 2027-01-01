@@ -149,7 +149,7 @@ export function setArtifacts(artifacts, shared = page().shared) {
 
 /** Pin or unpin an artifact, or a shared-folder file (which has no id, only its path). */
 /** @param {Listed} a @param {boolean} pinned */
-function setPinned(a, pinned) {
+export function setPinned(a, pinned) {
   const was = { pinned_at: a.pinned_at, pinned_by: a.pinned_by };
   /** @param {{ pinned_at: number | null, pinned_by: string | null }} pin */
   const show = (pin) => {
@@ -172,6 +172,9 @@ function setPinned(a, pinned) {
     () => {},
   ); // a failure already said so in its toast
 }
+
+/** What a row of the Files page or the artifacts panel draws, for its right-click menu. @type {WeakMap<Element, { file?: Listed, src?: string }>} */
+export const fileRows = new WeakMap();
 
 /** @param {Listed} a */
 export function pinButton(a) {
@@ -202,8 +205,8 @@ export function renderShelf() {
   const pinned = /** @type {Listed[]} */ ([...all, ...(page().shared ?? [])]).filter((a) => a.pinned_at).sort((a, b) => /** @type {number} */ (b.pinned_at) - /** @type {number} */ (a.pinned_at));
   const recent = all.filter((a) => !a.pinned_at && !a.missing).slice(0, RECENT_ARTIFACTS);
   /** @param {Listed} a */
-  const item = (a) =>
-    h(
+  const item = (a) => {
+    const el = h(
       'a',
       {
         class: `artifact-item${(a.id ? page().artifactId === a.id : page().main === 'shared' && sharedFileShown()?.path === a.path) ? ' active' : ''}${a.missing ? ' missing' : ''}`,
@@ -213,6 +216,9 @@ export function renderShelf() {
       h('span', { class: `badge k-${a.kind}` }, extOf(a)),
       h('span', { class: 'text' }, h('span', { class: 'name' }, a.name), h('span', { class: 'meta' }, `${!a.id ? 'Shared' : a.ticket_kind === 'coordinator' ? taskmasterName() : `#${a.ticket_number ?? a.ticket_id}`} · ${a.missing ? 'missing' : ago(a.mtime)}`)),
     );
+    fileRows.set(el, { file: a, src: a.missing ? undefined : 'id' in a && a.id ? rawUrl(/** @type {ArtifactFile} */ (a)) : `${sharedUrl(page().projectId, a.path)}&v=${a.mtime}` });
+    return el;
+  };
   /** @param {string} title @param {number} count @param {Listed[]} items @param {string} empty @param {(a: Listed) => HTMLElement} [render] */
   const sub = (title, count, items, empty, render = item) => h('div', { class: 'sub' }, h('h4', {}, title, count ? h('span', { class: 'count' }, count) : ''), items.length ? items.map(render) : h('p', { class: 'muted small' }, empty));
   // Recent starts collapsed; opening it is remembered with the panels' own open state.

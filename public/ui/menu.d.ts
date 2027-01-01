@@ -7,6 +7,10 @@ export interface MenuItem {
   label: string;
   /** Runs when it's picked (click or Enter); the menu has closed by then. */
   run?(event: Event): void;
+  /** More items, opened in the menu's place with a way back on top (a click, Enter or →; ← goes back). `run` isn't called. */
+  items?: MenuSpec['items'];
+  /** One of a set of choices, and whether it's the one in use (✓). */
+  checked?: boolean;
   /** A glyph before the label (an emoji or ✎). */
   icon?: string;
   /** Its shortcut, shown on the right ("Alt+Shift+P"). */

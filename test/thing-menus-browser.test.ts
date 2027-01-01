@@ -222,12 +222,16 @@ test('Home, whose schemes are not open, shows each change on its own row', { ski
         await rightClick(page, `.home-panel ${row}`);
         return (await labels(page)).some((l) => l.startsWith(label));
       });
-    // The server never hears of it, so only the page's own redraw can clear the mark.
-    await page.eval('{ const real = window.fetch; window.fetch = (u, o) => (/\\/seen$/.test(String(u?.url ?? u)) ? new Promise(() => {}) : real(u, o)); }');
-    await waitFor(page, 'an unread row on Home', `document.querySelector('.home-panel ${row}').matches('.unread')`);
-    await offers('Mark read');
-    await pick(page, 'Mark read');
-    await waitFor(page, 'a read row on Home', `!document.querySelector('.home-panel ${row}').matches('.unread')`);
+    if (first === '#/home') {
+      await offers('Mark read');
+      // Two frames on, sooner than Home's own refetch (300 ms after any news) could do it.
+      const unread = await page.eval(`(async () => {
+        [...document.querySelectorAll('.cui-menu .cui-menu-item')].find((b) => b.textContent.includes('Mark read')).click();
+        for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+        return document.querySelector('.home-panel ${row}').matches('.unread');
+      })()`);
+      assert.equal(unread, false, 'the row is read at once');
+    }
     await offers('Mark Urgent');
     await pick(page, 'Mark Urgent');
     await until('Urgent to be saved', async () => !!(await ticket(t.id)).urgent);

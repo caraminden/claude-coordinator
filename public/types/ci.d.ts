@@ -184,6 +184,8 @@ export interface CiNumberSeries {
   name: string;
   ref: string;
   unit: string;
+  /** False: charted only, a step up in it is never flagged. */
+  watched: boolean;
   points: { value: number; sha: string; run_id: number; workflow: string; at: number }[];
   steps: CiNumberStepRow[];
 }

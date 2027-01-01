@@ -161,7 +161,7 @@ function seriesRow(s, view, rules, ships = false) {
     last = /** @type {Point} */ (pts.at(-1));
   const commit = (/** @type {string} */ sha) => (rules.repo ? `${rules.repo}/commit/${sha}` : `#${sha}`);
   // A step is news while it's inside the runs the rule looks at; older ones stay marked on the chart.
-  const recent = view.steps.filter((st) => pts.findIndex((p) => p.run_id === st.run_id) >= pts.length - (rules.held + rules.base));
+  const recent = !view.watched ? [] : view.steps.filter((st) => pts.findIndex((p) => p.run_id === st.run_id) >= pts.length - (rules.held + rules.base));
   const before = pts.slice(-rules.held - rules.base, -rules.held).map((p) => p.value);
   const [row] = settingsRow(
     {
@@ -169,7 +169,7 @@ function seriesRow(s, view, rules, ships = false) {
       icon: 'chart',
       hue: recent.length ? 'waiting' : 'done',
       title: view.name,
-      summary: [recent.length ? toneChip('warn', `Stepped up ${pct(/** @type {CiNumberStepRow} */ (recent.at(-1)))}`) : toneChip('ok', 'Steady'), deskOnly ? toneChip('neutral', 'Nightly and fallbacks') : null, fmt(last.value, unit)],
+      summary: [recent.length ? toneChip('warn', `Stepped up ${pct(/** @type {CiNumberStepRow} */ (recent.at(-1)))}`) : view.watched ? toneChip('ok', 'Steady') : toneChip('neutral', 'Chart only'), deskOnly ? toneChip('neutral', 'Nightly and fallbacks') : null, fmt(last.value, unit)],
     },
     statTiles([fmt(last.value, unit), 'latest run', recent.length ? 'waiting' : 'done'], recent.length ? [fmt(/** @type {CiNumberStepRow} */ (recent.at(-1)).baseline, unit), 'before the step', 'held'] : before.length && [fmt(median(before), unit), `usual, the ${before.length} runs before`, 'held'], [
       String(pts.length),
@@ -214,7 +214,13 @@ function seriesRow(s, view, rules, ships = false) {
           "Read from GitHub's own run and job times: each ship's push to its CI verdict; after a fallback, from the first push. Ships whose suite included the pipeline's own tests run longer and are their own series (push-to-verdict-pipeline); rows from before the split stay in push-to-verdict.",
         )
       : null,
-    h('p', { class: 'look-prose' }, `A step up is flagged once ${rules.held} runs in a row are over ${Math.round(rules.pct * 100)}% above the median of the ${rules.base} runs before, and past their usual run-to-run wobble. It wakes the Taskmaster; it never blocks a ship.`),
+    h(
+      'p',
+      { class: 'look-prose' },
+      !view.watched
+        ? "Charted only: this run shares the desktop with minions and other jobs, so its time follows how busy that computer is. A step up here isn't flagged; push-to-verdict watches how long ships' tests take."
+        : `A step up is flagged once ${rules.held} runs in a row are over ${Math.round(rules.pct * 100)}% above the median of the ${rules.base} runs before, and past their usual run-to-run wobble. It wakes the Taskmaster; it never blocks a ship.`,
+    ),
   );
   return row;
 }

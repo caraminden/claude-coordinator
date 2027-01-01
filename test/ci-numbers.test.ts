@@ -210,6 +210,23 @@ test('pipeline runs are their own series: 140 s front-end runs then 210-280 s pi
   assert.deepEqual(names, ['suite-time', 'suite-time-pipeline']);
 });
 
+test("the daily full run's time is charted and never flagged; a scheme's own suite-time still is (#3216)", async () => {
+  const store = new Store(join(root, 'daily.db'));
+  const project = store.createProject('Citadel', 'https://github.com/caraminden/claude-coordinator', null);
+  let t = Date.UTC(2026, 11, 15);
+  const numbers = new CiNumbers(store, () => (t += 60_000));
+  const told: string[] = [];
+  numbers.onStep = (_p, step) => told.push(step.name);
+  let run = 1;
+  for (const name of ['suite-time-pipeline', 'suite-time']) {
+    for (const v of [...Array(10).fill(412), 564, 598, 564]) await numbers.take(project, claims(run++), { numbers: [{ name, value: v, unit: 's' }] });
+  }
+  assert.deepEqual(told, ['suite-time']);
+  const [suite, daily] = numbers.view(project.id).series;
+  assert.deepEqual([suite.name, suite.watched, suite.points.length, suite.steps.length], ['suite-time', true, 13, 1]);
+  assert.deepEqual([daily.name, daily.watched, daily.points.length, daily.steps.length], ['suite-time-pipeline', false, 13, 0]);
+});
+
 test('tests.yml records a run that ran the pipeline test files as suite-time-pipeline (#1700)', async () => {
   const yml = readFileSync(new URL('../.github/workflows/tests.yml', import.meta.url), 'utf8');
   assert.match(yml, /grep -q '\^run-tests: tier all' "\$RUNNER_TEMP\/tests\.log" \|\| series=suite-time-pipeline/);

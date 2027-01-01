@@ -26,6 +26,11 @@ export const STEP = { held: 3, base: 10, pct: 0.05, noise: 3 };
  */
 export const BUSY_PC = 80;
 const SUITE_TIME = /^suite-time(-pipeline)?$/;
+/**
+ * The daily full run's time, charted and never flagged (#3216; Cara, 2026-12-31: "Keep sharing, stop the alarm"): it runs on a desktop
+ * that minion turns and GPU jobs share, so it tells how busy that PC was. push-to-verdict watches the tests' speed, on GitHub's runners.
+ */
+const CHART_ONLY = 'suite-time-pipeline';
 /** #2231: the series Citadel keeps itself from GitHub's run times: a ship's push to its CI verdict, in seconds. */
 export const PUSH_TO_VERDICT = 'push-to-verdict';
 /** #2471: a ship whose suite included the pipeline's own test files ("tier all", #581) runs ~70-80 s longer, so it is its own series, as suite-time-pipeline is (#1700). */
@@ -170,6 +175,7 @@ export class CiNumbers {
 
   /** The rule on one series' runs of one ref: a new step, recorded and told, or null (none, or that step is flagged already). */
   private check(project: Project, name: string, ref: string): CiNumberStep | null {
+    if (name === CHART_ONLY) return null;
     // Each ref is its own line, so a branch's slow tries never count against main's; only the charted line is watched.
     if (this.store.ciNumberMainRef(project.id, name) !== ref) return null;
     // #2231: a ship that fell back to the desktop counts its wait for GitHub too; the off-GitHub ring tells of those, so the step rule reads GitHub's runs only.
@@ -215,6 +221,7 @@ export class CiNumbers {
           name,
           ref,
           unit: onRef.at(-1)!.unit,
+          watched: name !== CHART_ONLY,
           // shortcut: the chart gets a series' last 500 runs, not all 400 days of them; page through older runs if a scheme sends many a day.
           points: onRef.slice(-500).map((n) => ({ value: n.value, sha: n.sha, run_id: n.run_id, workflow: n.workflow, at: n.created_at })),
           steps: steps.filter((s) => s.name === name && s.ref === ref).map((s) => ({ run_id: s.run_id, sha: s.sha, at: s.created_at, baseline: s.baseline, level: s.level })),

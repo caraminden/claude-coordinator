@@ -119,3 +119,15 @@ distro lacked (runs 46190337041 and 46193469115) and #2198 measured the shards f
 - **The 20-job cap.** A dispatch runs its `times` job, then 19 shards at once (no burn-in off a ship's branch), so
   19 of the account's 20 slots for about 5 to 6 min. A ship pushed meanwhile needs 20 and can't start every shard within `LAND_CI_GH_START` (60 s) and goes to the desktop, as land.sh's fallback already does; at the
   1 to 3 main dispatches a day of Nov 19 to 28, that is a ship or two a week, slower but not stuck.
+
+## The daily run's time raises no alert (2026-12-31, #3216)
+
+The daily full run on the desktop took about 1.2 times as long from Dec 29, and its `suite-time-pipeline` alert read as
+slower tests. They weren't: the Dec 28 code and that day's main, run back to back on the desktop, differed by 0.8% over
+5,765 tests, and on GitHub's runners the same tests took 0.99 to 1.02 times as long as on Dec 24. The desktop had
+stopped being idle: minion turns ran there from Dec 29, GPU jobs too, and Windows itself used more of it.
+
+Cara, 2026-12-31, on #3216's card, picked **"Keep sharing, stop the alarm"**: the run stays on the desktop, which also
+tries the ships' fallback once a day, and its time stays on the Numbers tab without a flag. `push-to-verdict`, measured
+on GitHub, still flags. Not picked: moving the run to GitHub (nothing would try the fallback), and holding minion turns
+off the desktop meanwhile (that day's slow run had none beside it).

@@ -170,6 +170,7 @@ permission as an upload:
   runs before, and past those runs' usual wobble (3 × their median distance from that median), the
   series is flagged once, at the step's first run, and the scheme's Taskmaster is woken with the
   numbers and the commit. One noisy run never flags. It is a flag, not a gate: nothing waits on it.
+  `suite-time-pipeline` (Citadel's daily full run, on a shared desktop) is charted only, never flagged.
   A step down is never flagged, so send numbers where higher is worse (a time, a size), not a score.
 - The read route, for a page or a script: `GET /api/projects/<scheme id>/ci-numbers` (a person's
   session or a contraption key, as for `ci-files`) gives each series' points and steps. The send

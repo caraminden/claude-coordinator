@@ -315,16 +315,20 @@ test('a chat slow to open says so; Try again opens it, and Go back leaves it', {
   const page = await openChat();
   const note = `document.querySelector('.slow-open')`;
   const press = (label: string) => page.eval(`[...${note}.querySelectorAll('button')].find((b) => b.textContent === '${label}').click()`);
-  await page.eval(`stuck = true, log.push(said(9, 102, 'other')), location.hash = '#/p/1/t/2'`);
+  // Each is a minion that arrives with reads already stuck: an idle page reads the listed ones ahead (prefetchTopRows), and
+  // one read before then opens at once from the cache, with no notice due (#3249).
+  const openNew = (id: number, title: string) => page.eval(`stuck = true, rows.push({ ...rows[0], id: ${id}, number: ${id - 100}, title: '${title}' }), live({ type: 'ticket', ticket: rows.at(-1) }), location.hash = '#/p/1/t/${id - 100}'`);
+  await page.eval(`log.push(said(9, 103, 'other'))`);
+  await openNew(103, 'Third');
   await waitFor(page, 'the notice', `${note}?.textContent.includes('slow to answer')`);
   await page.eval(`stuck = false`);
   await press('Try again');
   await waitFor(page, 'the chat, and no notice', `${texts} === 'other' && !${note} && !document.body.classList.contains('navigating')`);
-  await page.eval(`stuck = true, rows.push({ ...rows[0], id: 103, number: 3, title: 'Third' }), live({ type: 'ticket', ticket: rows.at(-1) }), location.hash = '#/p/1/t/3'`);
+  await openNew(104, 'Fourth');
   await waitFor(page, 'the notice again', `!!${note}`);
   await page.eval(`stuck = false`);
   await press('Go back');
-  await waitFor(page, 'the chat it left', `location.hash === '#/p/1/t/2' && ${texts} === 'other' && !${note}`);
+  await waitFor(page, 'the chat it left', `location.hash === '#/p/1/t/3' && ${texts} === 'other' && !${note}`);
 });
 
 test('Try again asks afresh for whatever hung, a read the page shares included, and the try it gave up on draws no error', { skip }, async () => {

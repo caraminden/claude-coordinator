@@ -49,6 +49,9 @@ test('the scheme payload: everything, the open minions with a count of the dismi
   assert.deepEqual(await ids(`?number=${await n(gone)}`), [gone]);
   assert.deepEqual(await ids(`?number=${await n(open)}`), [open]);
   assert.deepEqual(await ids('?number=9999'), []);
+  // Several at once, for the "#N"s in a chat (#3244): only the dismissed ones among them, at most 100 a read.
+  assert.deepEqual(await ids(`?tickets=closed&number=${await n(gone)},${await n(open)},9999,x,${await n(gone2)}`), [gone, gone2].sort());
+  assert.equal((await srv.call(`/api/projects/${P.id}?number=${Array.from({ length: 101 }, (_, i) => i + 1)}`)).status, 400);
 });
 
 test("the scheme list names each scheme's Taskmaster", async () => {

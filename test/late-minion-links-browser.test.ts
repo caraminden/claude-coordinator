@@ -1,5 +1,5 @@
 // A "#N" in a chat drawn before the page knew minion N becomes its link once N arrives (public/refstate.js, #3243): a real
-// page on a real server, in a scheme that isn't Citadel.
+// page on a real server, in a scheme that isn't Citadel. So does one dismissed before the page loaded, which the page asks for (#3244).
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -52,19 +52,24 @@ const refs = () => page.eval<string[]>(`[...document.querySelectorAll('#log .md 
 const to = (n: number) => `#/p/${c.project.id}/t/${n}`;
 const linked = (n: number) => `document.querySelector('#log .md a.thread-ref[href="${to(n)}"]')`;
 
+test('a dismissed minion gets its link without the Dismissed list being read, in one read that list never sees', { skip }, async () => {
+  await waitFor(page, 'the dismissed minion linked', linked(first - 1));
+  assert.match(await page.eval<string>(`${linked(first - 1)}.title`), /Dismissed long ago/);
+  // Repaints ask for nothing more: every number on screen, the ones that are no minion included, went in the one read.
+  await page.eval(`import('/c/refstate.js').then((m) => { m.paintRefs(); m.paintRefs(); })`);
+  const reads = await page.eval<string[]>(`performance.getEntriesByType('resource').map((e) => new URL(e.name).search).filter((q) => q.includes('number='))`);
+  assert.deepEqual(reads, [`?tickets=closed&number=${first},${first + 1},${first - 1},9999`]);
+  assert.equal(await page.eval<number>(`import('/c/closedlist.js').then((m) => m.loadedClosed().length)`), 0);
+});
+
 test('a minion that arrives after the message was drawn gets its link; PR mentions and unknown numbers keep theirs', { skip }, async () => {
   const pr = `https://github.com/o/r/pull/${first + 1}`;
   const old = first - 1;
-  assert.deepEqual(await refs(), [`#${first} `, `PR #${first} `, `#${first + 1} ${pr}`, `PR #${first + 1} ${pr}`, `#${old} `, '#9999 ']);
+  assert.deepEqual(await refs(), [`#${first} `, `PR #${first} `, `#${first + 1} ${pr}`, `PR #${first + 1} ${pr}`, `#${old} ${to(old)}`, '#9999 ']);
 
   for (const title of ['Late one', 'Late two']) await srv.call(`/api/projects/${c.project.id}/tickets`, { title, message: 'hi' });
   await waitFor(page, 'the new minions linked', `${linked(first)} && ${linked(first + 1)}`);
   assert.match(await page.eval<string>(`${linked(first)}.title`), new RegExp(`^#${first} .*Late one`));
   await waitFor(page, 'its state colour', `${linked(first)}.dataset.refState`);
-  assert.deepEqual(await refs(), [`#${first} ${to(first)}`, `PR #${first} `, `#${first + 1} ${to(first + 1)}`, `PR #${first + 1} ${pr}`, `#${old} `, '#9999 ']);
-});
-
-test('a dismissed minion gets its link once the Dismissed list is read', { skip }, async () => {
-  await page.eval(`import('/c/closedlist.js').then((m) => m.loadMoreClosed()).then(() => import('/c/sidebar.js')).then((m) => m.renderSidebar())`);
-  await waitFor(page, 'the dismissed minion linked', linked(first - 1));
+  assert.deepEqual(await refs(), [`#${first} ${to(first)}`, `PR #${first} `, `#${first + 1} ${to(first + 1)}`, `PR #${first + 1} ${pr}`, `#${old} ${to(old)}`, '#9999 ']);
 });

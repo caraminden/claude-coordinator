@@ -3961,8 +3961,8 @@
  },
  "POST /api/schedules/:s/run-now": {
   "anon": "401 Not logged in",
-  "person": "409 a run of it is already starting",
-  "member": "409 a run of it is already starting",
+  "person": "200",
+  "member": "200",
   "outsider": "404 No such schedule",
   "tmA": "403 Not available to the Taskmaster",
   "tmB": "403 Not available to the Taskmaster",

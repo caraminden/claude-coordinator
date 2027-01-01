@@ -1,7 +1,8 @@
 // How long does opening a page freeze the tab, and what held it? (#3221)
 //
 //   citadel-dev-copy start --data empty && citadel-dev-copy seed year     (tools/dev-seeds-year.ts: the data to run it on)
-//   node tools/page-holds.ts '#/p/2' ['#/...' ...] [--throttle 4] [--rounds 3] [--width 1440] [--url <url> --cookie <name=value> | --anon]
+//   node tools/page-holds.ts '#/p/1' ['#/...' ...]   (the routes `seed year` prints; #/p/1 is the big scheme)
+//      [--throttle 4] [--rounds 3] [--width 1440] [--url <url> --cookie <name=value> | --anon]
 //
 // Each round loads the route afresh in the worktree's dev copy and waits until the page is quiet (no long task or
 // fetch for 2 s). A "hold" is a long task: over 50 ms of main thread with nothing else able to run. It prints, per
@@ -70,7 +71,8 @@ export function whatHeld(profile: Profile, holds: [number, number][], navStartUs
     const hold = holds.find(([s, d]) => t >= s && t <= s + d);
     const frame = byId.get(id)?.callFrame;
     if (!hold || !frame || frame.functionName === '(idle)') return;
-    const ms = (profile.timeDeltas[i + 1] ?? 0) / 1000; // a delta is the time before its sample
+    // A delta is the time before its sample. Cut off at the hold's end, so a sampling gap can't outgrow the hold.
+    const ms = Math.min((profile.timeDeltas[i + 1] ?? 0) / 1000, hold[0] + hold[1] - t);
     const key = frame.url ? `${nameOf(frame)} ${fileOf(frame.url)}:${frame.lineNumber + 1}` : nameOf(frame);
     self.set(key, (self.get(key) ?? 0) + ms);
     if (hold !== longest) return;
@@ -89,7 +91,7 @@ export function whatHeld(profile: Profile, holds: [number, number][], navStartUs
       const f = s.stack[depth];
       if (!f) continue;
       const key = `${f.functionName} ${f.url} ${f.lineNumber}`;
-      next.set(key, [...(next.get(key) ?? []), s]);
+      if (next.get(key)?.push(s) === undefined) next.set(key, [s]);
     }
     const sum = (l: typeof inLongest) => l.reduce((a, s) => a + s.ms, 0);
     const best = [...next.values()].sort((a, b) => sum(b) - sum(a))[0];
@@ -166,7 +168,11 @@ async function main() {
       await page.s('Profiler.enable');
       if (opt.throttle > 1) await page.s('Emulation.setCPUThrottlingRate', { rate: opt.throttle });
       for (let i = 0; i < opt.rounds; i++) {
-        rounds.push(await round(page, route));
+        // A tab that never gives back control answers nothing, the cap's own check included.
+        const stuck = sleep(CAP_MS * 1.5, undefined, { ref: false }).then(() => {
+          throw new Error(`${route}: stuck over ${(CAP_MS * 1.5) / 1000} s`);
+        });
+        rounds.push(await Promise.race([round(page, route), stuck]));
         load = Math.max(load, loadavg()[0]);
       }
     } finally {
@@ -174,9 +180,8 @@ async function main() {
     }
     const longest = rounds.map((r) => r.longest);
     const mid = [...rounds].sort((a, b) => a.longest - b.longest)[Math.floor((rounds.length - 1) / 2)];
-    const totals = rounds.map((r) => r.total).sort((a, b) => a - b);
     console.log(`${route}  (${opt.width} px, CPU ${opt.throttle}x, ${opt.rounds} rounds)`);
-    console.log(`  longest hold: ${mid.longest} ms   total held: ${totals[Math.floor((totals.length - 1) / 2)]} ms   (longest per round: ${longest.join(', ')})`);
+    console.log(`  longest hold: ${mid.longest} ms   total held: ${mid.total} ms   (longest per round: ${longest.join(', ')})`);
     if (mid.chain) console.log(`  the longest was in: ${mid.chain}`);
     if (mid.top.length) console.log(`  most time in: ${mid.top.map(([k, ms]) => `${k} ${ms} ms`).join('; ')}`);
     console.log(`  box load: ${load.toFixed(1)} on ${cores} cores`);

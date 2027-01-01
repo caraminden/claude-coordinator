@@ -28,4 +28,4 @@ no port, no dependency).
 
 Every other dev server and browser debugging port follows the ports rule in `citadel:contraption-ui` ("Ports for dev
 servers and browsers"), picking from 1024-32767; `freePort()` does it for a script.
-- A page that feels slow or freezes: `node tools/page-holds.ts '#/p/2' [--throttle 4]` on a copy seeded with `citadel-dev-copy seed year` (`tools/dev-seeds-year.ts`) gives its longest hold, total held and what held it. Not a CI gate.
+- A page that feels slow or freezes: after `citadel-dev-copy start --data empty && citadel-dev-copy seed year` (`tools/dev-seeds-year.ts`), `node tools/page-holds.ts '#/p/1' [--throttle 4]` (or another route the seed prints) gives its longest hold, total held and what held it. Not a CI gate.

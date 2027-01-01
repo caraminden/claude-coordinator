@@ -85,7 +85,7 @@ export function machinesPage(main = {}) {
           h('li', {}, h('strong', {}, 'For me is yours alone.'), ' Minion turns there run only your own turns, on your own Claude sign-in on that PC. For my schemes lends the rest to the schemes ticked on each role.'),
           h('li', {}, h('strong', {}, 'One MCP server per machine.'), ' Connect another computer for a second one.'),
           h('li', {}, h('strong', {}, 'How minions see it.'), ' Its tools as ', h('code', {}, 'mcp__<name>__…'), ', its ticked folders as ', h('code', {}, 'mcp__<name>-ws__…'), ': git sync and the tasks its owner lists, nothing else.'),
-          h('li', {}, h('strong', {}, 'When a minion gets it.'), ' At the start of its turn, only the machines named for it that are online: their tools and their notes. It can ask for others lent to its scheme.'),
+          h('li', {}, h('strong', {}, 'When a minion gets it.'), ' When its turn starts, a minion gets the tools and notes of each online machine turned on for it in the Tools menu beside Send. It can ask its Taskmaster for others lent to its scheme.'),
           h('li', {}, h('strong', {}, 'Commands live on that computer.'), ' Commands and tasks are kept in ', h('code', {}, 'machine-agent.json'), ' there, beside the agent.'),
         ),
       ),

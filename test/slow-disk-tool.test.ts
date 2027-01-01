@@ -83,6 +83,14 @@ test('the switch file turns the delays on, and a library already loaded stays lo
   assert.match(r.preload, /\.so:libc\.so\.6$/);
 });
 
+test('the log holds this run only, and one that cannot be written is refused', () => {
+  const log = join(dir, 'reused');
+  writeFileSync(log, 'an earlier run\n');
+  execFileSync(tool, ['--sync', '1', '--log', log, slow, '--', 'true'], { env: { ...process.env, TMPDIR: dir } });
+  assert.equal(readFileSync(log, 'utf8'), '');
+  assert.equal(spawnSync(tool, ['--sync', '1', '--log', join(dir, 'no', 'log'), slow, '--', 'true'], { env: { ...process.env, TMPDIR: dir } }).status, 2);
+});
+
 test('a call with nothing to slow or no command is refused', () => {
   for (const args of [
     [slow, '--', 'true'],

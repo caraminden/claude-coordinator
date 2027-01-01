@@ -10,8 +10,8 @@ Runs command (and what it starts) with calls on files under DIR made slow. Nothi
   --read MS      each read (read, pread, readv, preadv) takes MS longer
   --sync MS      each fsync and fdatasync takes MS longer
   --rename MS    each rename into or out of DIR takes MS longer
-  --warm S       only a cold read is slow: a 4 KB page read in the last S seconds is free (default 0: every read)
-  --log FILE     one line per delayed call: epoch ms, pid, thread ("main" when it is the main one), call, ms taken, path. No file: nothing was delayed
+  --warm S       only a cold read is slow: a 4 KB page the same process read in the last S seconds is free (default 0)
+  --log FILE     emptied at the start, then one line per delayed call: epoch ms, pid, thread ("main" when it is the main one), call, ms taken, path. No file: nothing was delayed
   --switch FILE  delay only while FILE exists: let a server boot at full speed, then `touch FILE`
 At least one of --read, --sync and --rename. Delay one kind at a time, and compare with the delay off.
 Not slowed: statically linked programs (they ignore this kind of library), setuid programs, mmap reads,
@@ -196,9 +196,14 @@ int renameat2(int x, const char *a, int y, const char *b, unsigned f) {
 EOF
 }
 
-# Built once per version of the source, into this turn's temp folder.
-out=${TMPDIR:-/tmp}/citadel-slow-disk
-mkdir -p "$out"
+# This run's lines only, and a log that can't be written is refused: no lines must mean nothing was delayed.
+[ -z "$log" ] || : >"$log" || die "cannot write the log $log"
+
+# Built once per version of the source, into this turn's temp folder. With no TMPDIR that is the shared /tmp, so the
+# folder is this user's own or nothing in it is loaded.
+out=${TMPDIR:-/tmp}/citadel-slow-disk-$(id -u)
+mkdir -p -m 700 "$out"
+[ -O "$out" ] && [ ! -L "$out" ] || die "$out is not your own folder"
 lib=$out/$(source_c | sha256sum | cut -c1-16).so
 if [ ! -f "$lib" ]; then
   part=$(mktemp "$out/build.XXXXXX")

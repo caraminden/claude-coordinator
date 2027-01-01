@@ -3,6 +3,7 @@
 // it in the scheme list, and the catch-up card a resume leaves in the Taskmaster's chat. The server's half: src/scheme-pause.ts.
 import { api, h, icon, me, pacificDate, pacificIso, pacificStamp, view } from './base.js';
 import { redrawHidden, refreshSchemes } from './hidden.js';
+import { savingScheme } from './inbox.js';
 import { emptyCard, hueRow, showFirst, statTiles, toneChip } from './look.js';
 import { settingsTabs, settingsTitle } from './settings.js';
 import { threadRefs } from './core.js';
@@ -41,13 +42,14 @@ export function setPaused(p, on, until, { stay = false } = {}) {
     if (row) row.paused = to;
     redrawHidden();
   };
-  optimistic({
+  const saving = optimistic({
     sets: `scheme-paused:${p.id}`,
     apply: () => show(on ? { at: before?.at ?? Date.now(), by: before?.by ?? me ?? '', ...(until ? { until: endOf(until) } : {}) } : null),
     send: () => api(`api/projects/${p.id}/pause`, { method: 'PUT', body: { paused: on, until } }),
     undo: () => show(before),
     label: before && on ? `change when ${p.name}'s pause ends` : `${on ? 'pause' : 'resume'} ${p.name}`,
-  }).then(
+  });
+  savingScheme(p.id, saving).then(
     (/** @type {{ event: number | null }} */ { event }) => {
       refreshSchemes();
       if (event && !stay) location.hash = `#/p/${p.id}?e=${event}`;

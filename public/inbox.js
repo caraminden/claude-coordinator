@@ -168,6 +168,20 @@ function refreshSoon() {
   inbox.timer = setTimeout(refreshInbox, 300);
 }
 
+/** Schemes with a hide or a pause on its way to the server, and how many. @type {Map<number, number>} */
+const schemeSaves = new Map();
+/** @template T @param {number} id @param {Promise<T>} saving @returns {Promise<T>} */
+export function savingScheme(id, saving) {
+  schemeSaves.set(id, (schemeSaves.get(id) ?? 0) + 1);
+  return saving.finally(() => schemeSaves.set(id, (schemeSaves.get(id) ?? 1) - 1));
+}
+/** A fetched list may predate a hide or a pause still saving: that scheme keeps what the page shows, or its Undo finds nothing to undo (#3242). @param {SchemeListed[]} projects */
+export const withSaves = (projects) =>
+  projects.map((p) => {
+    const shown = schemeSaves.get(p.id) && view?.projects?.find((x) => x.id === p.id);
+    return shown ? { ...p, hidden: shown.hidden, paused: shown.paused } : p;
+  });
+
 let countsOwed = false; // other schemes' news a hidden tab put off (countsSoon)
 
 /** Fetch every scheme's count again and redraw their pills; the open scheme's pill stays the badge's own. */
@@ -176,7 +190,7 @@ export function refreshSchemeCounts() {
   return api('api/projects')
     .then(
       (projects) => {
-        if (view?.kind === 'project') view.projects = projects;
+        if (view?.kind === 'project') view.projects = withSaves(projects);
         for (const p of projects) {
           for (const el of document.querySelectorAll(`[data-scheme-inbox="${p.id}"]`)) el.replaceWith(schemeCount(p));
           // A favicon a merge added or changed since the page drew it.

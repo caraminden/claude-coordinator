@@ -80,6 +80,7 @@ test('undoing a resume puts the pause and its end date back', { skip }, async ()
   await srv.call(`/api/projects/${citadel}/pause`, { paused: true, until: '2099-01-02' }, 'PUT');
   const was = (await scheme(citadel)).paused.until;
   const page = await chat();
+  await page.eval(`{ const at = ${was} - 3_600_000; Date.now = () => at; }`); // its last hour: an end is kept right up to it
   await rightClick(page, '#schemes-shelf .scheme-row:has([data-project-name="2"]) a');
   await pick(page, 'Resume for everyone');
   await until('the resume', async () => !(await scheme(citadel)).paused);
@@ -120,8 +121,30 @@ test("a point sent to another chat keeps your place and both chats' unsent text"
   assert.equal(await page.eval(`JSON.parse(localStorage.getItem("cc-draft:${citadelTm}"))`), 'their draft');
 });
 
+test('a point that could not be sent waits, picture and words, in the next box for that chat', { skip }, async () => {
+  const page = await chat();
+  await page.send('Network.enable');
+  await page.send('Network.setBlockedURLs', { urls: ['*/messages'] });
+  await rightClick(page, '#log .msg.user');
+  await pick(page, "…for Citadel's Taskmaster");
+  await waitFor(page, 'the crop', '!!document.querySelector(".point-dialog .attachments img")');
+  await page.eval('(() => { const t = document.querySelector(".point-dialog textarea"); t.value = "do not lose me"; t.dispatchEvent(new Event("input", { bubbles: true })); t.form.requestSubmit(); })()');
+  const button = (label: string) => `[...document.querySelectorAll(".cui-toast-action")].find((b) => b.textContent === ${JSON.stringify(label)})`;
+  await waitFor(page, 'the failure', `!!${button('Retry')}`);
+  await waitFor(page, 'the last word', `!!${button('Open it again')}`); // once Retry has had its 8 s
+  await page.eval(`${button('Open it again')}.click()`);
+  await waitFor(page, 'the box again', '!!document.querySelector(".point-dialog .point-chip") && !!document.querySelector(".point-dialog .attachments img")');
+  assert.equal(await page.eval('document.querySelector(".point-dialog textarea").value'), 'do not lose me');
+});
+
+test('a row keeps its Open from a page a switch would stay on, wherever on the row the click lands', { skip }, async () => {
+  const page = await open(`#/p/${other}/settings`, '!!document.querySelector("#schemes-shelf .scheme-row")');
+  await rightClick(page, '#schemes-shelf [data-project-name="2"]');
+  assert.ok((await labels(page)).includes('Open Citadel'));
+});
+
 test('choices that are the same chat show once', { skip }, async () => {
-  const page = await open(`#/p/${citadel}`, '!!document.querySelector(".composer textarea") && !!document.querySelector("#schemes-shelf .scheme-row")');
+  const page = await open(`#/p/${citadel}`, '!!document.querySelector(".composer textarea") && !!document.querySelector("#log .msg.user") && !!document.querySelector("#schemes-shelf .scheme-row")');
   await rightClick(page, '[data-part="scheme-name"]');
   assert.deepEqual((await labels(page)).slice(0, 2), ['Point at this · Taskmaster', 'Point and draw…']);
 });

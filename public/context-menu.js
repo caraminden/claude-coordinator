@@ -91,7 +91,7 @@ const pointItems = (el, label = 'Point at this') => {
  * @param {Element} target
  */
 function schemeOf(target) {
-  const el = target.closest('.scheme-row, .home-scheme, .scheme-crumb, .scheme-tag[data-scheme], [data-project-name], [data-scheme-icon]');
+  const el = target.closest('.scheme-row, .home-scheme') ?? target.closest('.scheme-crumb, .scheme-tag[data-scheme], [data-project-name], [data-scheme-icon]');
   if (!el) return null;
   /** @param {string} at */
   const read = (at) => el.getAttribute(at) ?? el.querySelector(`[${at}]`)?.getAttribute(at);
@@ -116,7 +116,7 @@ function schemeMenu(el, p) {
   };
   const pause = () => {
     const was = pausedScheme(p.id);
-    const end = was?.until && was.until > Date.now() + 86_400_000 ? pacificIso(was.until) : undefined;
+    const end = was?.until && was.until > Date.now() ? pacificIso(was.until) : undefined;
     setPaused(p, !was);
     toast(was ? `${p.name} resumed for everyone` : `${p.name} paused for everyone`, { undo: { run: () => setPaused(p, !!was, end, { stay: true }), live: () => !!pausedScheme(p.id) === !was } });
   };

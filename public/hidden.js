@@ -6,7 +6,7 @@ import { homeFixCount } from './machine-problems.js';
 import { account, api, h, me, schemeIcon, view } from './base.js';
 import { gloss } from './help-words.js';
 import { schemeSwitchHash } from './scheme-switch.js';
-import { refreshInbox, schemeCount } from './inbox.js';
+import { refreshInbox, savingScheme, schemeCount, withSaves } from './inbox.js';
 import { refreshHomeSoon, rememberHomeLine } from './home.js';
 import { openNewScheme } from './sidebar.js';
 import { optimistic } from './ui/optimistic.js';
@@ -47,13 +47,14 @@ export function setHidden(p, hidden) {
     for (const x of new Set([p, view?.projects?.find((q) => q.id === p.id)])) if (x) x.hidden = on;
     redrawHidden();
   };
-  optimistic({
+  const saving = optimistic({
     sets: `hidden:${p.id}`,
     apply: () => show(hidden),
     send: () => api(`api/projects/${p.id}/hidden`, { method: 'PUT', body: { hidden } }),
     undo: () => !!p.hidden === hidden && show(!hidden), // unless something else changed it since
     label: `${hidden ? 'hide' : 'unhide'} ${p.name}`,
-  }).then(
+  });
+  savingScheme(p.id, saving).then(
     () => refreshSchemes(),
     () => {},
   ); // a failure already said so in its toast
@@ -84,7 +85,7 @@ export async function refreshSchemes() {
   }
   retries = 0;
   // A drop still saving: the list keeps it, though this answer may predate it.
-  /** @type {View} */ (view).projects = dragged ? inOrder(projects, (p) => p.id, dragged) : projects;
+  /** @type {View} */ (view).projects = withSaves(dragged ? inOrder(projects, (p) => p.id, dragged) : projects);
   redrawHidden();
 }
 

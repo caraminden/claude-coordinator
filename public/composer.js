@@ -102,7 +102,7 @@ function arrived(chatId) {
 const noConnection = (err) => err instanceof TypeError || [502, 503, 504].includes(/** @type {{ status?: number } | null} */ (err)?.status ?? 0);
 
 /** A message with no answer in this long shows as not sent; one stuck holds the chat's later ones too. */
-const SEND_MS = 20_000;
+export const SEND_MS = 20_000;
 
 /** Until the device says it's back online, or `ms` pass (it can't always tell). */
 /** @param {number} ms */

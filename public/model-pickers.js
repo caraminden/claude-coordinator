@@ -183,7 +183,7 @@ export function modelItems(t) {
   const other = t.model && !models.some(([id]) => id === t.model) ? [[t.model, modelName(t.model)]] : [];
   return [
     { label: `Model: ${t.model ? modelName(t.model) : 'default'}`, icon: '◆', items: [choice('model', null, def(!t.model && t.last_model ? modelName(t.last_model) : null)), ...[...other, ...models].map(([id, name]) => choice('model', id, name))] },
-    { label: `Effort: ${t.effort ?? 'default'}`, icon: '◔', items: [choice('effort', null, def(t.default_effort)), ...EFFORTS.map((e) => choice('effort', e, e))] },
+    { label: `Effort: ${t.effort ?? 'default'}`, icon: '⚡', items: [choice('effort', null, def(t.default_effort)), ...EFFORTS.map((e) => choice('effort', e, e))] },
   ];
 }
 

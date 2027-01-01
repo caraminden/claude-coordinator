@@ -1,0 +1,232 @@
+// The right-click menus of the things on Citadel's pages (#3242; Cara, 2027-01-01: "they should be a lot more useful …
+// Whatever else we can think of that would be useful"): minions, schedules, computers, files, CI runs and apps. Each test
+// picks an item and reads what the server kept. Headless Chromium, real server, in a scheme other than Citadel.
+import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { after, afterEach, before, test } from 'node:test';
+import { Store } from '../src/db.ts';
+import { chromium, launch, waitFor, type Browser, type Page } from './browser.ts';
+import { bootServer, until, type Booted } from './helpers.ts';
+
+const bin = chromium();
+const skip = !bin && 'no headless Chromium in ~/.cache/ms-playwright';
+
+let srv: Booted;
+let browser: Browser;
+let scheme = 0;
+let minion: { id: number; number: number };
+let schedule: { id: number };
+
+const ticket = async (id = minion.id) => (await srv.call(`/api/tickets/${id}`)).data.ticket;
+async function start(title: string) {
+  const t = (await srv.call(`/api/projects/${scheme}/tickets`, { title, message: 'hi' })).data;
+  await until('its turn to end', async () => (await ticket(t.id)).status !== 'running');
+  return t as { id: number; number: number };
+}
+
+before(async () => {
+  srv = await bootServer();
+  scheme = (await srv.call('/api/projects', { name: 'Mandate' })).data.id;
+  await srv.call(`/api/projects/${scheme}`); // a first open makes its Taskmaster
+  minion = await start('Tidy the ledger');
+  schedule = (await srv.call(`/api/projects/${scheme}/schedules`, { name: 'Clip triage', cron: '0 3 * * *', brief: 'Look at the flags.' })).data;
+  const shared = join(srv.root, 'data', 'projects', String(scheme), 'shared', 'project');
+  mkdirSync(shared, { recursive: true });
+  writeFileSync(join(shared, 'plan.md'), '# The plan\n');
+  const store = new Store(join(srv.root, 'data', 'coordinator.db'));
+  const owner = (await srv.call('/api/me')).data;
+  const pc = store.createMachine('den-pc', 'x', owner.name, owner.id);
+  store.writeMachineRoles(pc.id, (roles) => roles.map((r) => (r.role === 'ci' ? { ...r, on: true } : r)));
+  store.db.close();
+  if (!skip) browser = await launch(bin!);
+});
+
+after(async () => {
+  await browser?.close();
+  await srv?.stop();
+});
+
+// Each page holds a live stream open, and Chromium allows six connections to a host: a sixth page's requests would wait.
+const pages: Page[] = [];
+afterEach(async () => {
+  for (const p of pages.splice(0)) await p.send('Page.navigate', { url: 'about:blank' });
+});
+
+async function open(hash: string, selector: string) {
+  const page = await browser.page('data:text/html,<script>window.ready=true</script>', { width: 1280, height: 900 });
+  pages.push(page);
+  const [name, value] = srv.cookie.split('=');
+  await page.send('Network.setCookie', { name, value, url: srv.base });
+  await page.send('Page.navigate', { url: `${srv.base}/${hash}` });
+  await waitFor(page, selector, `!!document.querySelector(${JSON.stringify(selector)})`);
+  return page;
+}
+const rowOf = (id: number) => `a.thread-row[data-id="${id}"]`;
+const home = (id = minion.id) => open(`#/p/${scheme}`, rowOf(id));
+
+const KEYS = { ArrowLeft: 37, ArrowRight: 39, Escape: 27 };
+async function press(page: Page, key: keyof typeof KEYS) {
+  for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: KEYS[key] });
+}
+async function rightClick(page: Page, selector: string) {
+  const { x, y } = await page.centre(selector);
+  for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x, y, button: 'right', clickCount: 1 });
+  await waitFor(page, 'the menu', '!!document.querySelector(".cui-menu")');
+}
+const labels = (page: Page) => page.eval<string[]>('[...document.querySelectorAll(".cui-menu .cui-menu-label")].map((b) => b.textContent)');
+const kind = (page: Page) => page.eval<string>('document.querySelector(".cui-menu .cui-menu-kind").textContent');
+const pick = (page: Page, label: string) => page.eval(`[...document.querySelectorAll(".cui-menu .cui-menu-item")].find((b) => b.querySelector(".cui-menu-label").textContent.startsWith(${JSON.stringify(label)})).click()`);
+const has = async (page: Page, ...want: string[]) => {
+  const got = await labels(page);
+  for (const l of want) assert.ok(got.includes(l), `${l} in ${got.join(' | ')}`);
+};
+
+test('a minion row pins, sleeps, wakes, goes Urgent and is assigned from its menu', { skip }, async () => {
+  await srv.call(`/api/tickets/${minion.id}/properties`, { properties: { assigned: null } }, 'PUT'); // it starts as its asker's
+  const page = await home();
+  const row = rowOf(minion.id);
+  const steps: [string, () => Promise<unknown>][] = [
+    ['Pin to the top of my list', async () => (await srv.call(`/api/projects/${scheme}`)).data.pins?.includes(minion.id)],
+    ['Unpin', async () => !(await srv.call(`/api/projects/${scheme}`)).data.pins?.includes(minion.id)],
+    ['Assign to me', async () => (await ticket()).properties?.assigned],
+    ['Mark Urgent', async () => (await ticket()).urgent],
+    ['Take off Urgent', async () => !(await ticket()).urgent],
+    ['Put to sleep', async () => (await ticket()).asleep],
+    ['Wake', async () => !(await ticket()).asleep],
+  ];
+  for (const [label, saved] of steps) {
+    await rightClick(page, row);
+    await pick(page, label);
+    await until(`${label} to be saved`, async () => !!(await saved()));
+  }
+  await rightClick(page, row);
+  assert.ok(!(await labels(page)).includes('Assign to me'), 'already yours');
+});
+
+test('More… opens in place, goes back, and renames and sets the model and effort', { skip }, async () => {
+  const page = await home();
+  const row = rowOf(minion.id);
+  await rightClick(page, row);
+  await pick(page, 'More…');
+  await has(page, 'Open in a new tab', `Copy “#${minion.number}”`, 'Rename…');
+  assert.ok(!(await labels(page)).includes('Put to sleep'), 'the first rows are out of the way');
+  await press(page, 'ArrowLeft');
+  await has(page, 'Put to sleep', 'More…');
+  assert.equal(await page.eval('document.activeElement.querySelector(".cui-menu-label")?.textContent'), 'More…', 'back on the row it opened from');
+  await press(page, 'ArrowRight');
+  await pick(page, 'Effort');
+  await pick(page, 'high');
+  await until('the effort to be saved', async () => (await ticket()).effort === 'high');
+  await rightClick(page, row);
+  await pick(page, 'More…');
+  await pick(page, 'Effort: high');
+  assert.equal(await page.eval('document.querySelector(".cui-menu [aria-checked=true] .cui-menu-label").textContent'), 'high');
+  await press(page, 'Escape');
+  assert.equal(await page.eval('document.querySelector(".cui-menu")'), null, 'Escape closes it from any depth');
+
+  await rightClick(page, row);
+  await pick(page, 'More…');
+  await pick(page, 'Rename…');
+  await waitFor(page, 'the box', '!!document.querySelector(".rename-minion input")');
+  await page.eval('{ const b = document.querySelector(".rename-minion input"); b.value = "Balance the ledger"; b.form.requestSubmit(); }');
+  await waitFor(page, 'the new name on the row', `document.querySelector(${JSON.stringify(row)}).textContent.includes("Balance the ledger")`);
+  await until('the name to be saved', async () => (await ticket()).title === 'Balance the ledger');
+});
+
+test('a minion with news is marked read, dismissed after a question, and reopened', { skip }, async () => {
+  const t = await start('Count the coins');
+  const page = await home(t.id);
+  const row = rowOf(t.id);
+  await waitFor(page, 'an unread row', `document.querySelector(${JSON.stringify(row)}).matches(".unread")`);
+  await rightClick(page, row);
+  await pick(page, 'Mark read');
+  await waitFor(page, 'a read row', `!document.querySelector(${JSON.stringify(row)}).matches(".unread")`);
+  const again = await home(t.id);
+  await waitFor(again, 'still read on a new page', `!document.querySelector(${JSON.stringify(row)}).matches(".unread")`);
+
+  await page.eval('window.confirm = () => false');
+  await rightClick(page, row);
+  await pick(page, 'Dismiss minion');
+  assert.notEqual((await ticket(t.id)).status, 'closed', 'a No keeps it');
+  await page.eval('window.confirm = () => true');
+  await rightClick(page, row);
+  await pick(page, 'Dismiss minion');
+  await until('it to be dismissed', async () => (await ticket(t.id)).status === 'closed');
+
+  const chat = await open(`#/p/${scheme}/t/${t.number}`, '#ticket-head h2');
+  await waitFor(chat, 'its name', 'document.querySelector("#ticket-head h2").textContent.includes("Count the coins")');
+  await rightClick(chat, '#ticket-head h2');
+  await has(chat, 'Reopen');
+  await pick(chat, 'Reopen');
+  await until('it to be open again', async () => (await ticket(t.id)).status !== 'closed');
+});
+
+test('a schedule pauses and resumes from its row', { skip }, async () => {
+  const row = `a.schedule-item[href$="/${schedule.id}"]`;
+  const page = await open(`#/p/${scheme}/schedules`, row);
+  const saved = async () => (await srv.call(`/api/projects/${scheme}/schedules`)).data.schedules.find((s: { id: number }) => s.id === schedule.id).paused;
+  await rightClick(page, row);
+  assert.equal(await kind(page), 'Schedule');
+  await pick(page, 'Pause');
+  await until('the pause', async () => !!(await saved()));
+  await until('the row to say so', async () => {
+    await rightClick(page, row);
+    return (await labels(page)).includes('Resume');
+  });
+  await pick(page, 'Resume');
+  await until('the resume', async () => !(await saved()));
+});
+
+test('a computer pauses for a time picked in its menu, and resumes', { skip }, async () => {
+  const page = await open(`#/p/${scheme}/machines`, '.mrow-head');
+  const paused = async () => (await srv.call('/api/machines')).data.find((m: { name: string }) => m.name === 'den-pc').paused?.length;
+  await rightClick(page, '.mrow-head');
+  assert.equal(await kind(page), 'Computer');
+  await pick(page, 'Pause…');
+  await has(page, '1 hour');
+  await pick(page, '1 hour');
+  await until('the pause', async () => !!(await paused()));
+  await until('the menu to offer Resume', async () => {
+    await rightClick(page, '.mrow-head');
+    return (await labels(page)).includes('Resume');
+  });
+  await pick(page, 'Resume');
+  await until('the resume', async () => !(await paused()));
+});
+
+test('a file is pinned from its row in Files', { skip }, async () => {
+  const page = await open(`#/p/${scheme}/shared`, 'a.artifact-item.files-row');
+  const pins = async () => (await srv.call(`/api/projects/${scheme}/shared?pinned`)).data.length;
+  await rightClick(page, 'a.artifact-item.files-row');
+  assert.equal(await kind(page), 'File');
+  await has(page, 'Open', 'Download', 'Copy link');
+  await pick(page, 'Pin');
+  await until('the pin', async () => (await pins()) === 1);
+  await until('the menu to offer Unpin', async () => {
+    await rightClick(page, 'a.artifact-item.files-row');
+    return (await labels(page)).some((l) => l.startsWith('Unpin'));
+  });
+  await pick(page, 'Unpin');
+  await until('no pins', async () => (await pins()) === 0);
+});
+
+// A test server has no CI and no apps, so these two rows are drawn by hand as ci.js and rail.js draw them.
+test('a CI run opens its minion, and an app on the rail has its own menu', { skip }, async () => {
+  const page = await home();
+  await page.eval(`{
+    const box = document.createElement('div');
+    box.style.cssText = 'position:fixed;top:300px;left:600px;z-index:5;background:white';
+    box.innerHTML = '<div class="ci-run"><span class="ci-run-word">failure</span> <a href="https://github.com/x/y/actions/runs/1">tests</a> <a class="ci-run-who" href="#/p/${scheme}/t/${minion.number}">#${minion.number} Tidy</a></div><nav class="citadel-rail" style="position:static"><a id="an-app" data-app="mandate" href="/apps/mandate/"><span class="label" style="display:inline">Mandate</span></a></nav>';
+    document.body.append(box);
+  }`);
+  await rightClick(page, '#an-app');
+  assert.equal(await kind(page), 'App');
+  await has(page, 'Open Mandate', 'Open in a new tab', 'Copy link');
+  await press(page, 'Escape');
+  await rightClick(page, '.ci-run-word');
+  assert.equal(await kind(page), 'CI run');
+  await has(page, 'Open on GitHub', 'Copy link');
+  await pick(page, `Open #${minion.number}`);
+  await waitFor(page, 'its chat', `location.hash === "#/p/${scheme}/t/${minion.number}"`);
+});

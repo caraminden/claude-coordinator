@@ -40,10 +40,11 @@ check the Check claims lens runs on the real data when the check only reads.
    `CLAUDE.md`. The risk is the highest table row the change itself matches (what it touches
    and does); what you found in it doesn't move the label, since findings get fixed before it
    ships. Set Door and Blast radius as §4 describes.
-4. When the brief names the sentence file, read it against the diff. Each part (the sentence, the
-   page, the steps) is true, plain and in Citadel's words
-   (`<kit>/skills/citadel-words/SKILL.md`), and the sentence is `nothing` only when no person would
-   notice the change. A wrong one is a `Should fix`, cited by the file's path.
+4. When the brief names the sentence file, read it against the whole change, on a re-read too.
+   Each part (the sentence, the page, the steps) is true, plain and in Citadel's words
+   (`<kit>/skills/citadel-words/SKILL.md`), nothing a person would see is left out, and the
+   sentence is `nothing` only when no person would notice the change. A wrong one is a
+   `Should fix`, cited by the file's path.
 
 ## What you hand back (at most 25 lines)
 

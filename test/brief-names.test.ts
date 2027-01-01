@@ -90,9 +90,22 @@ test("a brief that calls an open minion's work shipped, with nothing of it on ma
   assert.equal(await warned(part("#7 adds the latch. It hasn't shipped.")), null);
   for (const said of ['#7 has not reached main.', "#7 isn't in main yet.", '#7 is still being built.', "Nothing on main as of today. The same fix sits on #7's branch.", '#7 has it on its branch only.', 'So it waits for #7.']) assert.equal(await warned(part(said)), null, said);
   for (const said of ['#7 made land.sh wait for CI.', "#7 fixed the card that wasn't there.", '#7 added the start_after field.']) assert.equal(await warned(part(said)), '#7', said);
-  for (const said of ["#7 isn't on `main` yet.", 'Give it `start_after` #7.', "#7 hasn't already shipped the latch.", 'Nothing of #7 found.', 'Added by #7. It has not landed.']) assert.equal(await warned(part(said)), null, said);
+  for (const said of [
+    "#7 isn't on `main` yet.",
+    'Give it `start_after` #7.',
+    "#7 hasn't already shipped the latch.",
+    'Nothing of #7 found.',
+    'Added by #7. It has not landed.',
+    'Nothing found for #7.',
+    '#7 adds it. Still not on main.',
+    "#7 adds it. Isn't on main yet.",
+    '#7 adds it. But not on main yet.',
+    '#7 adds it. Its work has not landed.',
+  ])
+    assert.equal(await warned(part(said)), null, said);
   for (const said of ['#7 added the latch. Nothing else found.', '#7 added the route. The page is not live.']) assert.equal(await warned(part(said)), '#7', said);
   assert.equal(await warned('## Goal\nWarn when work is already shipped.\nSee #7 for the latch.'), null, 'the words in passing');
+  assert.equal(await warned('## 3. Already shipped\n#7 added it.'), '#7', 'a numbered label');
   assert.equal(await warned('**Already shipped on this:**\n\n- #7 added it.\n\nMore.'), '#7', 'a list after a bare label');
   assert.equal(await warned('Already shipped on this: nothing found.\nDone when: #7 still works.'), null, 'the next part');
   assert.equal(await warned(part('#7 added the latch.'), { after: [7] }), null, 'start_after #7');

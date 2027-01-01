@@ -148,11 +148,11 @@ export async function namesWarning(text: string, ctx: NamesContext): Promise<str
 const NEXT_LABEL = /\b(?:done[\s-]*when|leave[\s-]*alone|ruled out|read first|expected cost)\b/i;
 /** Words that say a named minion's work isn't on main, or that the new one starts after it. */
 const NOT_YET =
-  /(?:\bnot|n['’]t|\bnever)\s+(?:(?:yet|already|been|reached)\s+)*(?:(?:on|in)\s+main|main\b|shipped|landed|merged|live)\b|\b(?:not|n['’]t)\s+(?:\w+\s+)?there\s+yet\b|\bunshipped\b|\bstill\s+(?:being\s+)?(?:built|building|to ship)\b|\bnothing\b[^.]{0,40}(?:\bon main\b|#\d+\s+(?:was\s+)?found\b)|\bbranch only\b|\bonly on\b[^.]{0,30}\bbranch\b|#\d+['’]s\s+branch\b|\b(?:start[\s_-]?after|waits? (?:for|on))\s+#\d/i;
+  /(?:\bnot|n['’]t|\bnever)\s+(?:(?:yet|already|been|reached)\s+)*(?:(?:on|in)\s+main|main\b|shipped|landed|merged|live)\b|\b(?:not|n['’]t)\s+(?:\w+\s+)?there\s+yet\b|\bunshipped\b|\bstill\s+(?:being\s+)?(?:built|building|to ship)\b|\bnothing\b[^.]{0,40}(?:\bon main\b|#\d+\s+(?:was\s+)?found\b|\bfound (?:for|of) #\d)|\bbranch only\b|\bonly on\b[^.]{0,30}\bbranch\b|#\d+['’]s\s+branch\b|\b(?:start[\s_-]?after|waits? (?:for|on))\s+#\d/i;
 /** A sentence naming no minion that still speaks of the one before it: "It hasn't shipped." */
-const CARRIES = /^\W*(?:it|that|this|not|nothing|which)\b/i;
+const CARRIES = /^\W*(?:(?:but|and)\s+)?(?:it|its|that|this|not|nothing|which|still|isn['’]t|hasn['’]t|unshipped)\b/i;
 /** The label, not the words in passing: at a line's start, or "Already shipped on this" or "Already shipped:" within one. */
-const LABEL = /(?<=^\W*)already[\s-]*shipped|already[\s-]*shipped(?=\s+on\s+this|\s*:)/i;
+const LABEL = /(?<=^\W*(?:\d+[.)]\W*)?)already[\s-]*shipped|already[\s-]*shipped(?=\s+on\s+this|\s*:)/i;
 
 /** A minion's number: not a pull request's. */
 const MINION = /(?<![\w/#]|\bPRs? )#(\d+)\b/g;

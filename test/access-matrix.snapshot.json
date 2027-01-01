@@ -3959,6 +3959,16 @@
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
+ "POST /api/schedules/:s/run-now": {
+  "anon": "401 Not logged in",
+  "person": "409 a run of it is already starting",
+  "member": "409 a run of it is already starting",
+  "outsider": "404 No such schedule",
+  "tmA": "403 Not available to the Taskmaster",
+  "tmB": "403 Not available to the Taskmaster",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
  "DELETE /api/secrets": {
   "anon": "401 Not logged in",
   "person": "400 A secret's name is a letter, then letters, digits or underscores (at most 64), e.g. AZURE_SPEECH_KEY",

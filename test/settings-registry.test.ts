@@ -39,7 +39,7 @@ const POSTS = new Set(
   projects/:project/properties/keys projects/:project/properties/review projects/:project/properties/values projects/:project/reviews
   projects/:project/reviews/:slug/move projects/:project/reviews/:slug/restore projects/:project/reviews/audits/:template
   projects/:project/reviews/describe projects/:project/schedules projects/:project/shared/pin projects/:project/shared/uploads projects/:project/ship-lessons/take projects/:project/tickets projects/:project/tune-up projects/:project/views push/subscription releases/deploy releases/land-order
-  releases/release-key releases/rollback schedules/:schedule/run ship-lines/stop slow-moments status/investigate tickets/:ticket/answer
+  releases/release-key releases/rollback schedules/:schedule/run schedules/:schedule/run-now ship-lines/stop slow-moments status/investigate tickets/:ticket/answer
   tickets/:ticket/approve tickets/:ticket/check tickets/:ticket/comments tickets/:ticket/continue tickets/:ticket/deliver-mail tickets/:ticket/dismiss
   tickets/:ticket/fresh-session tickets/:ticket/leave tickets/:ticket/messages tickets/:ticket/preview tickets/:ticket/requests/:id/:action
   tickets/:ticket/secret tickets/:ticket/seen tickets/:ticket/ship-card tickets/:ticket/ship-now tickets/:ticket/side tickets/:ticket/sleep tickets/:ticket/spend-mute

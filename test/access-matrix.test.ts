@@ -131,8 +131,8 @@ const PATHS: Record<string, string[]> = {
   'GET /api/contraptions/sessions': ['/api/contraptions/sessions?person=1'],
   'DELETE /api/contraptions/sessions/:session': ['/api/contraptions/sessions/acolyte?person=1'],
 };
-// Routes that delete their row get a new schedule or machine per call.
-const FRESH: Record<string, Probe['fresh']> = { 'DELETE /api/schedules/:schedule': 'schedule', 'DELETE /api/machines/:machine': 'machine' };
+// Routes that delete their row, or start the one run it may have, get a new schedule or machine per call.
+const FRESH: Record<string, Probe['fresh']> = { 'DELETE /api/schedules/:schedule': 'schedule', 'POST /api/schedules/:schedule/run-now': 'schedule', 'DELETE /api/machines/:machine': 'machine' };
 // Routes whose success starts a real container: only their refusals are probed (test/claude-link.test.ts
 // and test/codex-link.test.ts cover the rest).
 const NOT_AS_PERSON = new Set(['POST /api/me/claude', 'POST /api/me/codex', 'POST /api/me/gemini']);

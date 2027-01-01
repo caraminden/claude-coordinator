@@ -11,6 +11,7 @@ import { Store } from '../src/db.ts';
 import { MemoryIndexer } from '../src/memory.ts';
 import { DEPLOY_FAILURE } from '../src/routes/ticket-calls.ts';
 import { ScheduledRuns } from '../src/schedules.ts';
+import { busyNow } from '../src/settled.ts';
 import { PR_TTL_MS, ShipStatus } from '../src/ship-status.ts';
 import { projectSharedDir } from '../src/workspace.ts';
 
@@ -505,6 +506,15 @@ function ships() {
   });
   return { ...s, t, ship, lookups, worktrees, rows, set: (b: BranchStatus) => (next = b) };
 }
+
+test('a branch check counts as busy until it ends, so a test server is not stopped with its gh still running (#3248)', async () => {
+  const { t, ship } = ships();
+  const checks = () => busyNow().filter((b) => b.includes('branch check'));
+  const check = ship.branch(t.id);
+  assert.deepEqual(checks(), ['1 branch checks']);
+  await check;
+  assert.deepEqual(checks(), []);
+});
 
 test('ship status re-sends a minion only when its line changes, and looks up the PR at most once a minute', async () => {
   const { t, ship, lookups, rows, sent, set } = ships();

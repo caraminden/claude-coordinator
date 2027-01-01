@@ -6,6 +6,7 @@ import type { Store } from './db.ts';
 import type { Runner } from './runner.ts';
 import { DEPLOY_FAILURE } from './routes/ticket-calls.ts';
 import { SCAN_DELAY_MS, ScanTimers, TOOL_GAP_MS } from './artifact-scan.ts';
+import { track } from './settled.ts';
 
 // gh calls go over the network, so a ticket's PR is looked up at most this often; git is checked every time.
 export const PR_TTL_MS = 60_000;
@@ -52,7 +53,8 @@ export class ShipStatus {
     if (!ticket?.branch || !project?.repo_dir) return null;
     const cached = this.cache.get(ticketId);
     const prFresh = cached && Date.now() - cached.prAt < maxPrAge;
-    const status = await (this.d.status ?? branchStatus)(project.repo_dir, ticket.branch, ticket.created_at, !prFresh, { head: this.d.liveHead(), checkoutDir: this.d.checkoutDir }, ticket.build, ticket.cwd);
+    // Its git and gh would outlive a test server stopped meanwhile (src/settled.ts).
+    const status = await track('branch checks', (this.d.status ?? branchStatus)(project.repo_dir, ticket.branch, ticket.created_at, !prFresh, { head: this.d.liveHead(), checkoutDir: this.d.checkoutDir }, ticket.build, ticket.cwd));
     if (status && prFresh) status.pr = cached.status?.pr ?? null;
     const json = JSON.stringify(status);
     this.cache.set(ticketId, { status, prAt: prFresh ? cached.prAt : Date.now(), json });

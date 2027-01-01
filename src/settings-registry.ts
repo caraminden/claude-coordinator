@@ -413,6 +413,7 @@ export const NOT_ASKED: Record<string, string> = {
   msg_cold_min: 'nothing reads it since #1603',
   msg_hold_h: 'nothing reads it since #1603',
   'PUT /api/admin/db-warmer': 'no page shows it',
+  'PUT /api/contraptions/mine/:name/hidden': 'done on the rail itself, by right-click and Hidden apps',
   'PUT /api/workers': 'a worker registers itself through it',
 };
 

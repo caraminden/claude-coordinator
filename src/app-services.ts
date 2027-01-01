@@ -19,6 +19,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { ContraptionRow } from './db.ts';
 import type { GithubEnv } from './scheme-repo.ts';
 import { installCheck } from './pwa-check.ts';
+import { isOpenPath, staticOpen } from './apps.ts';
 import { track } from './settled.ts';
 import { listSnapshots, restoreSnapshot, snapshotsDir, takeSnapshot, type Snapshot } from './app-snapshots.ts';
 import { THP_LINE, thpProps } from './unit-thp.ts';
@@ -1184,7 +1185,15 @@ export class AppServices {
     const check = async (ms: number) => {
       if (!header) return { problems: [] as string[], icon: null, statics: [] as string[] };
       try {
-        return await installCheck(row.name, (path) => fetch(`http://127.0.0.1:${row.port}${path}`, { headers: { 'x-citadel-identity': header, accept: 'text/html' }, signal: AbortSignal.timeout(ms) }));
+        const get = (path: string, headers: Record<string, string>) => fetch(`http://127.0.0.1:${row.port}${path}`, { headers, signal: AbortSignal.timeout(ms) });
+        // With no login, as the proxy answers it (src/apps.ts): an open path never carries an identity, logged in or not,
+        // and one that isn't a static file is refused before it reaches the app.
+        const anonymous = (path: string) => {
+          const rest = path.split('?')[0].slice(`/apps/${row.name}`.length);
+          if (isOpenPath(JSON.parse(row.open_paths) as string[], rest)) return null;
+          return staticOpen({ icon: row.icon, static_paths: JSON.stringify([rest]) }, 'GET', rest) ? get(path, {}) : Promise.resolve(new Response('Not logged in', { status: 401 }));
+        };
+        return await installCheck(row.name, (path) => get(path, { 'x-citadel-identity': header, accept: 'text/html' }), anonymous);
       } catch (err) {
         return { problems: [] as string[], icon: null, statics: [] as string[], unchecked: thrown(err).message ?? String(err) };
       }

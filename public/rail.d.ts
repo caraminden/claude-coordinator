@@ -56,8 +56,8 @@ export function closeRail(): void;
 
 /**
  * Place the rail in `el` yourself (with <html data-citadel-rail="slot">): an icon column under 120px
- * wide, the switcher list from 120px. Resolves to whether there is a rail (false: nothing enabled
- * besides you, so drop the slot).
+ * wide, the switcher list from 120px. Resolves to whether there is a rail (false: no app is
+ * enabled for the person, so drop the slot).
  */
 export function mountRail(el: HTMLElement): Promise<boolean>;
 

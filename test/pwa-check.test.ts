@@ -48,6 +48,21 @@ test("an id or scope that isn't the app's own is a problem, as is a start_url ou
   assert.deepEqual(await withManifest({ ...installable, start_url: 'https://elsewhere.example/', scope: './' }), []);
 });
 
+test('a manifest link that sends no login is a problem only when the manifest fails without one', async () => {
+  const problems = (attr: string, anonymous: (path: string) => Promise<Response> | null) => installCheck('toc', app({ '/apps/toc/': page(`<link rel="manifest" href="m.json" ${attr}>`), '/apps/toc/m.json': good }), anonymous).then((r) => r.problems);
+  const refuses = async () => new Response('who are you?', { status: 401 });
+  // Chrome sends no cookies for either of these, even on the same origin.
+  for (const attr of ['', 'crossorigin', 'crossorigin="anonymous"']) {
+    const found = await problems(attr, refuses);
+    assert.equal(found.length, 1, attr);
+    assert.match(found[0], /m\.json answered 401 to a request with no login.*crossorigin="use-credentials"/);
+  }
+  assert.match((await problems('', async () => new Response('<form>sign in</form>')))[0], /isn't JSON to a request with no login/);
+  for (const attr of ['crossorigin="use-credentials"', 'crossorigin=use-credentials', "crossorigin = 'USE-CREDENTIALS'"]) assert.deepEqual(await problems(attr, refuses), [], attr);
+  assert.deepEqual(await problems('', async () => Response.json(good)), [], 'the app answers anyone');
+  assert.deepEqual(await problems('', () => null), [], 'the attribute would change nothing');
+});
+
 test('no manifest link, a page or manifest that fails, or a manifest that is not JSON, is said plainly', async () => {
   assert.match((await installProblems('toc', app({ '/apps/toc/': page('') })))[0], /no <link rel="manifest">/);
   assert.match((await installProblems('toc', app({})))[0], /\/apps\/toc\/ answered 404/);

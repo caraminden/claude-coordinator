@@ -61,6 +61,8 @@ document.getElementById('bad').onclick = async () => { all().forEach((b) => (b.d
 document.getElementById('good').onclick = () => document.getElementById('list').insertAdjacentHTML('beforeend', '<li>new</li>');
 document.getElementById('leave').onclick = () => { location.href = '/clean'; };
 </script>`,
+  // Dead buttons: one in a box to leave alone, one holding a label to leave alone, one to click.
+  '/no-click': `${STYLE}<div class="real"><button class="btn" id="send">Send</button></div> <button class="btn" id="approve"><span id="label">Approve</span></button> <button class="btn" id="dead">Pin</button>`,
   // The changed control opens a dialog: the sweep still has to find the dead button behind it.
   '/sweep-modal': `${STYLE}<button class="btn" id="open">Open</button> <button class="btn" id="dead">Pin</button>
 <dialog id="dlg"><button class="btn" id="shut" onclick="dlg.close()">Close</button></dialog>
@@ -226,6 +228,19 @@ test('sweep: false keeps --click to its one control, and shot() leaves a hover t
   } finally {
     await browser.close();
   }
+});
+
+test('--no-click keeps the sweep off a control while the others still get clicked, and counts it', { skip }, async () => {
+  const r = await measure(opts('/no-click', { widths: [1440], sweep: true, noClick: ['.real', '#label'] }));
+  const f = at(r, 1440).filter((x) => x.check === 'click-no-result');
+  // Every button there does nothing, so each one clicked is a finding.
+  assert.deepEqual(
+    f.map((x) => x.selector.match(/#\w+/)![0]),
+    ['#dead'],
+    JSON.stringify(f),
+  );
+  const { controls, clicked, skipped_no_click } = r.pages[0].sweep;
+  assert.deepEqual({ controls, clicked, skipped_no_click }, { controls: 1, clicked: 1, skipped_no_click: 2 });
 });
 
 test('the sweep lists the view before --click changes it', { skip }, async () => {

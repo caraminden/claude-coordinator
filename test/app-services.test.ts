@@ -35,7 +35,7 @@ const MANIFEST = {
   timers: { backup: { command: ['/usr/bin/node', 'deploy/backup.ts', '${DATA_DIR}'], on_calendar: '*-*-* 03:30:00' } },
   health: '/health',
 };
-const row = (name: string, port: number) => ({ id: 1, name, title: name[0].toUpperCase() + name.slice(1), port }) as ContraptionRow;
+const row = (name: string, port: number) => ({ id: 1, name, title: name[0].toUpperCase() + name.slice(1), port, open_paths: '[]' }) as ContraptionRow;
 
 test('a manifest is checked: what an app may set, and nothing Citadel sets', () => {
   const m = parseManifest(JSON.stringify(MANIFEST));
@@ -900,6 +900,40 @@ test("a deploy checks, as the person deploying, that the app installs as its own
     services.deploy(c, 'Cara');
     assert.ok(!(await done(name)).said.some((l) => /points outside/.test(l)));
     assert.ok(!seen.includes('v1.signed.header'));
+  } finally {
+    svc.close();
+  }
+});
+
+test('a deploy says so when its manifest link sends no login and the manifest needs one', async () => {
+  const name = `app${++repoN}`;
+  const r = remote(`cara/${name}`);
+  r.push({ 'citadel-app.json': appManifest([]) });
+  const home = `/apps/${name}/`;
+  let file = 'manifest.webmanifest';
+  let refuses = true;
+  const svc = createHttpServer((req, res) => {
+    if (req.url === home) return res.end(`<link rel="manifest" href="${file}">`);
+    if (refuses && !req.headers['x-citadel-identity']) return void res.writeHead(401).end('no identity');
+    res.end(req.url === home + file ? JSON.stringify({ id: home, start_url: home, scope: home, name: 'App', display: 'standalone', icons: [{ src: 'i.png', sizes: '512x512', type: 'image/png' }] }) : 'ok');
+  });
+  await tmp.serve(svc);
+  try {
+    const c = { ...row(name, (svc.address() as AddressInfo).port), icon: '/i.png', repo: `cara/${name}`, branch: null, folder: null } as ContraptionRow;
+    const todo = async (more: Partial<ContraptionRow> = {}) => {
+      services.deploy({ ...c, ...more }, 'Cara', [], () => 'v1.signed.header');
+      return (await done(name)).todo;
+    };
+    const [refused, ...rest] = await todo();
+    assert.match(refused, /manifest\.webmanifest answered 401 to a request with no login/);
+    assert.deepEqual(rest, []);
+    // On its open paths it never gets an identity, so the attribute would change nothing.
+    assert.deepEqual(await todo({ open_paths: '["/manifest.webmanifest"]' }), []);
+    refuses = false;
+    assert.deepEqual(await todo(), []);
+    // A manifest served from a route: Citadel itself asks for the login (staticOpen), though the app doesn't.
+    file = 'api/manifest';
+    assert.match((await todo())[0], /api\/manifest answered 401 to a request with no login/);
   } finally {
     svc.close();
   }

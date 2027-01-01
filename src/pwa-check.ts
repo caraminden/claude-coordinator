@@ -19,8 +19,10 @@ export async function installProblems(name: string, get: (path: string) => Promi
  * fetches a path from the contraption (as a signed-in person, since its page is behind Citadel's login).
  * `statics` is what an installer may fetch with no login (#987): the manifest the page links and every image its
  * manifest lists, as paths under /apps/<name> (staticOpen in src/apps.ts), whether or not they answered.
+ * `anonymous` fetches a path as a request with no login gets it, or is null when a login would change nothing: a
+ * browser sends one for the manifest only when its link says crossorigin="use-credentials", even on the same origin.
  */
-export async function installCheck(name: string, get: (path: string) => Promise<Response>): Promise<{ problems: string[]; icon: string | null; statics: string[]; unchecked?: string }> {
+export async function installCheck(name: string, get: (path: string) => Promise<Response>, anonymous?: (path: string) => Promise<Response> | null): Promise<{ problems: string[]; icon: string | null; statics: string[]; unchecked?: string }> {
   const statics: string[] = [];
   const found = (problems: string[], icon: string | null = null) => ({ problems, icon, statics });
   const home = `/apps/${name}/`;
@@ -32,7 +34,8 @@ export async function installCheck(name: string, get: (path: string) => Promise<
     const m = tag && /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
     return m ? (m[1] ?? m[2] ?? m[3]) : null;
   };
-  const href = hrefOf(/<link\b[^>]*\brel\s*=\s*["']?manifest\b[^>]*>/i.exec(html)?.[0]);
+  const link = /<link\b[^>]*\brel\s*=\s*["']?manifest\b[^>]*>/i.exec(html)?.[0];
+  const href = hrefOf(link);
   if (href === null) return found([`Its page has no <link rel="manifest">, so it can't be installed as its own app.`]);
   const base = new URL(home, 'https://citadel.invalid');
   // A <base href> (Theory of Crafting has one) moves what the link is relative to.
@@ -63,6 +66,14 @@ export async function installCheck(name: string, get: (path: string) => Promise<
   const scope = resolve(m.scope, murl) ?? new URL('.', start);
   const id = (typeof m.id === 'string' && resolve(m.id, start.origin)) || start;
   const problems: string[] = [];
+  const bare = /\bcrossorigin\s*=\s*["']?use-credentials\b/i.test(link!) ? null : await anonymous?.(murl.pathname + murl.search);
+  if (bare) {
+    const json = await bare.json().then(
+      () => true,
+      () => false,
+    );
+    if (!bare.ok || !json) problems.push(`Its manifest ${murl.pathname} ${bare.ok ? "isn't JSON" : `answered ${bare.status}`} to a request with no login, which is how a browser asks for it: add crossorigin="use-credentials" to its <link rel="manifest">.`);
+  }
   let railIcon: string | null = null;
   const at = (u: URL) => u.pathname + u.search;
   if (!under(id)) problems.push(`Its manifest's id resolves to ${at(id)}, not under ${home}: Chrome would take it for another app (Citadel's is "/"). Set "id": "${home}".`);

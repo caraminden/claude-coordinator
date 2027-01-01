@@ -31,6 +31,8 @@ const HELP = `node ui-measure.mjs <url> [<url>...] [options]
   --click <selector>     click it with the network slowed to 3 s and check rule 23 (once per width); it also does --sweep
   --sweep                click the visible buttons, tabs and summaries already in --scope (up to 10 per width, each on a
                          fresh load, skipping delete/remove/sign-out labels) and flag the ones that do nothing or freeze
+  --no-click <selector>  never let the sweep click a control that matches, is inside or holds a match (repeatable): one
+                         that sends, runs or approves something real. Each page's sweep.skipped_no_click counts them
   --cookie <name=value>  set a cookie for each url's host (repeatable)
   --header <Name: value> send this header with every request (repeatable)
   --ignore <check:text>  drop findings of that check whose selector contains text (repeatable);
@@ -50,8 +52,8 @@ export function seconds(flag, value) {
 }
 
 function args(argv) {
-  const o = { urls: [], widths: [1440, 390], settle: 400, cookies: [], headers: [], ignore: [], dark: false };
-  const many = { '--cookie': 'cookies', '--header': 'headers', '--ignore': 'ignore' };
+  const o = { urls: [], widths: [1440, 390], settle: 400, cookies: [], headers: [], ignore: [], noClick: [], dark: false };
+  const many = { '--no-click': 'noClick', '--cookie': 'cookies', '--header': 'headers', '--ignore': 'ignore' };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const val = () => {
@@ -642,7 +644,7 @@ function inPage(opts) {
 
 // The controls --sweep clicks: what a person presses in the part the change touched, never the one --click
 // names. Run in the page; names let a fresh load find the same control again.
-function sweepList({ scope, skip }) {
+function sweepList({ scope, skip, noClick = [] }) {
   const sel = 'button, [role=button], [role=tab], summary';
   const bad = /delete|remove|sign.?out|log.?out|discard|erase|destroy/i;
   const name = (c) =>
@@ -661,6 +663,7 @@ function sweepList({ scope, skip }) {
       if (c.disabled || c.getAttribute('aria-disabled') === 'true' || c.closest('[inert]') || !c.checkVisibility()) return false;
       if (scope && !c.closest(scope)) return false;
       if (skipEl && (skipEl === c || skipEl.contains(c))) return false;
+      if (noClick.some((s) => c.closest(s) || c.querySelector(s))) return false;
       if (bad.test(c.textContent + ' ' + (c.getAttribute('aria-label') || ''))) return false;
       const r = c.getBoundingClientRect();
       if (r.width < 2 || r.height < 2) return false;
@@ -722,8 +725,8 @@ const SWEEP_CAP = 10;
 
 // Click each existing control in scope on a fresh load of the view; a control a fresh load doesn't show the same
 // way (a list that renders after a fetch) is skipped and counted.
-async function sweep(browser, url, width, o, slug, rec, list, args) {
-  rec.sweep = { controls: list.length, clicked: 0, over_cap: Math.max(0, list.length - SWEEP_CAP), skipped_changed: 0 };
+async function sweep(browser, url, width, o, slug, rec, list, args, skippedNoClick) {
+  rec.sweep = { controls: list.length, clicked: 0, over_cap: Math.max(0, list.length - SWEEP_CAP), skipped_changed: 0, skipped_no_click: skippedNoClick };
   for (const [i, name] of list.slice(0, SWEEP_CAP).entries()) {
     const page = await openPage(browser.send, cleanUrl(url), width, guarded(o));
     try {
@@ -802,14 +805,15 @@ export async function measure(o) {
           const rec = { url, width, phone: page.phone, min_tap: page.phone ? minTap : 24, ...m };
           if (o.shots) rec.shot = await shot(page, join(o.shots, `${slug}-${width}.png`), { pointer: true });
           // The control list comes from the view as loaded: a --click may open a dialog that hides the rest.
-          const sweepArgs = JSON.stringify({ scope: o.scope, skip: o.click });
+          const sweepArgs = JSON.stringify({ scope: o.scope, skip: o.click, noClick: o.noClick });
           const sweepNames = (o.click || o.sweep) && o.sweep !== false ? await page.evaluate(`(${sweepList})(${sweepArgs}).map((x) => x.name)`) : null;
+          const skippedNoClick = sweepNames && o.noClick?.length ? (await page.evaluate(`(${sweepList})(${JSON.stringify({ scope: o.scope, skip: o.click })}).length`)) - sweepNames.length : 0;
           if (o.click) {
             rec.findings.push(...(await clickCheck(page, `document.querySelector(${JSON.stringify(o.click)})`, o.click)));
             if (o.shots) rec.shot_after_click = await shot(page, join(o.shots, `${slug}-${width}-click.png`), { network: false, pointer: true });
           }
           if (sweepNames) {
-            await sweep(browser, url, width, o, slug, rec, sweepNames, sweepArgs);
+            await sweep(browser, url, width, o, slug, rec, sweepNames, sweepArgs, skippedNoClick);
             if (rec.sweep.controls && !rec.sweep.clicked) console.error(`ui-measure: sweep clicked 0 of ${rec.sweep.controls} control(s) at ${width}: the view differs between loads`);
           }
           pages.push(rec);

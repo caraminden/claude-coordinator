@@ -16,7 +16,9 @@ the maskable one without the rounded corners, its mark inside the middle 80%).
 - **`start_url` inside the scope**, and never a scope wider than yours: `/` or `/apps/` stops every
   other app installing on that device.
 - **Link it relatively**: `<link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">`.
-  `/manifest.webmanifest` is Citadel's. Without `crossorigin` the fetch has no login and fails.
+  `/manifest.webmanifest` is Citadel's. Without `crossorigin="use-credentials"` the browser
+  asks for it with no login, which fails when your app refuses a request with no identity, or when the manifest isn't a
+  `.webmanifest` or `.json` file (Citadel refuses it then).
 - **Icons: a 192 and a 512 px PNG** with purpose `any` (a maskable 512 too, ideally), served by your app.
   An SVG alone gets no Install on Android, only "Add to home screen". Also `name` and
   `display: "standalone"`.
@@ -26,7 +28,8 @@ The app rail has an **Install <your title>** button for you, framed in Citadel o
 which picks the way this browser can install you (the browser's dialog, your page in a new tab or in
 Chrome itself, or the iOS Share hint; [rail-and-drawers.md](../rail-and-drawers.md), "Installing you"). Opened from Citadel's
 rail, your page is in a frame and Chrome only sees Citadel's page, so that button is the way in.
-Every deploy checks most of the above (Citadel's `src/pwa-check.ts`), not `crossorigin`, so check that one yourself. It fills an empty registry icon from
+Every deploy checks most of the above (Citadel's `src/pwa-check.ts`), a missing `crossorigin` only when the manifest fails
+without a login. It fills an empty registry icon from
 your manifest; what's wrong comes back as **To do** lines, and goes to your home scheme's Taskmaster
 (references/api.md, "Running and deploying").
 

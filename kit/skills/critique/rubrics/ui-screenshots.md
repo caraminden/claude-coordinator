@@ -72,7 +72,7 @@ ignored finding as a note, never a blocker.
    cover or spinner over more than the item clicked, or nothing changed at all. Seen: Theory of
    Crafting's Speculation reject froze the whole panel and shipped through review; Citadel #389 and
    #391 moved two batches of Citadel's own clicks to `optimistic()`. The script also clicks the existing
-   buttons, tabs and summaries in `--scope` (`--sweep`, up to 10 a width, each on a fresh load): one that
+   buttons, tabs and summaries in `--scope` (`--sweep`, up to 10 a width, each on a fresh load, bar any `--no-click` names): one that
    does nothing or freezes the rest is a finding too, not only the changed control. Seen: Citadel #634, Image
    cards required Send and broke selecting a card (Josh, 11-13: "You broke the ability to actually select
    the cards"); #960, mark drawing worked on one button and not another (Cara, 11-18: "ok, try again, draw
@@ -147,10 +147,11 @@ ignored finding as a note, never a blocker.
   app, and not shown fixed by this: TWIReader #36 (cut off), VoiceAnalyzer #27 (misframed), TripPresenter #23's
   card (a shot flow that timed out in 3 of 4 runs). A shot is the window's size, so a view taller than it needs
   `--before` to scroll.
-- `--sweep` and `--click` really click: run the script against a dev copy or preview, never live data. `--ignore` does
-  not stop a click (it only drops findings): keep a control that sends, runs or approves something real out with
-  `--scope`, or run only where it can do no harm (`--sweep` skips only delete, remove, sign-out, log-out, discard,
-  erase and destroy labels).
+- `--sweep` and `--click` really click: run the script against a dev copy or preview, never live data. The
+  sweep skips delete, remove, sign-out, log-out, discard, erase and destroy labels by itself; keep it off any other
+  control that sends, runs or approves something real with `--no-click <selector>` (repeatable; the output's
+  `sweep.skipped_no_click` says how many it kept off, so 0 means the selector matched none). `--ignore` does not stop a
+  click: it only drops findings.
 - What happens over time can't be seen in a still: a layout shift when a status changes (rule 13),
   motion, focus order. The script's `--click` covers the click; the rest stays with the author's own
   check (`citadel:contraption-ui`, `references/status.md`).

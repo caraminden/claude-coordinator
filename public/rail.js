@@ -15,9 +15,10 @@ import { dragReorder, inOrder, moved } from './reorder.js';
 import { optimistic } from './ui/optimistic.js';
 import { appHash, appLink, classifyLink, mountLinkHandler } from './extlinks.js';
 import { menu, mountAppMenu } from './app-menu.js';
+import { openMenu } from './ui/menu.js';
 
-/** @typedef {{ name: string; title: string; icon?: string | null; up?: boolean; url?: string; requests?: number }} MyContraption */
-/** @typedef {{ name: string | null; title: string; href: string; icon: string | null; current: boolean; down?: boolean; requests?: number }} RailItem */
+/** @typedef {{ name: string; title: string; icon?: string | null; up?: boolean; url?: string; requests?: number; scheme?: number; hidden?: boolean }} MyContraption */
+/** @typedef {{ name: string | null; title: string; href: string; icon: string | null; current: boolean; down?: boolean; requests?: number; scheme?: number; hidden?: boolean }} RailItem */
 /** @typedef {'prompt' | 'intent' | 'tab' | 'ios'} InstallMode */
 /** @typedef {Event & { prompt(): Promise<void>; userChoice: Promise<{ outcome: string }> }} InstallPromptEvent */
 /** @typedef {EventTarget & { matches: boolean }} Narrow A MediaQueryList, or in a frame an EventTarget that Citadel's state messages drive. */
@@ -94,7 +95,7 @@ export function inNativeApp(win = typeof window === 'object' ? window : null) {
  * Citadel's window (#/apps/<name>): in the page from Citadel itself, through Citadel's root from a
  * contraption's own page. None at all when nothing is enabled. One that isn't up (its service is down,
  * or its keys don't open) is a greyed tile, so the page fetches nothing from it; the rail asks again every
- * 15 s until it's back (recheckSoon).
+ * 15 s until it's back (recheckSoon). A `hidden` one (#3247) keeps its entry, drawn out of sight: it still opens by its link.
  * @param {MyContraption[] | null | undefined} mine
  * @param {string | null} current
  * @param {string} [citadel]
@@ -108,7 +109,7 @@ export function railItems(mine, current, citadel = '/', inCitadel = false) {
     // Through Citadel UI's own route (src/apps.ts kit), so a page never loads another contraption's host.
     const icon = !c.icon || down ? null : /^https?:/.test(c.icon) ? c.icon : `/apps/_citadel/icon/${c.name}`;
     // Its minions' requests waiting on you (#2460): a count on its icon.
-    return { name: c.name, title: c.title, href: `${inCitadel ? '' : citadel}#/apps/${c.name}`, icon, current: c.name === current, down, ...(c.requests ? { requests: c.requests } : {}) };
+    return { name: c.name, title: c.title, href: `${inCitadel ? '' : citadel}#/apps/${c.name}`, icon, current: c.name === current, down, ...(c.requests ? { requests: c.requests } : {}), ...(c.scheme ? { scheme: c.scheme } : {}), ...(c.hidden ? { hidden: true } : {}) };
   });
   return [{ name: null, title: 'Citadel', href: citadel, icon: `${citadel}icon.svg`, current: !items.some((i) => i.current) }, ...items];
 }
@@ -281,7 +282,7 @@ export function openRail() {
   if (!nav.classList.contains('open')) opener = /** @type {HTMLElement | null} */ (document.activeElement);
   nav.classList.add('open');
   /** @type {HTMLElement} */ (backdrop).hidden = false;
-  /** @type {HTMLElement | null} */ (nav.querySelector('a.current') ?? nav.querySelector('a'))?.focus({ preventScroll: true });
+  /** @type {HTMLElement | null} */ (nav.querySelector('a.current:not([hidden])') ?? nav.querySelector('a'))?.focus({ preventScroll: true });
 }
 
 export function closeRail() {
@@ -554,6 +555,8 @@ const fetchItems = async () => {
     for (const c of mine ?? []) if (typeof c?.title === 'string') titles.set(c.name, c.title);
     for (const c of mine ?? []) if (c?.url) shortUrls.set(c.name, c.url);
     if (!inContraption) tellFrames(); // a frame that loaded before this answer has no app hosts yet
+    // A hide still saving: the rail keeps it, as it does a drop (below).
+    for (const c of mine ?? []) if (hiding.has(c.name)) c.hidden = hiding.get(c.name);
     // A drop still saving: the rail keeps it, though this answer may predate it.
     return railItems(dragged ? inOrder(mine, (/** @type {MyContraption} */ c) => c.name, dragged) : mine, showing(), atCitadel() ? root.pathname : root.href, !inContraption);
   } catch {
@@ -655,6 +658,8 @@ function drawRail(items) {
     const a = document.createElement('a');
     a.href = item.href;
     a.dataset.app = item.name ?? '';
+    if (item.scheme) a.dataset.scheme = String(item.scheme);
+    a.hidden = !!item.hidden;
     a.title = item.down ? `${item.title} (unavailable)` : item.requests ? `${item.title} (${item.requests} request${item.requests === 1 ? '' : 's'} for you)` : item.title;
     if (item.current) {
       a.className = 'current';
@@ -705,9 +710,10 @@ function drawRail(items) {
     });
     /** @type {HTMLElement} */ (nav).append(a);
   });
-  nav.append(installButton());
+  nav.append(hiddenButton(), installButton());
+  syncHidden();
   // Press and hold an app (or drag it with a mouse) to move it; Citadel stays first (#649).
-  if (atCitadel()) dragReorder(nav, { items: appLinks, onDrop: reorderApps });
+  if (atCitadel()) dragReorder(nav, { items: shownLinks, onDrop: reorderApps });
   syncRail();
   syncInstall();
   if (slot) {
@@ -723,6 +729,8 @@ function drawRail(items) {
 }
 
 const appLinks = () => /** @type {HTMLAnchorElement[]} */ ([.../** @type {HTMLElement} */ (nav).querySelectorAll('a[data-app]:not([data-app=""])')]);
+const shownLinks = () => appLinks().filter((a) => !a.hidden);
+const hiddenLinks = () => appLinks().filter((a) => a.hidden);
 /** @type {(string | undefined)[] | null} */
 let dragged = null; // the app names of a drop not yet saved
 let drops = 0; // counts drops: each saves the whole list, so an older one's Retry has nothing to add
@@ -733,11 +741,13 @@ let drops = 0; // counts drops: each saves the whole list, so an older one's Ret
  * @param {number} to
  */
 function reorderApps(from, to) {
-  const keys = moved(
-    appLinks().map((a) => a.dataset.app),
+  // The hidden ones keep their place after the shown, as hidden schemes do.
+  const shown = moved(
+    shownLinks().map((a) => a.dataset.app),
     from,
     to,
   );
+  const keys = [...shown, ...hiddenLinks().map((a) => a.dataset.app)];
   const drop = ++drops;
   /** @type {(string | undefined)[] | null} */
   let before = null; // the order just before this drop showed, to put back if its save fails
@@ -745,7 +755,7 @@ function reorderApps(from, to) {
   /** @param {(string | undefined)[]} order */
   const show = (order) => {
     if (!nav) return;
-    const end = nav.querySelector('button.install');
+    const end = nav.querySelector('button.hidden-apps');
     for (const a of inOrder(appLinks(), (/** @type {HTMLAnchorElement} */ a) => a.dataset.app, order)) nav.insertBefore(a, end);
     drawn = entries(inOrder(JSON.parse(drawn), (/** @type {RailItem} */ i) => i.name ?? '', ['', ...order]));
   };
@@ -772,6 +782,73 @@ function reorderApps(from, to) {
     () => dragged === keys && (dragged = null),
     () => {},
   );
+}
+
+/** @type {Map<string, boolean>} */
+const hiding = new Map(); // apps whose hide or way back isn't saved yet
+/** @param {string} name */
+const linkOf = (name) => (nav ? appLinks().find((a) => a.dataset.app === name) : undefined);
+
+/** Whether you took app `name` off your rail. @param {string} name */
+export const appHidden = (name) => !!linkOf(name)?.hidden;
+
+/**
+ * Citadel's page: take app `name` off your own rail, or put it back (#3247): at once here, saved behind, and a failed save puts it back.
+ * @param {string} name
+ * @param {boolean} hidden
+ */
+export function hideApp(name, hidden) {
+  /** @param {boolean} on */
+  const show = (on) => {
+    const a = linkOf(name);
+    if (!a) return;
+    const focused = a === document.activeElement;
+    a.hidden = on;
+    drawn = JSON.stringify(JSON.parse(drawn).map((/** @type {RailItem} */ { hidden: was, ...i }) => ((i.name === name ? on : was) ? { ...i, hidden: true } : i)));
+    syncHidden();
+    if (on && focused) /** @type {HTMLElement} */ (/** @type {HTMLElement} */ (nav).querySelector('button.hidden-apps')).focus({ preventScroll: true });
+  };
+  const settled = () => hiding.delete(name);
+  optimistic({
+    sets: `hidden-app:${name}`,
+    apply: () => {
+      hiding.set(name, hidden);
+      show(hidden);
+    },
+    send: async () => {
+      const res = await fetch(new URL(`api/contraptions/mine/${name}/hidden`, root), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hidden }) });
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? `HTTP ${res.status}`);
+      if (hiding.get(name) === hidden) settled();
+    },
+    undo: () => {
+      settled();
+      show(!hidden);
+    },
+    label: `${hidden ? 'hide' : 'show'} ${titles.get(name) ?? name}`,
+  }).catch(() => {}); // a failure already said so in its toast
+}
+
+/** The way back: a button under the apps, there only while you have hidden some, that lists them. */
+function hiddenButton() {
+  const b = document.createElement('button');
+  Object.assign(b, { type: 'button', className: 'hidden-apps', hidden: true });
+  b.setAttribute('aria-haspopup', 'menu');
+  // A crossed-out eye, drawn here since this file brings no icons.
+  b.innerHTML = '<span class="glyph"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6zM4 4l16 16"/></svg></span><span class="label"></span>';
+  b.addEventListener('click', () => {
+    const at = b.getBoundingClientRect();
+    const items = hiddenLinks().map((a) => ({ label: `Show ${a.querySelector('.label')?.textContent}`, icon: '◉', run: () => hideApp(/** @type {string} */ (a.dataset.app), false) }));
+    openMenu({ kind: 'Apps', name: 'Hidden from your rail', items, returnTo: b }, at.right, at.top);
+  });
+  return b;
+}
+
+/** Show the button while an app is hidden. Citadel's page only: a contraption's own can't save a way back. */
+function syncHidden() {
+  const b = /** @type {HTMLButtonElement} */ (/** @type {HTMLElement} */ (nav).querySelector('button.hidden-apps'));
+  const n = hiddenLinks().length;
+  b.hidden = inContraption || !n;
+  b.title = /** @type {HTMLElement} */ (b.querySelector('.label')).textContent = `Hidden apps (${n})`;
 }
 
 // Closing: Escape, a swipe back left across it, or a new view in Citadel.
@@ -991,7 +1068,7 @@ function forwardKeys() {
 const list = (r) => `
   ${r} { align-items: stretch; gap: 6px;
     padding: calc(14px + var(--top-inset, env(safe-area-inset-top, 0px))) 12px calc(14px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px)); }
-  ${r} :is(a, button.install) { width: auto; height: auto; padding: 10px; gap: 12px; justify-content: flex-start; border-radius: 10px; }
+  ${r} :is(a, button) { width: auto; height: auto; padding: 10px; gap: 12px; justify-content: flex-start; border-radius: 10px; }
   ${r} a.current { box-shadow: none; background: #3b3631; font-weight: 600; }
   ${r} :is(img, .tile, .glyph) { width: 36px; height: 36px; opacity: 1; }
   ${r} .label { position: static; width: auto; height: auto; clip-path: none; overflow: hidden; text-overflow: ellipsis; }
@@ -1010,10 +1087,10 @@ html.has-citadel-rail { --citadel-rail: calc(56px + env(safe-area-inset-left, 0p
   padding: calc(10px + var(--top-inset, env(safe-area-inset-top, 0px))) 0 calc(10px + env(safe-area-inset-bottom, 0px)) env(safe-area-inset-left, 0px);
   background: #2a2622; color: #f4efe9; font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
 @media (prefers-color-scheme: dark) { .citadel-rail { background: #0f0e0d; border-right: 1px solid #34322e; } }
-.citadel-rail :is(a, button.install) { flex: none; box-sizing: border-box; width: 42px; height: 42px; padding: 4px; border-radius: 12px;
+.citadel-rail :is(a, button) { flex: none; box-sizing: border-box; width: 42px; height: 42px; padding: 4px; border-radius: 12px;
   display: flex; align-items: center; justify-content: center; color: inherit; text-decoration: none; -webkit-tap-highlight-color: transparent; }
 .citadel-rail a.current { box-shadow: inset 0 0 0 2px #fff; }
-.citadel-rail :is(a, button.install):focus-visible { outline: 2px solid #fb923c; outline-offset: 1px; }
+.citadel-rail :is(a, button):focus-visible { outline: 2px solid #fb923c; outline-offset: 1px; }
 .citadel-rail img, .citadel-rail .tile { flex: none; width: 34px; height: 34px; border-radius: 9px; opacity: 0.65; }
 .citadel-rail .tile { display: flex; align-items: center; justify-content: center; background: #5a534c; font-weight: 650; }
 .citadel-rail a:is(.current, :hover, :focus-visible) :is(img, .tile) { opacity: 1; }
@@ -1025,9 +1102,10 @@ html.has-citadel-rail { --citadel-rail: calc(56px + env(safe-area-inset-left, 0p
 .citadel-rail a.reorder-dragging :is(img, .tile) { opacity: 1; }
 .citadel-rail .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .citadel-rail :is(a, button)[hidden] { display: none; }
-.citadel-rail button.install { margin-top: auto; border: 0; background: none; font: inherit; text-align: start; cursor: pointer; }
+.citadel-rail button.install { margin-top: auto; }
+.citadel-rail button { border: 0; background: none; font: inherit; text-align: start; cursor: pointer; }
 .citadel-rail .glyph { flex: none; width: 34px; height: 34px; display: flex; align-items: center; justify-content: center; opacity: 0.65; }
-.citadel-rail button.install:is(:hover, :focus-visible) .glyph { opacity: 1; }
+.citadel-rail button:is(:hover, :focus-visible) .glyph { opacity: 1; }
 .citadel-rail hr { flex: none; width: 26px; border: 0; border-top: 1px solid #5a534c; margin: 2px 0; }
 .citadel-rail-backdrop, .citadel-rail-handle { display: none; }
 .citadel-rail-hint { position: fixed; z-index: 60; left: calc(var(--citadel-rail, 0px) + 12px); bottom: calc(16px + env(safe-area-inset-bottom, 0px));

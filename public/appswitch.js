@@ -112,7 +112,7 @@ export function initAppSwitch(name) {
 }
 
 /**
- * The rail's apps, the one you're in kept even if it's greyed out.
+ * The rail's apps, the one you're in kept even if it's greyed out or hidden.
  * @returns {Entry[]}
  */
 function entries() {
@@ -124,7 +124,7 @@ function entries() {
       current: a.classList.contains('current'),
       down: a.classList.contains('down'),
     }))
-    .filter((x) => x.current || !x.down);
+    .filter((x) => x.current || (!x.down && !x.a.hidden));
 }
 
 /** @param {KeyLike & { altKey: boolean; view?: Window | null; preventDefault(): void; stopPropagation(): void }} e */

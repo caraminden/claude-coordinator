@@ -583,6 +583,7 @@ CREATE TABLE IF NOT EXISTS contraption_users (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   added_at INTEGER NOT NULL,
   added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  hidden_at INTEGER, -- when they took it off their own rail (#3247); null: it shows
   PRIMARY KEY (contraption_id, user_id)
 );
 -- A contraption's named agent chats per person (src/contraption-turns.ts): the Claude session each name

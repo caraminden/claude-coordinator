@@ -96,9 +96,11 @@
     ],
     "rail.js": [
       "FRAME",
+      "appHidden",
       "chromeIntent",
       "closeRail",
       "hasRail",
+      "hideApp",
       "hideRail",
       "inNativeApp",
       "installMode",

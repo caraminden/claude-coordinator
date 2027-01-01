@@ -51,6 +51,7 @@ export const WRITES = [
   'deleteRepoCollaborator',
   'updateContraption',
   'setContraptionUser',
+  'setContraptionHidden',
   'putContraptionSession',
   'endContraptionTurn',
   'putTurnAudit',

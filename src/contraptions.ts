@@ -177,13 +177,15 @@ export class Contraptions {
    * The contraptions enabled for a person in their rail order, each with whether it is up: the rail's list (GET /api/contraptions/mine).
    * `clipboard: true` when its live citadel-app.json says `"clipboard": "write"`: only its frame may use navigator.clipboard (#1086).
    * `deployed`: when its last deploy went live (ms), so a frame open across a dropped stream still catches up (#1690, frames.js deploysSince).
+   * `scheme`: the scheme that owns it, when they're in it. `hidden: true`: they took it off their own rail (#3247); it still opens by its link.
    */
   mine(uid: number) {
     // The rail's count on each app (#2460): its requests waiting on this person that no one else has claimed, on minions
     // that aren't asleep (Needs-you hides those too: #1636, "Hide them too").
     const waiting = this.store.waitingAppRequests(uid).filter((r) => (r.claimed_by === null || r.claimed_by === uid) && !this.store.getSetting(sleepKey(r.ticket_id)) && !schemePause(this.store, r.project_id));
+    const schemes = this.store.memberSchemes(uid);
     return Promise.all(
-      inOrder(this.store.contraptionsFor(uid), (c: ContraptionRow) => c.name, this.store.listOrder(uid, 'apps')).map(async (c: ContraptionRow) => {
+      inOrder(this.store.contraptionsFor(uid), (c) => c.name, this.store.listOrder(uid, 'apps')).map(async (c) => {
         const requests = waiting.filter((r) => r.contraption === c.name).length;
         const deployed = this.store.listContraptionDeploys(c.name, 1, 'deployed')[0]?.finished_at;
         return {
@@ -195,6 +197,8 @@ export class Contraptions {
           ...((await this.clipboard(c)) ? { clipboard: true } : {}),
           ...(deployed ? { deployed } : {}),
           ...(requests ? { requests } : {}),
+          ...(c.home_scheme !== null && schemes.has(c.home_scheme) ? { scheme: c.home_scheme } : {}),
+          ...(c.hidden_at ? { hidden: true } : {}),
         };
       }),
     );

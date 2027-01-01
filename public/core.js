@@ -44,7 +44,7 @@ import { onCabalNews } from './cabal.js';
 import { lightbox } from './ui/media.js';
 import { annotator, canvasBlob, drawable } from './annotate.js';
 import { parseMarks } from './ui/marks.js';
-import { hideRail, showRail } from './rail.js';
+import { hideRail, refreshRail, showRail } from './rail.js';
 import { appDeployed, deploysMissed, dropFrames, framed, hideFrames, shareTarget } from './frames.js';
 import { chatUncovered, coverWith, leaveSeen, markSeen, onSeen } from './seen.js';
 import { appSrc } from './extlinks.js';
@@ -277,6 +277,7 @@ function connectStream(catchUp = false) {
     if (catchUp) {
       resyncInTurn();
       inTurn(deploysMissed);
+      inTurn(refreshRail); // an app hidden on another device meanwhile (#3247)
     }
     catchUp = true;
   };
@@ -337,6 +338,7 @@ function connectStream(catchUp = false) {
     if (msg.type === 'project') onProjectUpdate(msg.project);
     if (msg.type === 'app-instructions') onAppInstructionsUpdate(msg.instructions);
     if (msg.type === 'app-deployed' && typeof msg.name === 'string') appDeployed(msg.name);
+    if (msg.type === 'app-hidden' && msg.name === me) refreshRail();
     if (msg.type === 'properties') onPropertiesChanged(msg.projectId);
     if (msg.type === 'schedules') onSchedulesChanged(msg.projectId);
     if (msg.type === 'reviews') onReviewsChanged(msg.projectId);
@@ -511,6 +513,7 @@ document.addEventListener('visibilitychange', () => {
   else if (gone()) redial();
   else if (!waited && missedNews(hiddenAt, heardAt, Date.now(), frozen)) {
     deploysMissed();
+    refreshRail();
     if (view?.kind === 'project') resync();
     else refreshFrames(), countsIfOwed();
   } else {

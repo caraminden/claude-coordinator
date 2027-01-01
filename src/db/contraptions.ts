@@ -5,6 +5,9 @@ import type { Store } from '../db.ts';
 /** A contraption's bug or feature ask (#2604), sent to its home scheme `project_id`. */
 export type ContraptionAsk = { id: string; contraption_id: number; project_id: number; person_id: number; kind: string; created_at: number };
 
+/** A contraption enabled for a person, as their rail needs it. */
+type RailContraption = Pick<ContraptionRow, 'name' | 'title' | 'icon' | 'port' | 'identity_private' | 'folder' | 'subdir' | 'home_scheme'> & { hidden_at: number | null };
+
 export const contraptionQueries = {
   listContraptions(this: Store): ContraptionRow[] {
     return this.db.prepare('SELECT * FROM contraptions ORDER BY title COLLATE NOCASE').all() as unknown as ContraptionRow[];
@@ -41,6 +44,11 @@ export const contraptionQueries = {
     else this.db.prepare('DELETE FROM contraption_users WHERE contraption_id = ? AND user_id = ?').run(contraptionId, userId);
   },
 
+  /** Take a contraption off a person's own rail, or put it back (#3247). It stays enabled for them. */
+  setContraptionHidden(this: Store, name: string, userId: number, hidden: boolean) {
+    this.db.prepare('UPDATE contraption_users SET hidden_at = ? WHERE user_id = ? AND contraption_id = (SELECT id FROM contraptions WHERE name = ?)').run(hidden ? Date.now() : null, userId, name);
+  },
+
   /** Whether a contraption is enabled for a person who can still sign in. Read fresh each call, so a change takes at once. */
   contraptionEnabled(this: Store, name: string, userId: number): boolean {
     return !!this.db
@@ -50,11 +58,11 @@ export const contraptionQueries = {
   },
 
   /** The contraptions enabled for a person, for their app rail. */
-  contraptionsFor(this: Store, userId: number): Pick<ContraptionRow, 'name' | 'title' | 'icon' | 'port' | 'identity_private' | 'folder'>[] {
+  contraptionsFor(this: Store, userId: number): RailContraption[] {
     return this.db
-      .prepare(`SELECT c.name, c.title, c.icon, c.port, c.identity_private, c.folder FROM contraptions c JOIN contraption_users cu ON cu.contraption_id = c.id
+      .prepare(`SELECT c.name, c.title, c.icon, c.port, c.identity_private, c.folder, c.subdir, c.home_scheme, cu.hidden_at FROM contraptions c JOIN contraption_users cu ON cu.contraption_id = c.id
       JOIN users u ON u.id = cu.user_id WHERE cu.user_id = ? AND u.disabled_at IS NULL ORDER BY c.title COLLATE NOCASE`)
-      .all(userId) as unknown as Pick<ContraptionRow, 'name' | 'title' | 'icon' | 'port' | 'identity_private' | 'folder'>[];
+      .all(userId) as unknown as RailContraption[];
   },
 
   /** A person's named session in a contraption. */

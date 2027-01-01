@@ -239,6 +239,7 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   ['turns', 'keepalive', 'ALTER TABLE turns ADD COLUMN keepalive INTEGER'],
   ['turns', 'account', 'ALTER TABLE turns ADD COLUMN account INTEGER'],
   ['turns', 'side', 'ALTER TABLE turns ADD COLUMN side INTEGER'],
+  ['contraption_users', 'hidden_at', 'ALTER TABLE contraption_users ADD COLUMN hidden_at INTEGER'],
   ['contraptions', 'relay_paths', "ALTER TABLE contraptions ADD COLUMN relay_paths TEXT NOT NULL DEFAULT '[]'"],
   ['contraptions', 'repo', 'ALTER TABLE contraptions ADD COLUMN repo TEXT'],
   ['contraptions', 'branch', 'ALTER TABLE contraptions ADD COLUMN branch TEXT'],
@@ -433,6 +434,7 @@ export const SCHEMA_HISTORY = [
   [158, "machines.job_settings.auto: jobs start by themselves in job hours; cara-desktop's switched on, once (#3190)"],
   [159, 'tickets.note_at: when its status note was set, null for one set before (#3196)'],
   [160, 'slow_moments.refused_ms: the time a busy server refused the read, apart from the network (#3220)'],
+  [161, 'contraption_users.hidden_at: an app someone took off their own rail (#3247)'],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 

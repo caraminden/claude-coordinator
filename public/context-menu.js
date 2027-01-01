@@ -27,6 +27,7 @@ import { isHidden, setHidden } from './hidden.js';
 import { pausedScheme, setPaused } from './scheme-pause.js';
 import { schemeSwitchHash } from './scheme-switch.js';
 import { openRunsOn } from './runs-on.js';
+import { appHidden, hideApp } from './rail.js';
 import { readSelection, selectionActions } from './selectact.js';
 import { mountMenus } from './ui/menu.js';
 import { heldSaid, toggleStartNow, toggleUrgent } from './worker-line.js';
@@ -369,12 +370,27 @@ function ciMenu(row, run) {
  */
 function appMenu(a) {
   const name = a.querySelector('.label')?.textContent ?? '';
-  const reload = appReload(/** @type {string} */ (a.dataset.app));
+  const app = /** @type {string} */ (a.dataset.app);
+  const reload = appReload(app);
+  const scheme = a.dataset.scheme; // only when you're in it
+  const hide = () => {
+    hideApp(app, true);
+    toast(`${name} hidden from your rail`, { undo: { run: () => hideApp(app, false), live: () => appHidden(app) } });
+  };
   return {
     ...KIND.app,
     name,
     foot: FOOT,
-    items: [...pointItems(a), { label: `Open ${name}`, icon: '→', keys: 'Enter', run: () => a.click() }, newTab(a.href), reload && { label: `Reload ${name}`, icon: '↻', run: reload }, { label: 'Copy link', icon: '🔗', run: () => copy(a.href, 'Link') }],
+    items: [
+      ...pointItems(a),
+      { label: `Open ${name}`, icon: '→', keys: 'Enter', run: () => a.click() },
+      scheme ? { label: 'Go to its scheme', icon: '💬', run: () => (location.hash = `#/p/${scheme}`) } : null,
+      newTab(a.href),
+      reload && { label: `Reload ${name}`, icon: '↻', run: reload },
+      { label: 'Copy link', icon: '🔗', run: () => copy(a.href, 'Link') },
+      '-',
+      needsServer({ label: 'Hide from my rail', icon: '◌', run: hide }),
+    ],
   };
 }
 

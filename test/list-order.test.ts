@@ -133,6 +133,31 @@ test("an app order is the dragger's own and the rail's list follows it", async (
   assert.deepEqual(await apps('Josh'), ['amber', 'moss', 'zed']);
 });
 
+test('an app hidden from a rail is hidden only there, stays enabled, and keeps its place in the order', async () => {
+  const { data: scheme } = await call<{ id: number }>('Cara', '/api/projects', { method: 'POST', body: { name: 'Owner' } });
+  assert.equal((await call('Cara', '/api/contraptions/zed', { method: 'PATCH', body: { home_scheme: scheme.id } })).status, 200);
+  const rail = async (who: string) => (await call<{ name: string; hidden?: boolean; scheme?: number }[]>(who, '/api/contraptions/mine')).data.map(({ name, hidden, scheme }) => ({ name, hidden, scheme }));
+  const hide = (name: string, hidden: unknown) => call('Cara', `/api/contraptions/mine/${name}/hidden`, { method: 'PUT', body: { hidden } });
+  const josh = await rail('Josh');
+  assert.equal(josh.find((c) => c.name === 'zed')?.scheme, undefined, "Josh isn't in the scheme that owns it");
+
+  assert.deepEqual(await hide('zed', true), { status: 200, data: { hidden: true } });
+  assert.deepEqual(await rail('Cara'), [
+    { name: 'zed', hidden: true, scheme: scheme.id },
+    { name: 'amber', hidden: undefined, scheme: undefined },
+    { name: 'moss', hidden: undefined, scheme: undefined },
+  ]);
+  assert.deepEqual(await rail('Josh'), josh, "nobody else's rail changes");
+  // Having it enabled again, as an admin's second click does, doesn't undo the person's own hide.
+  await call('Cara', `/api/contraptions/zed/people/${caraId}`, { method: 'PUT', body: { enabled: true } });
+  assert.equal((await rail('Cara'))[0].hidden, true);
+
+  await hide('zed', false);
+  assert.equal((await rail('Cara'))[0].hidden, undefined);
+  assert.equal((await hide('zed', 'yes')).status, 400);
+  assert.equal((await hide('nope', true)).status, 404);
+});
+
 test('the order route takes only a list of keys of the right kind, each once', async () => {
   const put = (list: string, keys: unknown) => call('Cara', `/api/me/order/${list}`, { method: 'PUT', body: { keys } });
   assert.equal((await put('minions', [])).status, 404);

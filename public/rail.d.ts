@@ -22,6 +22,10 @@ export interface MyContraption {
   url?: string;
   /** Requests from minions waiting on you in it (#2460), when there are any: the count on its icon. */
   requests?: number;
+  /** The scheme that owns it, when you're in it (#3247). */
+  scheme?: number;
+  /** true: you took it off your own rail (#3247); it still opens by its link. */
+  hidden?: boolean;
 }
 
 /** One rail entry: Citadel first (`name` null), then each contraption. */
@@ -34,6 +38,10 @@ export interface RailItem {
   down?: boolean;
   /** Requests from minions waiting on you in it (#2460), when there are any. */
   requests?: number;
+  /** The scheme that owns it, when you're in it. */
+  scheme?: number;
+  /** true: hidden from your rail; drawn out of sight. */
+  hidden?: boolean;
 }
 
 /** The rail's entries for `mine`, with `current` the contraption showing (null: Citadel's own views). None when nothing is enabled. */
@@ -69,6 +77,12 @@ export function showRail(): Promise<boolean>;
 
 /** Ask for the rail's entries again and redraw it if they changed (a request's count moved, #2460). */
 export function refreshRail(): Promise<void>;
+
+/** Citadel's own page: take app `name` off your own rail, or put it back (#3247). An app's page can't save it. */
+export function hideApp(name: string, hidden: boolean): void;
+
+/** Whether you took app `name` off your rail. */
+export const appHidden: (name: string) => boolean;
 
 /** How the rail's Install button installs the app showing, or null to hide it (#297). `own`: on the app's own page, not framed in Citadel. */
 export type InstallMode = 'prompt' | 'intent' | 'tab' | 'ios';

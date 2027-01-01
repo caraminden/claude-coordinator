@@ -352,3 +352,49 @@ test('a CI run opens its minion, and an app on the rail has its own menu', { ski
   await pick(page, `Open #${minion.number}`);
   await waitFor(page, 'its chat', `location.hash === "#/p/${scheme}/t/${minion.number}"`);
 });
+
+test('an app hides from your rail at once, on your other pages too, and comes back by Undo or from Hidden apps', { skip }, async () => {
+  const me = (await srv.call('/api/me')).data;
+  for (const [name, title, port] of [
+    ['ledger', 'Ledger', 9121],
+    ['moss', 'Moss', 9122],
+  ] as const) {
+    assert.equal((await srv.call('/api/contraptions', { name, title, port, home_scheme: scheme })).status, 201);
+    await srv.call(`/api/contraptions/${name}/people/${me.id}`, { enabled: true }, 'PUT');
+  }
+  const icon = '.citadel-rail a[data-app="ledger"]';
+  const shows = (on: boolean) => `document.querySelector('${icon}')?.getClientRects().length === ${on ? 1 : 0}`;
+  const kept = async () => !!(await srv.call('/api/contraptions/mine')).data.find((c: { name: string; hidden?: boolean }) => c.name === 'ledger').hidden;
+  const page = await open(`#/p/${scheme}`, icon);
+  const other = await open(`#/p/${scheme}`, icon);
+  const hide = async () => {
+    await rightClick(page, icon);
+    await pick(page, 'Hide from my rail');
+    assert.equal(await page.eval(shows(false)), true, 'gone at the click');
+  };
+  await hide();
+  await waitFor(other, 'the other page to follow', shows(false));
+  assert.equal(await kept(), true);
+  await page.eval(`[...document.querySelectorAll('button')].find((b) => b.textContent === 'Undo').click()`);
+  assert.equal(await page.eval(shows(true)), true);
+  await waitFor(other, 'the other page to get it back', shows(true));
+
+  await hide();
+  await until('it to be saved', kept);
+  await page.send('Page.reload');
+  await waitFor(page, 'the way back', `document.querySelector('.citadel-rail button.hidden-apps')?.title === 'Hidden apps (1)'`);
+  assert.equal(await page.eval(shows(false)), true, 'still gone after a reload');
+  // Its link opens it all the same.
+  await page.eval(`location.hash = '#/apps/ledger'`);
+  await waitFor(page, 'its frame', `!!document.querySelector('#frames iframe[data-app="ledger"]')`);
+  await page.eval(`document.querySelector('.citadel-rail button.hidden-apps').click()`);
+  await has(page, 'Show Ledger');
+  await pick(page, 'Show Ledger');
+  assert.equal(await page.eval(shows(true)), true);
+  assert.equal(await page.eval(`document.querySelector('.citadel-rail button.hidden-apps').hidden`), true, 'nothing hidden: no button');
+  await until('the way back to be saved', async () => !(await kept()));
+
+  await rightClick(page, icon);
+  await pick(page, 'Go to its scheme');
+  await waitFor(page, 'its scheme', `location.hash === '#/p/${scheme}'`);
+});

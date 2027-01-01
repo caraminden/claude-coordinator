@@ -668,6 +668,21 @@ export const contraptionRoutes: Route[] = [
     who: ['person'],
     handler: async ({ res, app, session }) => json(res, 200, typeof session.uid !== 'number' ? [] : await app.contraptions.mine(session.uid)),
   },
+  {
+    // Take an app off your own rail, or put it back (#3247). Only ever your own.
+    method: 'PUT',
+    path: '/api/contraptions/mine/:name/hidden',
+    who: ['person'],
+    async handler({ req, res, app, session, params }) {
+      const { hidden } = await readJson(req);
+      if (typeof hidden !== 'boolean') throw new HttpError(400, 'hidden must be true or false');
+      if (session.uid === undefined || !app.store.contraptionEnabled(params.name, session.uid)) throw new HttpError(404, 'No such app on your rail');
+      app.store.setContraptionHidden(params.name, session.uid, hidden);
+      // Every stream gets it; each tab refreshes only for its own person, like a hidden scheme.
+      app.broadcast({ type: 'app-hidden', name: session.name });
+      return json(res, 200, { hidden });
+    },
+  },
   admin({
     method: 'GET',
     path: '/api/contraptions',

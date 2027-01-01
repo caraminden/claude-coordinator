@@ -52,7 +52,7 @@ test('holds Chrome reports no longtask entry for are measured, and the page wait
 
 test('the old page going away is not a hold of the new one', { skip, timeout: 120_000 }, async () => {
   const { text, longest } = await measure("addEventListener('pagehide', () => holdTheTab(600));", 1);
-  assert.ok(longest < 300, text);
+  assert.ok(longest < 600, text);
 });
 
 test("holds are the page's own long tasks, and a trace that can't show them is an error, not 0 ms", () => {

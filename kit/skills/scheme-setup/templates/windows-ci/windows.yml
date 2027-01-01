@@ -65,6 +65,6 @@ jobs:
           rc=0; powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tools/ci-win/screen-check.ps1 || rc=$?
           [ "$rc" -le 1 ]
       # The scheme's own steps: toolchain setup, format, lint, the tests that need no desktop, the release build.
-      # The runner's .env already gives mise, rustup and cargo folders of its own (add-runner.ps1).
+      # The runner's .env already gives mise, rustup and cargo folders of its own (tools/ci-runner/launch-slot.ps1).
       - name: Build and test
         run: echo "replace with the scheme's build and tests" && exit 1

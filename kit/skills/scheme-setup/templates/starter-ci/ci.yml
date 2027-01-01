@@ -3,7 +3,7 @@
 #
 # It runs on the scheme's own Linux runner, not GitHub's: on a private repo those cost Actions minutes. The one way there is
 # the input route=github, which Citadel's runner pool sends only for a public repo's run that no machine could take for
-# 10 minutes (Citadel's src/runner-fallback.ts; a private repo's go to perigee instead). Keep the input's name. Nobody adds the runner: a computer lending the scheme CI registers one once this file asks for its label.
+# 10 minutes (Citadel's src/runner-fallback.ts; a private repo's go to perigee instead). Keep the input's name. Nobody adds a runner: a computer lending the scheme CI gets a one-job runner for each job that asks for the label.
 # Any lent computer may run it, so the steps install every toolchain they use (setup-node and the like).
 name: ci
 

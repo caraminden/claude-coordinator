@@ -49,7 +49,7 @@ import { breather } from './breathe.ts';
 import { briefNumbers } from './ci-brief.ts';
 import { lines } from './approvals.ts';
 import { APP_NAME } from './appname.ts';
-import { schemeLabels, standardHosted } from './ci-runner.ts';
+import { runnersFor, schemeLabels } from './ci-runner.ts';
 import { RUNNER_WAITERS, runnerWaiters, type RunnerWaiter } from './runners-back.ts';
 import { deliveriesOf, type Outbox } from './outbox.ts';
 import type { Project, Store, Ticket, User } from './db.ts';
@@ -219,8 +219,6 @@ const bundleKey = (gen: number) => (gen ? `${BUNDLE_ITEM}.${gen}` : BUNDLE_ITEM)
 export const BROKEN_PAGE = '/c/#/home/broken';
 /** Each problem with when it opened (#1662's "since"): its own, else the last round's for its key, else now. */
 const opened = (problems: Problem[], before: Problem[] | undefined, now: number): Problem[] => problems.map((x) => ({ ...x, since: x.since ?? before?.find((b) => b.key === x.key)?.since ?? now }));
-
-const ownRunner = (j: Job) => j.labels.some((l) => l.toLowerCase() === 'self-hosted');
 
 export interface CiHealthDeps {
   /** The GitHub login to read a scheme's repo as: its owner's linked one, or undefined for the box's. */
@@ -1260,7 +1258,7 @@ export class CiHealth {
    * #1074: the run that tests a red's fix. Once the fix minion's work is on GitHub's `branch` (deps.shipped), its
    * workflow is dispatched there once, unless a run on that tip is there already (queued, running or done: a push's
    * own CI), or a person has to start it: it takes an input, or runs on GitHub's own runners where that may cost Actions minutes
-   * or the scheme stays off them (freeHosted, gh_runners). A tip with no new work of the
+   * or the scheme stays off them (runnersFor, gh_runners). A tip with no new work of the
    * minion's (another land on top) starts nothing. A re-run gone red wakes the minion; green is the back-to-green loop's.
    */
   private async rerun(p: Project, slug: string, branch: string, w: number, mark: RedMark, runs: Run[], inputs: boolean, as: GithubEnv, now: number, save: () => void) {
@@ -1343,11 +1341,12 @@ ${text}`,
     if (!there && !inputs) for (const r of runs.slice(0, 10)) jobs = jobs.length ? jobs : await this.jobs(slug, r, as);
     // CI_RUNNER=github moves a workflow onto GitHub's runners (the kit's convention), which the red's own jobs can't show.
     const toGithub = !there && !inputs && String((await this.read(`repos/${slug}/actions/variables/CI_RUNNER`, as, true))?.value ?? '').toLowerCase() === 'github';
+    const where = runnersFor(jobs, toGithub);
     if (there) next.run = there.id;
     else if (inputs) next.inputs = true;
-    else if (!toGithub && jobs.length && jobs.every(ownRunner)) next.dispatched = true;
+    else if (where === 'own') next.dispatched = true;
     else if (p.gh_runners === 'never') next.hosted = next.never = true;
-    else if (p.gh_runners === 'ok' || (await this.freeHosted(slug, jobs, toGithub, as))) next.dispatched = true;
+    else if (p.gh_runners === 'ok' || (where === 'free' && (await this.read(`repos/${slug}`, as, true))?.private === false)) next.dispatched = true;
     else next.hosted = true;
     if (mark.rerun && mark.rerun.ticket !== t.id) mark.waited = [...(mark.waited ?? []), mark.rerun.ticket];
     mark.rerun = next;
@@ -1357,14 +1356,6 @@ ${text}`,
       save();
     }
     this.deps.held?.(t.id, next.hosted || next.inputs || next.error ? `waiting on a person to re-run ${file} on ${branch}` : `waiting on the ${file} re-run on ${branch} (${short(head)})`);
-  }
-
-  /** #3250: whether a run like these `jobs` is free on GitHub's runners: a public repo and only its standard ones. Anything not known to be counts as billed. */
-  private async freeHosted(slug: string, jobs: Job[], toGithub: boolean, as: GithubEnv): Promise<boolean> {
-    // A job CI_RUNNER has moved onto GitHub since it ran doesn't show which runner it gets, perhaps a larger one.
-    const stays = (j: Job) => ownRunner(j) && (!toGithub || j.conclusion === 'skipped');
-    if (!jobs.length || !jobs.every((j) => stays(j) || standardHosted(j.labels))) return false;
-    return (await this.read(`repos/${slug}`, as, true))?.private === false;
   }
 
   private async dispatch(slug: string, branch: string, w: number, file: string, re: NonNullable<RedMark['rerun']>, as: GithubEnv) {

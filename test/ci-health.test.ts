@@ -1953,8 +1953,8 @@ for (const [what, o, starts] of HOSTED)
     const red = w.problem(w.red)!;
     assert.equal(!!red.quiet, starts, 'it rings only when a person has to start it');
     if (starts) assert.doesNotMatch(JSON.stringify(red), /by hand|Actions minutes/);
-    else if (o.gh === 'never') assert.match(red.why, /set to stay off GitHub's own runners/);
-    else assert.match(red.why, /may cost Actions minutes/);
+    else if (o.gh === 'never') assert.match(red.why ?? '', /set to stay off GitHub's own runners/);
+    else assert.match(red.why ?? '', /may cost Actions minutes/);
   });
 
 /** #1954: a world whose red (run 9101 of workflow 7) re-runs, dismisses and dispatches into lists the test reads. */

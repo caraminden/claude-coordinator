@@ -467,4 +467,16 @@ export class RunnerJobs {
  * repo, have names of their own (ubuntu-latest-8-cores, macos-latest-xlarge), so a name this doesn't know counts as one.
  * https://docs.github.com/en/actions/reference/runners/github-hosted-runners
  */
-export const standardHosted = (labels: string[]): boolean => labels.length === 1 && /^(ubuntu-(latest|slim|\d\d\.04(-arm)?)|windows-(latest|20\d\d(-vs20\d\d)?|11(-vs20\d\d)?-arm)|macos-(latest|\d\d(-intel)?))$/i.test(labels[0]);
+const standardHosted = (labels: string[]): boolean => labels.length === 1 && /^(ubuntu-(latest|slim|\d\d\.04(-arm)?)|windows-(latest|20\d\d(-vs20\d\d)?|11(-vs20\d\d)?-arm)|macos-(latest|\d\d(-intel)?))$/i.test(labels[0]);
+
+/**
+ * Where the next run of a workflow whose last one had these `jobs` goes (#3250): the scheme's own runners, GitHub's standard
+ * ones ('free' on a public repo), or what may be billed ('unknown' too: no jobs or labels to read, or a job CI_RUNNER has
+ * moved onto GitHub (`toGithub`) since it ran, which doesn't show the runner it gets).
+ */
+export function runnersFor(jobs: { labels: string[]; conclusion: string | null }[], toGithub: boolean): 'own' | 'free' | 'unknown' {
+  const own = (j: { labels: string[] }) => j.labels.some((l) => l.toLowerCase() === 'self-hosted');
+  if (!jobs.length) return 'unknown';
+  if (!toGithub && jobs.every(own)) return 'own';
+  return jobs.every((j) => standardHosted(j.labels) || (own(j) && (!toGithub || j.conclusion === 'skipped'))) ? 'free' : 'unknown';
+}

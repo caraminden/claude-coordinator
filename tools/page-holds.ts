@@ -5,7 +5,8 @@
 //      [--throttle 4] [--rounds 3] [--width 1440] [--url <url> --cookie <name=value> | --anon]
 //
 // Each round loads the route afresh in the worktree's dev copy and waits until the page is quiet (no long task or
-// fetch for 2 s). A "hold" is a long task: over 50 ms of main thread with nothing else able to run. It prints, per
+// fetch for 2 s). A "hold" is a long task: over 50 ms of main thread with nothing else able to run, read from Chrome's
+// trace: a longtask observer loses one that starts as the new page does, before Chrome watches it (#3229). It prints, per
 // page, the median round's longest hold and total held, the functions that held it (Chrome's CPU sampler, so work
 // after an await is named too, which long animation frames can't do), and the box's load. It says UNRELIABLE when
 // the box was busy or the rounds disagree: rerun then. --throttle slows the CPU (4 is a mid phone). Not a CI gate.
@@ -16,10 +17,13 @@ import { open } from './ui-shot.ts';
 
 const QUIET_MS = 2000;
 const CAP_MS = 120_000;
+const HOLD_MS = 50; // Chrome's own line for a long task
+const MARK = 'page-holds';
 const BUSY_PER_CORE = 0.7;
 const SPREAD = 1.5; // the worst round's longest hold this many times the best's, and over 100 ms apart
 
 const INIT = `
+  if (window === top) performance.mark('${MARK}');
   window.__holds = []; window.__fetching = 0; window.__fetched = 0;
   new PerformanceObserver((l) => { for (const e of l.getEntries()) __holds.push([e.startTime, e.duration]); }).observe({ type: 'longtask', buffered: true });
   const real = window.fetch;
@@ -32,6 +36,14 @@ const INIT = `
   };
 `;
 
+export interface TraceEvent {
+  name: string;
+  pid: number;
+  tid: number;
+  /** Microseconds, on the profiler's clock. */
+  ts: number;
+  dur?: number;
+}
 interface Frame {
   functionName: string;
   url: string;
@@ -110,6 +122,13 @@ export function whatHeld(profile: Profile, holds: [number, number][], navStartUs
   };
 }
 
+/** The page's holds, each [start, duration] in ms from `navStartUs`; throws when the trace can't show them, which is not "no holds". */
+export function holdsIn(events: TraceEvent[], navStartUs: number, lost = false): [number, number][] {
+  const mark = events.findLast((e) => e.name === MARK); // INIT's, on the page's own main thread
+  if (lost || !mark) throw new Error(`a round measured nothing: Chrome's trace ${lost ? 'lost events' : 'does not show the page loading'}. Run it again.`);
+  return events.filter((e) => e.name === 'RunTask' && e.pid === mark.pid && e.tid === mark.tid && e.ts >= navStartUs && (e.dur ?? 0) > HOLD_MS * 1000).map((e) => [(e.ts - navStartUs) / 1000, e.dur! / 1000]);
+}
+
 /** Why these numbers can't be trusted, or null when they can. */
 export function unreliable(load: number, cores: number, longest: number[]): string | null {
   const why: string[] = [];
@@ -122,18 +141,42 @@ export function unreliable(load: number, cores: number, longest: number[]): stri
 
 type Page = Awaited<ReturnType<typeof open>>;
 
+/** Record Chrome's own list of tasks; the function returned stops it and gives the events, and whether any were lost. */
+async function trace(page: Page) {
+  const events: TraceEvent[] = [];
+  const { promise: complete, resolve } = Promise.withResolvers<boolean>();
+  const unlisten = page.listen((m: { method: string; params: { value: TraceEvent[]; dataLossOccurred?: boolean } }) => {
+    if (m.method === 'Tracing.dataCollected') for (const e of m.params.value) events.push(e);
+    if (m.method === 'Tracing.tracingComplete') resolve(!!m.params.dataLossOccurred);
+  });
+  await page.s('Tracing.start', { traceConfig: { recordMode: 'recordAsMuchAsPossible', includedCategories: ['disabled-by-default-devtools.timeline', 'blink.user_timing'] } });
+  return async () => {
+    await page.s('Tracing.end');
+    const lost = await complete;
+    unlisten();
+    return { events, lost };
+  };
+}
+
 /** Load the route afresh and measure it until it goes quiet. */
 async function round(page: Page, route: string): Promise<Round> {
   await page.evaluate(`(window.__old = 1, history.replaceState(null, '', ${JSON.stringify(route)} || location.pathname))`);
   await page.s('Profiler.start');
+  const stopTrace = await trace(page);
   await page.s('Page.reload');
   let quiet = false;
-  for (const end = Date.now() + CAP_MS; !quiet && Date.now() < end; await sleep(200))
-    quiet = await page.evaluate(`!window.__old && document.readyState === 'complete' && !document.body.classList.contains('navigating') && !__fetching && performance.now() - Math.max(__fetched, ...__holds.map(([s, d]) => s + d)) > ${QUIET_MS}`).catch(() => false); // the old document going away
-  const holds: [number, number][] = await page.evaluate('window.__holds');
+  let freed = 0; // when a slow answer last showed the tab held: the page's own __holds can lack that hold
+  for (const end = Date.now() + CAP_MS; !quiet && Date.now() < end; await sleep(200)) {
+    const asked = Date.now();
+    const still = await page.evaluate(`!window.__old && document.readyState === 'complete' && !document.body.classList.contains('navigating') && !__fetching && performance.now() - Math.max(__fetched, ...__holds.map(([s, d]) => s + d)) > ${QUIET_MS}`).catch(() => false); // the old document going away
+    if (Date.now() - asked > HOLD_MS) freed = Date.now();
+    quiet = still && Date.now() - freed > QUIET_MS;
+  }
   const { metrics } = await page.s('Performance.getMetrics');
   const { profile } = await page.s('Profiler.stop');
+  const { events, lost } = await stopTrace();
   const navStartUs = metrics.find((m: { name: string }) => m.name === 'NavigationStart').value * 1e6;
+  const holds = holdsIn(events, navStartUs, lost);
   return {
     longest: Math.round(Math.max(0, ...holds.map((h) => h[1]))),
     total: Math.round(holds.reduce((a, h) => a + h[1], 0)),

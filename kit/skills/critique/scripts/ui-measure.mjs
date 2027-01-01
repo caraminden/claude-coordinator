@@ -297,6 +297,8 @@ export async function openPage(send, url, width, o) {
     s,
     evaluate,
     settle,
+    /** Hear this page's DevTools events; returns the function that stops it. */
+    listen: (fn) => send.listen((m) => void (m.sessionId === sessionId && fn(m))),
     phone,
     width,
     height,

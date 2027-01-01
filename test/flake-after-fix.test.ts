@@ -157,18 +157,13 @@ test('reading the Test health tab again starts one git, however many flaky files
   const files = Array.from({ length: 30 }, (_, i) => ({ file: `test/${i}.test.ts`, source: 'in CI', detail: '' }));
   store.addFlakeEvents(p.id, null, null, Date.now(), files);
   await health(p.id, r.dir);
-  const bin = join(root, 'bin');
   const log = join(root, 'git.log');
-  mkdirSync(bin);
-  writeFileSync(log, '');
-  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-  writeFileSync(join(bin, 'git'), `#!/bin/sh\necho "$*" >> '${log}'\nexec '${real}' "$@"\n`, { mode: 0o755 });
-  const path = process.env.PATH;
-  process.env.PATH = `${bin}:${path}`;
+  process.env.GIT_TRACE2_EVENT = log; // each git started writes its command there
   try {
     assert.equal((await health(p.id, r.dir)).flakes.length, 10);
   } finally {
-    process.env.PATH = path;
+    delete process.env.GIT_TRACE2_EVENT;
   }
-  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), ['rev-parse -q --verify refs/heads/main']);
+  const started = [...readFileSync(log, 'utf8').matchAll(/^\{"event":"start".*"argv":(\[.*\])\}$/gm)].map((m) => (JSON.parse(m[1]) as string[]).slice(1).join(' '));
+  assert.deepEqual(started, ['rev-parse -q --verify refs/heads/main']);
 });

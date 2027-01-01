@@ -13,15 +13,16 @@ of these days came **after** the audit that was meant to find them. Times are Pa
 
 ## Findings and fixes
 
-1. **The audit found the worst tab freeze, then left it in the report.** #3075 listed "A chat is replayed in one long task" and wrote that its
+1. **The audit listed what most likely froze the tab, then left it in the report.** #3075 listed "A chat is replayed in one long task" and wrote that its
    size was an estimate, which "a dev copy with a 5,000-event chat would settle"[^audit].
    - Nobody measured it. The handoff made from it said "fix when small, else mark them left", and #3084 marked it left.
-   - At 2:24 PM the same day Cara's tab froze for 62 s on it. #3108, #3110, #3129 and #3130 followed, $94.01 in all[^tabcost].
+   - At 2:24 PM the same day Cara's tab froze for 62 s opening a chat that loaded 11,170 entries at once. #3108 never reproduced the full
+     62 s: the same chat held a slowed copy for 10.6 s (ADR 0075), so the link is very likely, not proven. #3108, #3110, #3129 and #3130 followed, $94.01 in all[^tabcost].
    - Three of the brief's five Done-when lines named the server and none named a page, though Cara's words were "the app" and its notes listed browser pages.
    - **Fix (here):** ADR 0072 now names three parts, each with its own guard: the server, the tab, and what shares the box.
      **Handoff (kit):** `handoff-citadel-never-unresponsive.md`, so a "not checked" line goes to someone.
 2. **The quick test pick skipped the test that CI then failed (ledger repeat).** That was 6 of 10 CI refusals: #3082, #3084, #3085, #3106, #3110, #3131[^ci].
-   - #3110 wrote down the exact test at 6:12 PM. #3131 was refused on it just after midnight. A lesson in the queue reaches no one that soon.
+   - #3110 wrote down the exact test that evening. #3131 was refused on it just after midnight. A lesson in the queue reaches no one that soon.
    - #3209 fixed this on Dec 31, outside this effort: all but #3085's test are now picked. A new file in `kit/hooks/` still wasn't.
    - **Fix (here):** the map row and pin for it, with a test.
 3. **Four minions wrote five scripts to time a page, and kept none.** #3110 lost its own and dug it out of its transcript[^scripts].

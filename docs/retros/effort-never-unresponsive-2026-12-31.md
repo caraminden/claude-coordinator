@@ -52,7 +52,7 @@ of these days came **after** the audit that was meant to find them. Times are Pa
 
 ## Where the numbers come from
 
-All run Dec 31, 2026. `NUMS` is the 24 numbers in the brief; `LAND` is `retro-log/2026-12-{29,30,31}/land.md` in the shared folder; handoffs are in its `handoffs/`.
+All run Dec 31, 2026. `NUMS` is 3075, 3080 to 3086, 3097, 3101, 3102, 3106, 3108, 3109, 3110, 3112, 3116, 3124, 3129, 3130, 3131, 3176, 3198, 3199; `LAND` is `retro-log/2026-12-{29,30,31}/land.md` in the shared folder; handoffs are in its `handoffs/`.
 
 [^size]: `citadel-db "select count(distinct t.id), count(*), round(sum(x.cost_usd),2), round(sum(x.duration_ms)/3600000.0,1) from turns x join tickets t on t.id=x.ticket_id where t.project_id=2 and t.number in (NUMS)"`.
 [^ships]: `grep -hE 'timing · ticket/(NUMS)-' LAND`: 43 "landed", 13 "refused", 1 "stopped" (#3075, cut off by the 11:26 outage, not counted). `smoke` and `land conflict` lines for the same branches: 13, of which 3 are also timing lines. 13 + 13 - 3 = 23. Rollbacks: none named in `LAND`.

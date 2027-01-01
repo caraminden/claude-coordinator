@@ -241,10 +241,11 @@ test("Citadel's map picks the tests the named misses broke (#2615)", () => {
     ['public/new-agent.mjs', 'test/typecheck.test.ts'],
     ['public/settings-machines.js', 'test/machine-setup-browser.test.ts'],
     ['src/new-module.ts', 'test/layout-map.test.ts'],
-    // A new hook with no row in HOOKS.md: kit-hooks lists the folder, which the record of reads can't see (#3212).
-    ['kit/hooks/new-hook.ts', 'test/kit-hooks.test.ts'],
   ];
   for (const [p, t] of cases) assert.ok(picks(p).includes(t), `${p} picks ${t}`);
+  // The quick pick too: kit-hooks lists the folder, so the record of what tests read can't see a new hook with no row in HOOKS.md (#3212).
+  const quick = affected(map, ['kit/hooks/new-hook.ts'], tracked, repo, true).run.map((r) => r.test);
+  assert.ok(quick.includes('test/kit-hooks.test.ts'), 'a new kit hook picks kit-hooks');
 });
 
 // #1912: the two cheap guards that #1910 found red on low ships whose own pick missed them.

@@ -1257,8 +1257,7 @@ export class CiHealth {
   /**
    * #1074: the run that tests a red's fix. Once the fix minion's work is on GitHub's `branch` (deps.shipped), its
    * workflow is dispatched there once, unless a run on that tip is there already (queued, running or done: a push's
-   * own CI), or a person has to start it: it takes an input, or runs on GitHub's own runners where that may cost Actions minutes
-   * or the scheme stays off them (runnersFor, gh_runners). A tip with no new work of the
+   * own CI), or a person has to start it: it takes an input, or GitHub's own runners may bill it (runnersFor) or are ruled out (gh_runners). A tip with no new work of the
    * minion's (another land on top) starts nothing. A re-run gone red wakes the minion; green is the back-to-green loop's.
    */
   private async rerun(p: Project, slug: string, branch: string, w: number, mark: RedMark, runs: Run[], inputs: boolean, as: GithubEnv, now: number, save: () => void) {
@@ -1339,14 +1338,12 @@ ${text}`,
       return 'deleted';
     }
     if (!there && !inputs) for (const r of runs.slice(0, 10)) jobs = jobs.length ? jobs : await this.jobs(slug, r, as);
-    // CI_RUNNER=github moves a workflow onto GitHub's runners (the kit's convention), which the red's own jobs can't show.
     const toGithub = !there && !inputs && String((await this.read(`repos/${slug}/actions/variables/CI_RUNNER`, as, true))?.value ?? '').toLowerCase() === 'github';
     const where = runnersFor(jobs, toGithub);
     if (there) next.run = there.id;
     else if (inputs) next.inputs = true;
-    else if (where === 'own') next.dispatched = true;
-    else if (p.gh_runners === 'never') next.hosted = next.never = true;
-    else if (p.gh_runners === 'ok' || (where === 'free' && (await this.read(`repos/${slug}`, as, true))?.private === false)) next.dispatched = true;
+    else if (where !== 'own' && p.gh_runners === 'never') next.hosted = next.never = true;
+    else if (where === 'own' || p.gh_runners === 'ok' || (where === 'free' && (await this.read(`repos/${slug}`, as, true))?.private === false)) next.dispatched = true;
     else next.hosted = true;
     if (mark.rerun && mark.rerun.ticket !== t.id) mark.waited = [...(mark.waited ?? []), mark.rerun.ticket];
     mark.rerun = next;

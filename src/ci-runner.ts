@@ -471,8 +471,8 @@ const standardHosted = (labels: string[]): boolean => labels.length === 1 && /^(
 
 /**
  * Where the next run of a workflow whose last one had these `jobs` goes (#3250): the scheme's own runners, GitHub's standard
- * ones ('free' on a public repo), or what may be billed ('unknown' too: no jobs or labels to read, or a job CI_RUNNER has
- * moved onto GitHub (`toGithub`) since it ran, which doesn't show the runner it gets).
+ * ones ('free' on a public repo), or what may be billed ('unknown' too: no jobs or labels to read, or a job since
+ * moved onto GitHub by the repo variable CI_RUNNER=github, the kit's convention (`toGithub`), which doesn't show the runner it gets).
  */
 export function runnersFor(jobs: { labels: string[]; conclusion: string | null }[], toGithub: boolean): 'own' | 'free' | 'unknown' {
   const own = (j: { labels: string[] }) => j.labels.some((l) => l.toLowerCase() === 'self-hosted');

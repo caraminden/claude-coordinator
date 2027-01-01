@@ -88,7 +88,7 @@ function runLine(s, r) {
     ' ',
     toneChip(tone, word),
     r.started_by ? h('span', { class: 'muted' }, ` run by ${r.started_by}`) : '',
-    r.note ? ` ${r.note}` : '',
+    r.note ? `${r.started_by ? ' ·' : ''} ${r.note}` : '',
     r.cost ? [' · ', h('span', { class: 'tnum' }, money(r.cost))] : '',
   );
 }

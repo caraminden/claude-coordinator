@@ -32,7 +32,7 @@ const HELP = `node ui-measure.mjs <url> [<url>...] [options]
   --sweep                click the visible buttons, tabs and summaries already in --scope (up to 10 per width, each on a
                          fresh load, skipping delete/remove/sign-out labels) and flag the ones that do nothing or freeze
   --no-click <selector>  never let the sweep click a control that matches, is inside or holds a match (repeatable): one
-                         that sends, runs or approves something real. Each page's sweep.skipped_no_click counts them
+                         that sends, runs or approves something real. Each page's sweep.skipped_no_click counts them per selector
   --cookie <name=value>  set a cookie for each url's host (repeatable)
   --header <Name: value> send this header with every request (repeatable)
   --ignore <check:text>  drop findings of that check whose selector contains text (repeatable);
@@ -807,7 +807,8 @@ export async function measure(o) {
           // The control list comes from the view as loaded: a --click may open a dialog that hides the rest.
           const sweepArgs = JSON.stringify({ scope: o.scope, skip: o.click, noClick: o.noClick });
           const sweepNames = (o.click || o.sweep) && o.sweep !== false ? await page.evaluate(`(${sweepList})(${sweepArgs}).map((x) => x.name)`) : null;
-          const skippedNoClick = sweepNames && o.noClick?.length ? (await page.evaluate(`(${sweepList})(${JSON.stringify({ scope: o.scope, skip: o.click })}).length`)) - sweepNames.length : 0;
+          // Per selector, so a mistyped one shows as 0.
+          const skippedNoClick = sweepNames && o.noClick?.length ? await page.evaluate(`((l) => Object.fromEntries(${JSON.stringify(o.noClick)}.map((s) => [s, l.filter(({ c }) => c.closest(s) || c.querySelector(s)).length])))((${sweepList})(${JSON.stringify({ scope: o.scope, skip: o.click })}))`) : {};
           if (o.click) {
             rec.findings.push(...(await clickCheck(page, `document.querySelector(${JSON.stringify(o.click)})`, o.click)));
             if (o.shots) rec.shot_after_click = await shot(page, join(o.shots, `${slug}-${width}-click.png`), { network: false, pointer: true });

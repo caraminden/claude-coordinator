@@ -231,7 +231,7 @@ test('sweep: false keeps --click to its one control, and shot() leaves a hover t
 });
 
 test('--no-click keeps the sweep off a control while the others still get clicked, and counts it', { skip }, async () => {
-  const r = await measure(opts('/no-click', { widths: [1440], sweep: true, noClick: ['.real', '#label'] }));
+  const r = await measure(opts('/no-click', { widths: [1440], sweep: true, noClick: ['.real', '#label', '#typo'] }));
   const f = at(r, 1440).filter((x) => x.check === 'click-no-result');
   // Every button there does nothing, so each one clicked is a finding.
   assert.deepEqual(
@@ -240,7 +240,7 @@ test('--no-click keeps the sweep off a control while the others still get clicke
     JSON.stringify(f),
   );
   const { controls, clicked, skipped_no_click } = r.pages[0].sweep;
-  assert.deepEqual({ controls, clicked, skipped_no_click }, { controls: 1, clicked: 1, skipped_no_click: 2 });
+  assert.deepEqual({ controls, clicked, skipped_no_click }, { controls: 1, clicked: 1, skipped_no_click: { '.real': 1, '#label': 1, '#typo': 0 } });
 });
 
 test('the sweep lists the view before --click changes it', { skip }, async () => {

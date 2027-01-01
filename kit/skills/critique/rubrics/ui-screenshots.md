@@ -150,7 +150,7 @@ ignored finding as a note, never a blocker.
 - `--sweep` and `--click` really click: run the script against a dev copy or preview, never live data. The
   sweep skips delete, remove, sign-out, log-out, discard, erase and destroy labels by itself; keep it off any other
   control that sends, runs or approves something real with `--no-click <selector>` (repeatable; the output's
-  `sweep.skipped_no_click` says how many it kept off, so 0 means the selector matched none). `--ignore` does not stop a
+  `sweep.skipped_no_click` says how many each selector kept off: 0 means it matched none, so look for a typo). `--ignore` does not stop a
   click: it only drops findings.
 - What happens over time can't be seen in a still: a layout shift when a status changes (rule 13),
   motion, focus order. The script's `--click` covers the click; the rest stays with the author's own

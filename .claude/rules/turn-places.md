@@ -37,9 +37,10 @@ go in the same ship, not in follow-ups:
   books (`src/runner-pool.ts`), land reds and fallbacks. A reader you leave as it is goes in a handoff in this ship,
   not only in the risk reason, which nobody picks up.
 - **What a second container shares with the first.** A lent PC runs two (`boxOf` in `public/machine-worker.mjs`): one for
-  minions given the PC's own folders, one for the rest. They share the turns folder and the network but count process ids
-  apart, so a live process in one looks dead from the other. Give each container its own copy of any record kept by pid, as
-  `poolDir` in `src/turn-launch.ts` does, or store which container the pid belongs to, as `src/codex-lock.ts` does.
+  minions given the PC's own folders, one for the rest. They share the turns folder, the home volume and the network but
+  count process ids apart, so a live process in one looks dead from the other. Give each container its own copy of any record kept by pid, as
+  `poolDir` in `src/turn-launch.ts` does, or store which container the pid belongs to and let a
+  holder in the other one expire by a heartbeat, as `src/codex-lock.ts` does.
 - **A new runner** (a model other than Claude's, like Codex or Gemini): its readers are the files that already name
   an existing runner and not the new one. `comm -23 <(rg -l -i codex src public | sort) <(rg -l -i <new> src public | sort)`
   prints them; check each (the review gate, the progress bar's side checks, budgets, keepalives).

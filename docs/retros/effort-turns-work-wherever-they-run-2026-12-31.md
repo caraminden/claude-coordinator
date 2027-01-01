@@ -55,7 +55,7 @@ All run Dec 31, 2026. `LAND` is `retro-log/2026-12-31/land.md` in the shared fol
 [^t8]: `git log -1 --format=%ad` of 9ddd8ee2f (#1882, 02:23) and c92710bd2 (#2070, 19:53), both Nov 25. 444c57b8b (#3211) says both containers kept one record by process number.
 [^before]: `citadel-db "SELECT t.number, sum(e.data LIKE '%tool_result%' AND e.data LIKE '%Unable to connect. Is the computer%') FROM events e JOIN tickets t ON t.id=e.ticket_id WHERE t.project_id=10 AND t.number IN (154,155,165) AND e.kind='claude' AND e.created_at<1798745977000 GROUP BY 1"`: 11, 6 and 20. It counts results holding that wording, tool searches included.
 [^after]: The same query for project 2, numbers 3216 and 3220, after 1798764000000: 0. Calls: `sum(e.data LIKE '%"name":"mcp__thread__%')`, 9 and 8. Where they ran: `journalctl --user --since "2026-12-31 12:25" | grep "machine sync: "` names both "from cara-desktop".
-[^wait]: `wait_records` for #3213: "blocked" from 11:20:54 to 11:31:38.
+[^wait]: `citadel-db "SELECT w.at, w.data FROM wait_records w JOIN tickets t ON t.id=w.ticket_id WHERE t.project_id=2 AND t.number=3213 AND w.kind='state'"`: "blocked" from 11:20:54 to 11:31:38. The pick is in #3213's chat.
 [^briefs]: First messages of minions made since Dec 1 holding "a real turn on", "made from a turn on" or "real … on a lent", read by hand: #3211 and #3213 want a lent PC. Other wordings would be missed.
 [^gemini]: `citadel-db "SELECT t.number, count(*) FROM events e JOIN tickets t ON t.id=e.ticket_id WHERE e.created_at>1796169600000 AND e.kind='claude' AND e.data LIKE '%\"name\":\"mcp__thread__generate_image_gemini\"%' GROUP BY 1"`: TWIReader #125 once, #126 twice.
-[^kept]: `du -sk` of every scheme's `shared/.citadel-sync/kept`; kept worktree and chat files are elsewhere and not counted.
+[^kept]: `du -sk ~/.local/share/claude-coordinator/projects/*/shared/.citadel-sync/kept` at about 6:40 PM; kept worktree and chat files are elsewhere and not counted.

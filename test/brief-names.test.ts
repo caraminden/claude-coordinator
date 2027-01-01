@@ -3,8 +3,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { namesWarning } from '../src/brief-names.ts';
-import { agentToken, bootServer, tempRoot } from './helpers.ts';
+import { namesWarning, shippedWarning } from '../src/brief-names.ts';
+import { agentToken, bootServer, tempRoot, until } from './helpers.ts';
 import { json } from './typed.ts';
 
 // The names check on new briefs (#2790): a warning, never a refusal, for a repo file, function or tool that isn't there.
@@ -68,6 +68,61 @@ test('create_ticket in any scheme gets the warning in its notes and the minion i
     assert.equal(res.status, 201);
     const { notes } = await json<{ notes: string[] }>(res);
     assert.equal(notes.filter((n) => n.startsWith('Names check') && n.includes('message_taskmaster')).length, 1, notes.join('\n'));
+  } finally {
+    await s.stop();
+  }
+});
+
+test("a brief that calls an open minion's work shipped, with nothing of it on main, is warned (#3222)", async () => {
+  git('commit', '-qm', '#5 Add the box', '--allow-empty');
+  git('commit', '-qm', 'Merge the lid (#6)', '--allow-empty');
+  git('commit', '-qm', '#70 Another', '--allow-empty');
+  const open = new Set([5, 6, 7, 8]);
+  const warned = async (text: string, more: object = {}) => (await shippedWarning([{ text, ...more }], { repo, open: (n) => open.has(n), done: 'Posted' }))?.match(/names (.*?), still/)?.[1] ?? null;
+  const part = (body: string) => `# H\n\n## Already shipped on this\n${body}\n\n## Leave alone\n#8\n`;
+
+  assert.equal(await warned(part('#7 added startLater.')), '#7', '#70 on main is not #7');
+  assert.equal(await warned(part('- #5 made the box.\n- #8 added the\n  latch.\n- #7 did too.')), '#8, #7');
+  assert.equal(await warned('Done when x. Already shipped on this: #7 added the latch. Leave alone: #8.'), '#7', 'a label in a line');
+  assert.equal(await warned(part('#5 and #6 shipped it; PR #7 was its pull request, and #9 is closed.')), null, 'on main, a pull request, a closed one');
+  assert.equal(await warned(part('#7 adds the latch, which is not on main yet.')), null);
+  assert.equal(await warned(part("#7 adds the latch. It hasn't shipped.")), null);
+  assert.equal(await warned(part('#7 added the latch.'), { after: 7 }), null, 'start_after #7');
+  assert.equal(await warned('## Goal\n#7 added the latch.'), null, 'only the Already shipped section');
+  assert.equal(await shippedWarning([{ text: part('#7 did.') }], { repo: null, open: () => true, done: 'Posted' }), null);
+});
+
+test("a card, create_ticket and a person's Start give the shipped warning, in any scheme (#3222)", async () => {
+  const s = await bootServer();
+  try {
+    const { data: p } = await s.call('/api/projects', { name: 'Boxes', source: 'folder', folder: repo });
+    const tm = (await s.call(`/api/projects/${p.id}`)).data.coordinator;
+    const { data: sibling } = await s.call(`/api/projects/${p.id}/tickets`, { title: 'Latch', message: 'Add a latch.', model: 'claude-sonnet-5-5', effort: 'medium' });
+    const handoffs = join(s.data, 'projects', String(p.id), 'shared', 'project', 'handoffs');
+    mkdirSync(handoffs, { recursive: true });
+    const handoff = join(handoffs, 'lid.md');
+    writeFileSync(handoff, `# Lid\n\n## Already shipped on this\n#${sibling.number} added the latch.\n`);
+    // A second handoff for the card: one already started from is refused.
+    const second = join(handoffs, 'hinge.md');
+    writeFileSync(second, `# Hinge\n\n## Already shipped on this\n#${sibling.number} added the latch.\n`);
+    const warning = new RegExp(`Shipped check .*names #${sibling.number}, still open.*start_after`);
+    const asAgent = async <T>(by: { id: number }, path: string, body: object) => {
+      await until(`#${by.id} idle`, async () => (await s.call(`/api/tickets/${by.id}`)).data.ticket.status !== 'running');
+      const res = await fetch(`${s.base}${path}`, { method: 'POST', headers: { Authorization: `Bearer ${agentToken(s.data, by.id)}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      assert.equal(res.status, 201, await res.clone().text());
+      return json<T>(res);
+    };
+
+    const made = await asAgent<{ notes: string[] }>(tm, `/api/projects/${p.id}/tickets`, { model: 'claude-sonnet-5-5', effort: 'medium', properties: { type: 'chore' }, title: 'Lid now', message: `Start from the handoff ${handoff}` });
+    assert.match(made.notes.join('\n'), warning);
+
+    const option = { label: 'Start the lid', recommended: true, start: { handoff: second, title: 'Hinge', type: 'chore' } };
+    // The unfinished minion's own card, as when it hands off the rest of its work.
+    const card = await asAgent<{ id: string; warning?: string }>(sibling, `/api/tickets/${sibling.id}/questions`, { questions: [{ question: 'Start it?', options: [option, { label: 'Not now', why_not: 'Slower' }] }] });
+    assert.match(card.warning ?? '', warning, 'one start is checked too');
+
+    assert.equal((await s.call(`/api/tickets/${sibling.id}/answer`, { questionId: card.id, answers: [{ selected: ['Start the lid'] }] })).status, 202);
+    await until('the Start says so', async () => ((await s.call(`/api/tickets/${tm.id}/events?after=0`)).data as { data: string }[]).some((e) => e.data.includes('brief warnings') && e.data.includes('Shipped check')));
   } finally {
     await s.stop();
   }

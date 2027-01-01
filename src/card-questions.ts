@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { choicesPage, optionImageProblem, pageTitle } from './artifacts.ts';
 import { handoffSetWarning } from './brief-lint.ts';
+import { openMinion, shippedWarning } from './brief-names.ts';
 import { cleanStart, resolveAfters, type CardStart } from './card-starts.ts';
 import type { Ticket } from './db.ts';
 import { HttpError, oneOf, str, type App, type TicketView } from './http.ts';
@@ -138,12 +139,24 @@ export async function cleanQuestions(app: App, ticket: Ticket | TicketView, raw:
   return questions;
 }
 
-/** The handoff-set check (src/brief-lint.ts) on a card's start options: their handoffs read once cleanStart has placed them in the shared folder. */
-export async function setWarning(questions: { options: { start?: CardStart }[] }[]): Promise<string | null> {
-  const paths = [...new Set(questions.flatMap((q) => q.options.flatMap((o) => (o.start ? [o.start.handoff] : []))))];
-  if (paths.length < 2) return null;
-  const files = await Promise.all(paths.map(async (path) => ({ path, text: await readFile(path, 'utf8').catch(() => '') })));
-  return handoffSetWarning(files);
+/**
+ * The checks on a card's start options, their handoffs read once cleanStart has placed them in the shared folder: the
+ * set check (src/brief-lint.ts), and a handoff calling an open minion's work shipped (src/brief-names.ts).
+ */
+export async function setWarning(app: App, projectId: number, questions: { options: { start?: CardStart }[] }[]): Promise<string | null> {
+  const starts = questions.flatMap((q) => q.options.flatMap((o) => (o.start ? [o.start] : [])));
+  if (!starts.length) return null;
+  const read = new Map<string, Promise<string>>();
+  for (const { handoff } of starts)
+    if (!read.has(handoff))
+      read.set(
+        handoff,
+        readFile(handoff, 'utf8').catch(() => ''),
+      );
+  const files = await Promise.all([...read].map(async ([path, text]) => ({ path, text: await text })));
+  const claims = await Promise.all(starts.map(async (s) => ({ text: await read.get(s.handoff)!, after: s.start_after, build: s.build })));
+  const shipped = await shippedWarning(claims, { repo: app.store.getProject(projectId)?.repo_dir ?? null, open: openMinion(app.store, projectId), done: 'The card was still posted' });
+  return [handoffSetWarning(files), shipped].filter(Boolean).join('\n') || null;
 }
 
 /** The page a choices card opens (#804): a mock kit page with pick bars in the minion's folders, whose Send dock answers the card. */

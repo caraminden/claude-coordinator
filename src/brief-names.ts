@@ -2,6 +2,7 @@
 // repo file, function or tool that is not there"). Beside briefWarning (src/brief-lint.ts): it only ever warns.
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
+import type { Store } from './db.ts';
 import { gitOut } from './git.ts';
 
 /** A sentence that says the named thing is made by this work, or is already known to be gone. */
@@ -139,4 +140,80 @@ export async function namesWarning(text: string, ctx: NamesContext): Promise<str
   if (!missing.size) return null;
   const list = [...missing].slice(0, 8).map((s) => `\`${s}\``);
   return `Names check (citadel:briefing): it names ${list.join(', ')}${missing.size > list.length ? ` and ${missing.size - list.length} more` : ''}, which ${missing.size === 1 ? "isn't" : "aren't"} there (the repo's main, or the minion's tools). The minion was still created: send it the right name with message_ticket, or ignore this if its work makes it.`;
+}
+
+/** A label or heading that ends an "Already shipped" section written without one. */
+const NEXT_LABEL = /\b(?:leave[\s-]*alone|ruled out|read first|expected cost)\b/i;
+/** Words that say a named minion's work isn't on main, or that the new one waits for it. */
+const NOT_YET = /(?:\bnot|n['’]t|\bnever)\s+(?:yet\s+|been\s+)?(?:on main|shipped|landed|merged|live|there)\b|\bunshipped\b|\bnothing\s+(?:of\s+[^.]{0,30})?on main\b|\bstart[\s_-]?after\b|\bwaits? (?:for|on)\b/i;
+/** A minion's number: not a pull request's. */
+const MINION = /(?<![\w/#]|\bPRs? )#(\d+)\b/g;
+
+/** Every "Already shipped" section: a heading's whole section, else from the label to a blank line or the next part. */
+function shippedParts(text: string): string[] {
+  const lines = text.split('\n');
+  return lines.flatMap((line, i) => {
+    const at = line.search(/already[\s-]*shipped/i);
+    if (at < 0) return [];
+    const heading = /^#+\s/.test(line);
+    const end = lines.findIndex((l, j) => j > i && (/^#+\s/.test(l) || (!heading && (!l.trim() || NEXT_LABEL.test(l)))));
+    const part = [line.slice(at), ...lines.slice(i + 1, end < 0 ? undefined : end)].join('\n');
+    return [heading ? part : part.split(NEXT_LABEL)[0]];
+  });
+}
+
+/** The minions the text's "Already shipped" sections name, less those they say aren't on main yet. */
+function calledShipped(text: string): number[] {
+  const named = new Set<number>();
+  const notYet = new Set<number>();
+  for (const part of shippedParts(text)) {
+    let before: number[] = [];
+    for (const sentence of part.split(/(?<=[.!?;])\s+|\n\s*\n|\n(?=\s*(?:[-*]|\d+\.)\s)/)) {
+      const here = [...sentence.matchAll(MINION)].map((m) => Number(m[1]));
+      for (const n of here) named.add(n);
+      // "#12 adds it. Not on main yet." speaks of the sentence before.
+      if (NOT_YET.test(sentence)) for (const n of here.length ? here : before) notYet.add(n);
+      before = here;
+    }
+  }
+  return [...named].filter((n) => !notYet.has(n));
+}
+
+/** Whether the scheme's minion #n is still open, so its work may not be done. */
+export const openMinion = (store: Store, projectId: number) => (n: number) => {
+  const t = store.getTicketByNumber(projectId, n);
+  return !!t && t.kind !== 'coordinator' && t.status !== 'closed';
+};
+
+/** A brief or handoff to check: `after` is the minion it starts after, `build` its Plot branch. */
+export interface ShippedClaim {
+  text: string;
+  after?: number;
+  build?: number | null;
+}
+
+/**
+ * A handoff or brief that says an open minion already shipped something when no commit on main is that minion's (#3222),
+ * as one warning line, or null. A git that can't say warns of nothing. `done` says what happened anyway.
+ */
+export async function shippedWarning(claims: ShippedClaim[], { repo, open, done }: { repo: string | null; open: (n: number) => boolean; done: string }): Promise<string | null> {
+  if (!repo) return null;
+  const missing = new Set<number>();
+  for (const claim of claims) {
+    const asked = calledShipped(claim.text).filter((n) => n !== claim.after && open(n));
+    if (!asked.length) continue;
+    const there = new Set<number>();
+    let read = false;
+    for (const ref of ['main', 'origin/main', 'HEAD', ...(claim.build ? [`build/${claim.build}`] : [])]) {
+      const out = await gitOut(['log', ref, '--format=%s', '-E', `--grep=#(${asked.join('|')})([^0-9]|$)`, '--'], repo);
+      if (out == null) continue;
+      read = true;
+      // A commit is a minion's by its title's "#N", "WIP #N" or closing "(#N)".
+      for (const title of out.split('\n')) for (const m of title.matchAll(/^(?:WIP )?#(\d+)\b|\(#(\d+)\)$/g)) there.add(Number(m[1] ?? m[2]));
+    }
+    if (read) for (const n of asked) if (!there.has(n)) missing.add(n);
+  }
+  if (!missing.size) return null;
+  const list = [...missing].map((n) => `#${n}`).join(', ');
+  return `Shipped check (citadel:briefing): "Already shipped" names ${list}, still open with no commit on main. ${done}: give the start \`start_after\` ${list}, or say in that section the work isn't on main yet.`;
 }

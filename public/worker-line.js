@@ -9,6 +9,7 @@ import { openDialog } from './ui/dialog.js';
 import { optimistic } from './ui/optimistic.js';
 import { toast } from './ui/status.js';
 import { emptyCard, toneChip } from './look.js';
+import { drawTicket, ticketCopies } from './ticket-copies.js';
 import { dragReorder } from './reorder.js';
 import { applyMove, applyStart, dropped, laneSaid, lineGroups, lineWhy, nextUrgent, ownSaid } from './worker-linemath.js';
 
@@ -34,7 +35,7 @@ let latest;
 
 // ---------- marking one Urgent ----------
 
-const minionObjects = (/** @type {number} */ id) => new Set(/** @type {Ticket[]} */ ([view?.tickets?.get(id), view?.ticket?.id === id && view.ticket].filter(Boolean)));
+const minionObjects = (/** @type {number} */ id) => ticketCopies(id);
 
 /**
  * Mark or unmark `row` ({ ticket, number, title }): it shows at once here, in its header and its row, and the request
@@ -56,8 +57,7 @@ export function setUrgent(row, on, before, { undoing = false } = {}) {
   const others = [...was.values(), g?.urgent.find((r) => r.ticket === id)].some((u) => u?.kind && u.kind !== 'person'); // the server can't take its reason back from a press
   const show = (/** @type {Ticket['urgent'] | undefined} */ mark) => {
     for (const t of minionObjects(id)) t.urgent = mark === undefined ? (was.get(t) ?? null) : mark;
-    renderSidebar();
-    if (view?.id === id) renderTicketHead();
+    drawTicket(id);
     draw();
   };
   if (!undoing)
@@ -86,8 +86,7 @@ export function setUrgent(row, on, before, { undoing = false } = {}) {
       await read();
       drop(op);
       draw();
-      renderSidebar();
-      if (view?.id === id) renderTicketHead();
+      drawTicket(id);
     })
     .catch(() => {
       drop(op); // a later press stands in its place, or it's rolled back
@@ -151,11 +150,8 @@ export function setStartNow(row, on) {
   const op = { row, on, by: me, at: Date.now(), dead: false };
   const show = (/** @type {Ticket['start_now'] | undefined} */ mark) => {
     for (const t of minionObjects(id)) t.start_now = mark === undefined ? (was.get(t) ?? null) : mark;
-    renderSidebar();
-    if (view?.id === id) {
-      renderTicketHead();
-      renderTyping();
-    }
+    drawTicket(id);
+    if (view?.id === id) renderTyping();
     draw();
   };
   const done = () => starts.includes(op) && starts.splice(starts.indexOf(op), 1);

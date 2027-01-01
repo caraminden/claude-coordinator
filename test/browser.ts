@@ -209,3 +209,10 @@ export function serveUi(page: string): Promise<App> {
     res.writeHead(200, { 'content-type': m[2] === 'js' ? 'text/javascript' : 'text/css' }).end(readFileSync(join(pub, 'ui', m[1])));
   });
 }
+
+/** Right-click `selector` as a mouse does, and wait for Citadel's own menu. */
+export async function rightClick(page: Page, selector: string) {
+  const { x, y } = await page.centre(selector);
+  for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x, y, button: 'right', clickCount: 1 });
+  await waitFor(page, 'the menu', '!!document.querySelector(".cui-menu")');
+}

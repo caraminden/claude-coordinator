@@ -310,10 +310,12 @@ button.live-new:hover { background: color-mix(in srgb, var(--done) 8%, var(--pan
   @keyframes live-bump { 0% { background: color-mix(in srgb, var(--done) 26%, var(--panel)); } }
 }
 
-/* Pointing at something for a chat you aren't in (#3242, point-box.js). */
+/* Renaming a minion (#3242, rename-minion.js). */
 .rename-minion { display: flex; gap: var(--space-2); }
 .rename-minion input { flex: 1; min-width: 0; }
 .rename-dialog { width: min(28rem, calc(100vw - 2rem)); }
+
+/* Pointing at something for a chat you aren't in (#3242, point-box.js). */
 .point-dialog { width: min(32rem, calc(100vw - 2rem)); }
 /* One line round the field: the form's own, which carries the focus ring. */
 .point-dialog .cui-composer-input { border: 0; }

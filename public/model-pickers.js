@@ -2,6 +2,7 @@
 /** @import { Ticket } from './types.js' */
 import { api, h, openView, view } from './base.js';
 import { codex, gemini } from './core.js';
+import { ticketCopies } from './ticket-copies.js';
 import { optimistic } from './ui/optimistic.js';
 import { CLAUDE_MODELS, EFFORT_LEVELS } from './model-table.js';
 
@@ -156,7 +157,7 @@ export function setTicketField(chatId, field, value, shown, row = null) {
   const was = t[field];
   /** @param {unknown} v */
   const show = (v) => {
-    for (const x of new Set([t, row, view?.tickets?.get(chatId)])) if (x) Object.assign(x, { [field]: v });
+    for (const x of ticketCopies(chatId, t)) Object.assign(x, { [field]: v });
     if (view?.ticket === /** @type {unknown} */ (t)) renderModelPicker();
   };
   const mine = Array.isArray(value) ? value.join('\n') : value;
@@ -172,13 +173,13 @@ export function setTicketField(chatId, field, value, shown, row = null) {
 
 /**
  * The model and effort pickers as rows of a minion's right-click menu (#3242): Claude's models; the others need a sign-in
- * only the chat's own picker explains. @param {Ticket} t @returns {import('./ui/menu.js').MenuItem[]}
+ * only the chat's own picker explains. Fable is left out for a scheme that isn't open, which may have switched it off. @param {Ticket} t @returns {import('./ui/menu.js').MenuItem[]}
  */
 export function modelItems(t) {
   /** @param {'model' | 'effort'} field @param {string | null} value @param {string} label @returns {import('./ui/menu.js').MenuItem} */
   const choice = (field, value, label) => ({ label, checked: (t[field] || null) === value, run: () => setTicketField(t.id, field, value, value ? label : 'the default', t) });
   const def = (/** @type {string | null | undefined} */ v) => `Default${v ? ` (${v})` : ''}`;
-  const fableOff = view?.projectId === t.project_id && view?.project?.fable_ok === 'off';
+  const fableOff = view?.projectId !== t.project_id || view?.project?.fable_ok === 'off';
   const models = MODELS.filter(([id]) => t.model === id || !(fableOff && /fable/.test(id)));
   const other = t.model && !models.some(([id]) => id === t.model) ? [[t.model, modelName(t.model)]] : [];
   return [

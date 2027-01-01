@@ -4,6 +4,7 @@
 /** @typedef {(text: string) => unknown} SendText */
 import { account, api, h, me } from './base.js';
 import { usage } from './core.js';
+import { ticketCopies } from './ticket-copies.js';
 import { optimistic } from './ui/optimistic.js';
 
 /** What re-reading the minion's context costs a new payer, at $8 per million tokens (the handoff's rate). */
@@ -38,12 +39,12 @@ export function takeOver(t, shown = () => {}) {
   return optimistic({
     sets: `assign:${t.id}`,
     apply: () => {
-      t.properties = /** @type {Ticket['properties']} */ ({ ...t.properties, assigned: me });
+      for (const x of ticketCopies(t.id, t)) x.properties = /** @type {Ticket['properties']} */ ({ ...x.properties, assigned: me });
       shown(true);
     },
     send: () => api(`api/tickets/${t.id}/properties`, { method: 'PUT', body: { properties: { assigned: me } } }),
     undo: () => {
-      t.properties = /** @type {Ticket['properties']} */ ({ ...t.properties, assigned: was });
+      for (const x of ticketCopies(t.id, t)) x.properties = /** @type {Ticket['properties']} */ ({ ...x.properties, assigned: was });
       shown(false);
     },
     label: 'take it over',

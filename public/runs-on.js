@@ -2,22 +2,17 @@
 // person's own. Opened from the minion's page and its right-click menu.
 /** @import { RunsOnChoice, Ticket } from './types.js' */
 import { ago, api, h, view } from './base.js';
-import { renderSidebar } from './sidebar.js';
-import { renderTicketHead } from './thread-head.js';
+import { drawTicket, ticketCopies } from './ticket-copies.js';
 import { openDialog } from './ui/dialog.js';
 import { optimistic } from './ui/optimistic.js';
 
-/** @param {number} id */
-const objects = (id) => new Set(/** @type {Ticket[]} */ ([view?.tickets?.get(id), view?.ticket?.id === id && view.ticket].filter(Boolean)));
-
 /** @param {Pick<Ticket, 'id' | 'number'>} t @param {string} on */
 function setRunsOn(t, on) {
-  const was = new Map([...objects(t.id)].map((o) => [o, o.runs_on ?? null]));
+  const was = new Map([...ticketCopies(t.id)].map((o) => [o, o.runs_on ?? null]));
   /** @param {(o: Ticket) => Ticket['runs_on']} of */
   const show = (of) => {
-    for (const o of objects(t.id)) o.runs_on = of(o);
-    renderSidebar();
-    if (view?.id === t.id) renderTicketHead(); // the typing line too
+    for (const o of ticketCopies(t.id)) o.runs_on = of(o);
+    drawTicket(t.id); // the typing line too
   };
   optimistic({
     key: `runs-on:${t.id}`,

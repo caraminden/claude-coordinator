@@ -6,7 +6,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, afterEach, before, test } from 'node:test';
 import { Store } from '../src/db.ts';
-import { chromium, launch, waitFor, type Browser, type Page } from './browser.ts';
+import { chromium, launch, rightClick, waitFor, type Browser, type Page } from './browser.ts';
 import { bootServer, until, type Booted } from './helpers.ts';
 
 const bin = chromium();
@@ -68,11 +68,6 @@ const home = (id = minion.id) => open(`#/p/${scheme}`, rowOf(id));
 const KEYS = { ArrowLeft: 37, ArrowRight: 39, Escape: 27 };
 async function press(page: Page, key: keyof typeof KEYS) {
   for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: KEYS[key] });
-}
-async function rightClick(page: Page, selector: string) {
-  const { x, y } = await page.centre(selector);
-  for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x, y, button: 'right', clickCount: 1 });
-  await waitFor(page, 'the menu', '!!document.querySelector(".cui-menu")');
 }
 const labels = (page: Page) => page.eval<string[]>('[...document.querySelectorAll(".cui-menu .cui-menu-label")].map((b) => b.textContent)');
 const kind = (page: Page) => page.eval<string>('document.querySelector(".cui-menu .cui-menu-kind").textContent');
@@ -209,6 +204,56 @@ test('a file is pinned from its row in Files', { skip }, async () => {
   });
   await pick(page, 'Unpin');
   await until('no pins', async () => (await pins()) === 0);
+});
+
+test('Home, whose schemes are not open, shows each change on its own row', { skip }, async () => {
+  const t = await start('Weigh the gold');
+  const store = new Store(join(srv.root, 'data', 'coordinator.db'));
+  store.addEvent(t.id, 'question', { id: 'q1', questions: [] }); // Home lists what waits on you
+  store.db.close();
+  const row = rowOf(t.id);
+  for (const first of ['#/home', `#/p/${scheme}`]) {
+    // Home opened cold, then over its own scheme, whose list holds a second copy of the row's minion.
+    const page = await open(first, first === '#/home' ? '.home-panel' : row);
+    await page.eval('location.hash = "#/home"');
+    await waitFor(page, 'its row on Home', `!!document.querySelector('.home-panel ${row}')`);
+    const offers = (label: string) =>
+      until(`the menu to offer ${label}`, async () => {
+        await rightClick(page, `.home-panel ${row}`);
+        return (await labels(page)).some((l) => l.startsWith(label));
+      });
+    await offers('Mark Urgent');
+    await pick(page, 'Mark Urgent');
+    await until('Urgent to be saved', async () => !!(await ticket(t.id)).urgent);
+    await offers('Take off Urgent');
+    await pick(page, 'Take off Urgent');
+    await until('it to be off', async () => !(await ticket(t.id)).urgent);
+    await page.eval('[...document.querySelectorAll(".cui-toast-action")].at(-1).click()');
+    await until('the undo to put Urgent back', async () => !!(await ticket(t.id)).urgent);
+    await offers('Take off Urgent');
+    await pick(page, 'Take off Urgent');
+    await until('it to be off again', async () => !(await ticket(t.id)).urgent);
+    const name = `Weighed from ${first}`;
+    await rightClick(page, `.home-panel ${row}`);
+    await pick(page, 'More…');
+    await pick(page, 'Rename…');
+    await waitFor(page, 'the box', '!!document.querySelector(".rename-minion input")');
+    await page.eval(`{ const b = document.querySelector(".rename-minion input"); b.value = ${JSON.stringify(name)}; b.form.requestSubmit(); }`);
+    await waitFor(page, 'the new name on Home', `document.querySelector('.home-panel ${row}').textContent.includes(${JSON.stringify(name)})`);
+  }
+});
+
+test('Shift+F10 opens the same menu on a focused row, and the Taskmaster has its own', { skip }, async () => {
+  const page = await home();
+  await waitFor(page, 'the computer problem over the list, which moves it down', '!!document.querySelector(".mprob")');
+  await rightClick(page, '#coordinator-row a');
+  const got = await labels(page);
+  assert.ok(got.some((l) => l.startsWith('Model:')) && !got.includes('Put to sleep') && !got.includes('Dismiss minion'), got.join(' | '));
+  await press(page, 'Escape');
+  await page.eval(`document.querySelector(${JSON.stringify(rowOf(minion.id))}).focus()`);
+  for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'F10', code: 'F10', windowsVirtualKeyCode: 121, modifiers: 8 });
+  await waitFor(page, 'the menu', '!!document.querySelector(".cui-menu")');
+  await has(page, 'Put to sleep', 'More…');
 });
 
 // A test server has no CI and no apps, so these two rows are drawn by hand as ci.js and rail.js draw them.

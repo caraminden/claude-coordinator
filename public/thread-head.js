@@ -17,6 +17,7 @@ import { jobOf, SHIP, workingBy } from './threadstate.js';
 import { propertyChip } from './properties.js';
 import { chainLink } from './chains.js';
 import { onboardingStrip } from './settings.js';
+import { drawTicket, ticketCopies } from './ticket-copies.js';
 import { optimistic } from './ui/optimistic.js';
 import { replyChips } from './replies.js';
 import { releaseChip } from './releases.js';
@@ -439,9 +440,8 @@ export function setAsleep(t, on) {
   const was = t.asleep ?? null;
   /** @param {Ticket['asleep']} v */
   const show = (v) => {
-    for (const x of new Set([t, view?.tickets?.get(t.id), view?.ticket?.id === t.id && openView().ticket])) if (x) x.asleep = v;
-    renderSidebar();
-    if (view?.id === t.id) renderTicketHead();
+    for (const x of ticketCopies(t.id, t)) x.asleep = v;
+    drawTicket(t.id);
     refreshInbox();
   };
   return optimistic({
@@ -719,9 +719,8 @@ export function unpark(t) {
   const was = { state: t.state, parked_for: t.parked_for, held_brief: t.held_brief };
   /** @param {Partial<Ticket>} v */
   const show = (v) => {
-    for (const x of new Set([t, view?.tickets?.get(t.id), view?.ticket?.id === t.id && openView().ticket])) if (x) Object.assign(x, v);
-    renderSidebar();
-    if (view?.id === t.id) renderTicketHead();
+    for (const x of ticketCopies(t.id, t)) Object.assign(x, v);
+    drawTicket(t.id);
   };
   optimistic({
     sets: `unpark:${t.id}`,
@@ -738,9 +737,8 @@ export function setStatus(t, status) {
   const was = t.status;
   /** @param {Ticket['status']} s */
   const show = (s) => {
-    for (const x of new Set([t, view?.tickets?.get(t.id), view?.ticket?.id === t.id && openView().ticket])) if (x) x.status = s;
-    renderSidebar();
-    if (view?.id === t.id) renderTicketHead();
+    for (const x of ticketCopies(t.id, t)) x.status = s;
+    drawTicket(t.id);
   };
   // The server's echo can't move Needs you here, since this page already changed the minion: fetch it once the server has it.
   optimistic({

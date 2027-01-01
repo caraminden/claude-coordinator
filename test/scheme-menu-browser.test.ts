@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { after, afterEach, before, test } from 'node:test';
 import { bootServer, until, type Booted } from './helpers.ts';
-import { chromium, launch, waitFor, type Browser, type Page } from './browser.ts';
+import { chromium, launch, rightClick, waitFor, type Browser, type Page } from './browser.ts';
 
 const bin = chromium();
 const skip = !bin && 'no headless Chromium in ~/.cache/ms-playwright';
@@ -48,11 +48,6 @@ async function open(hash: string, ready: string) {
 }
 const chat = () => open(`#/p/${other}/t/${minion.number}`, '!!document.querySelector(".composer textarea") && !!document.querySelector("#log .msg.user") && !!document.querySelector("#schemes-shelf .scheme-row")');
 
-async function rightClick(page: Page, selector: string) {
-  const { x, y } = await page.centre(selector);
-  for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x, y, button: 'right', clickCount: 1 });
-  await waitFor(page, 'the menu', '!!document.querySelector(".cui-menu")');
-}
 const labels = (page: Page) => page.eval<string[]>('[...document.querySelectorAll(".cui-menu .cui-menu-label")].map((b) => b.textContent)');
 const kind = (page: Page) => page.eval<string>('document.querySelector(".cui-menu .cui-menu-kind").textContent');
 const pick = (page: Page, label: string) => page.eval(`[...document.querySelectorAll(".cui-menu .cui-menu-item")].find((b) => b.querySelector(".cui-menu-label").textContent === ${JSON.stringify(label)}).click()`);

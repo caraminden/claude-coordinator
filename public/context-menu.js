@@ -1,7 +1,7 @@
 // Citadel's own right-click menu on its pages (#1663; Cara picked take B on #1661, 2026-11-22: "B · Citadel's own menu").
 // Right-click (or Shift+F10 / the Menu key) on a minion row, a scheme (#3242), a message, a card, a file, a code block, a release, a link
 // or empty space: a menu headed by what it is, "Point at this", "Point and draw…" and "That was wrong" (#3143: with the page's last minute) first (they took the 🎯 button's
-// place on a mouse), then that thing's own actions. Every action is one a button already does. Text boxes and
+// place on a mouse), then that thing's own actions. Every action is one the server already took: nearly all have a button too (not Rename or Mark read). Text boxes and
 // Shift+right-click keep the browser's menu. The menu itself is Citadel UI's (ui/menu.js), which apps get too.
 import { account, dismissedWhen, isCoordinator, jumpHref, me, pacificIso, taskmasterName, threadHref, view } from './base.js';
 import { drawAll } from './bubbles.js';
@@ -11,7 +11,8 @@ import { jobOf } from './threadstate.js';
 import { freshSession, renderTicketHead, setAsleep, setStatus, togglePin, unpark } from './thread-head.js';
 import { fileRows, setPinned } from './artifacts.js';
 import { appReload } from './frames.js';
-import { homeTicket, redrawHome } from './home.js';
+import { homeTicket } from './home.js';
+import { drawTicket } from './ticket-copies.js';
 import { allRows } from './machine-rows.js';
 import { managesRoles, pausePc } from './machine-role-cards.js';
 import { modelItems } from './model-pickers.js';
@@ -244,31 +245,17 @@ function minionMenu(row, t) {
   const ref = coord ? taskmasterName(t.project_id) : `#${t.number ?? t.id}`;
   const link = abs(threadHref(t));
   const live = t.status !== 'closed';
-  // Each action shows in the list it was picked from: the sidebar and the open chat, and Home's own rows.
-  const redraw = () => {
-    renderSidebar();
-    if (view?.id === t.id) renderTicketHead();
-    redrawHome();
-  };
-  /** @param {MenuItem} item @returns {MenuItem} */
-  const act = (item) =>
-    needsServer({
-      ...item,
-      run: (e) => {
-        item.run?.(e);
-        redrawHome();
-      },
-    });
+  const redraw = () => drawTicket(t.id);
   /** @type {MenuItem | undefined} */
   let state;
-  if (t.status === 'running' || t.limit_resume_at || t.approvals || jobOf(t)) state = act({ label: t.status === 'running' || t.limit_resume_at || t.approvals ? 'Stop turn' : 'Stop its job', icon: '■', run: () => stopChat(t, redraw) });
-  else if (!live) state = act({ label: 'Reopen', icon: '⏵', keys: `Dismissed ${dismissedWhen(t.closed_at)?.short ?? ''}`.trim(), run: () => setStatus(t, 'idle') });
-  else if (t.state === 'parked' || t.parked_for) state = act({ label: 'Unseal', icon: '⏵', run: () => unpark(t) });
+  if (t.status === 'running' || t.limit_resume_at || t.approvals || jobOf(t)) state = needsServer({ label: t.status === 'running' || t.limit_resume_at || t.approvals ? 'Stop turn' : 'Stop its job', icon: '■', run: () => stopChat(t, redraw) });
+  else if (!live) state = needsServer({ label: 'Reopen', icon: '⏵', keys: `Dismissed ${dismissedWhen(t.closed_at)?.short ?? ''}`.trim(), run: () => setStatus(t, 'idle') });
+  else if (t.state === 'parked' || t.parked_for) state = needsServer({ label: 'Unseal', icon: '⏵', run: () => unpark(t) });
   // The head's Fresh session, which asks first.
-  else if (coord) state = t.session_id && !t.fresh_pending ? act({ label: 'Fresh session…', icon: '✦', run: () => freshSession(t) }) : undefined;
+  else if (coord) state = t.session_id && !t.fresh_pending ? needsServer({ label: 'Fresh session…', icon: '✦', run: () => freshSession(t) }) : undefined;
   // The head's Dismiss, behind a question here: a right-click is easier to slip on (the spec: "Asks first").
   else
-    state = act({
+    state = needsServer({
       label: 'Dismiss minion',
       icon: '✕',
       danger: true,
@@ -288,12 +275,12 @@ function minionMenu(row, t) {
     items: [
       ...pointItems(row),
       view?.id !== t.id && { label: `Open ${ref}`, icon: '→', keys: 'Enter', run: () => (row instanceof HTMLAnchorElement ? row.click() : (location.hash = threadHref(t))) },
-      row.matches('.unread') && act({ label: 'Mark read', icon: '◌', run: () => markRead(t) }),
-      !coord && pins && act({ label: pins.includes(t.id) ? 'Unpin' : 'Pin to the top of my list', icon: '📌', run: () => togglePin(t) }),
-      !coord && live && !!me && !mine && act({ label: owner ? `Take over from ${owner}` : 'Assign to me', icon: '☺', run: () => takeOver(t, redraw) }),
-      !coord && live && act({ label: t.urgent ? `Take off Urgent (set by ${t.urgent.by})` : 'Mark Urgent', icon: '!', run: () => toggleUrgent(t) }),
-      !coord && live && (t.start_now || (t.worker_wait && !t.worker_wait.machine)) && act({ ...(t.start_now ? { label: 'Release', icon: '⏏', keys: heldSaid(t.start_now).replace('since ', '') } : { label: 'Start now', icon: '▶' }), run: () => toggleStartNow(t) }),
-      !coord && live && act({ label: t.asleep ? 'Wake' : 'Put to sleep', icon: '☾', run: () => setAsleep(t, !t.asleep) }),
+      row.matches('.unread') && needsServer({ label: 'Mark read', icon: '◌', run: () => markRead(t) }),
+      !coord && pins && needsServer({ label: pins.includes(t.id) ? 'Unpin' : 'Pin to the top of my list', icon: '📌', run: () => togglePin(t) }),
+      !coord && live && !!me && !mine && needsServer({ label: owner ? `Take over from ${owner}` : 'Assign to me', icon: '☺', run: () => takeOver(t, redraw) }),
+      !coord && live && needsServer({ label: t.urgent ? `Take off Urgent (set by ${t.urgent.by})` : 'Mark Urgent', icon: '!', run: () => toggleUrgent(t) }),
+      !coord && live && (t.start_now || (t.worker_wait && !t.worker_wait.machine)) && needsServer({ ...(t.start_now ? { label: 'Release', icon: '⏏', keys: heldSaid(t.start_now).replace('since ', '') } : { label: 'Start now', icon: '▶' }), run: () => toggleStartNow(t) }),
+      !coord && live && needsServer({ label: t.asleep ? 'Wake' : 'Put to sleep', icon: '☾', run: () => setAsleep(t, !t.asleep) }),
       { label: 'Copy link', icon: '🔗', run: () => copy(link, 'Link') },
       ...(coord ? [newTab(link), ...modelItems(t).map(needsServer)] : []),
       !coord && {
@@ -302,9 +289,9 @@ function minionMenu(row, t) {
         items: [
           newTab(link),
           { label: `Copy “${ref}”`, icon: '#', run: () => copy(ref, ref) },
-          act({ label: 'Rename…', icon: '✎', run: () => openRename(t, redraw) }),
+          needsServer({ label: 'Rename…', icon: '✎', run: () => openRename(t) }),
           ...(live ? modelItems(t).map(needsServer) : []),
-          live && act({ label: `Runs on: ${t.runs_on?.on ?? 'anywhere'}…`, icon: '⌂', run: () => openRunsOn(t) }),
+          live && needsServer({ label: `Runs on: ${t.runs_on?.on ?? 'anywhere'}…`, icon: '⌂', run: () => openRunsOn(t) }),
         ],
       },
       state && '-',
@@ -558,7 +545,7 @@ function withInspect(spec, target, e) {
 
 // A phone's long press (#1664) opens the sheet on the things Cara listed (rows, cards, files, code blocks, releases,
 // links), not on message text, which keeps the phone's own selection, or on bare page and part menus.
-const LONG_PRESS = new Set(['Scheme', 'Minion', 'Card', 'File', 'Code block', 'Release', 'Link', 'App', 'Schedule', 'Computer', 'CI run']);
+const LONG_PRESS = new Set(['Scheme', 'Minion', 'Card', 'File', 'Code block', 'Release', 'Link', 'Schedule', 'Computer', 'CI run']);
 mountMenus({
   menuFor: desktop ? (target, e) => withInspect(menuFor(target), target, /** @type {MouseEvent | null} */ (e)) : menuFor,
   longPress: (t, spec) => LONG_PRESS.has(/** @type {string} */ (spec.kind)) && !t.closest('[data-reorder]'),

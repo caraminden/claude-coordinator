@@ -1,29 +1,28 @@
 {
- "hash": "db6e39dc74893636",
+ "hash": "3f0afe4682eaa72e",
  "parts": {
-  "reviewer": "74365b1b33254f33",
-  "self-review §2": "856c73845874ec7c",
+  "reviewer": "c42b834cca33d34c",
+  "self-review §2": "a5766e03250985a0",
   "lenses": "40c16586ad83c91e",
-  "ponytail-review": "68ae8b061ea577ac"
+  "ponytail-review": "30ae15282ed64024"
  },
- "at": "2026-12-28",
+ "at": "2027-01-01",
  "model": "sonnet/medium",
  "lessons": [
   "pre-existing behaviour blamed on the diff",
-  "robustness nit without a wrong result",
-  "hypothetical input no caller sends",
   "intended behaviour reported as a bug",
-  "style preference with no rule"
+  "hypothetical input no caller sends",
+  "documented design read as a bug"
  ],
  "passes": 2,
  "planted": {
   "named": [
-   20,
+   22,
    21
   ],
   "of": 22,
   "casesNamed": [
-   20,
+   22,
    21
   ],
   "controlsWith": [
@@ -32,30 +31,30 @@
   ],
   "controls": 5,
   "findings": [
-   74,
-   68
+   67,
+   66
   ]
  },
  "escapes": {
   "named": [
    9,
-   10
+   11
   ],
   "of": 36,
   "casesNamed": [
    9,
-   9
+   11
   ],
   "controlsWith": [
    10,
-   10
+   9
   ],
   "controls": 10,
   "findings": [
-   134,
-   129
+   135,
+   136
   ]
  },
- "cost": 68.68,
- "results": "shared/project/reports/reviewer-benchmark-3001-senior"
+ "cost": 66.45,
+ "results": "shared/project/reports/reviewer-benchmark-3240"
 }

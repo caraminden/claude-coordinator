@@ -30,9 +30,12 @@ export interface FixCut {
 
 const fixes = new Map<string, Promise<FixCut | null>>();
 
-/** The file's latest fix: its newest commit on main, or its flake-fix minion's shipped branch tip when that is newer (a fix in the code under test only); null when git can't say. Kept per main tip: the Test health tab reads every flaky file's on each load, the escalation each one's every pass, and a fix shipping moves main. */
-export async function latestFix(repoDir: string, file: string, fixBranch?: string | null): Promise<FixCut | null> {
-  const main = await gitOut(['rev-parse', '-q', '--verify', 'refs/heads/main'], repoDir);
+/** The commit main is at; null when git can't say. */
+export const mainTip = (repoDir: string) => gitOut(['rev-parse', '-q', '--verify', 'refs/heads/main'], repoDir);
+
+/** The file's latest fix: its newest commit on main, or its flake-fix minion's shipped branch tip when that is newer (a fix in the code under test only); null when git can't say. Kept per main tip: the Test health tab reads every flaky file's on each load, the escalation each one's every pass, and a fix shipping moves main. A caller with many files reads `main` (mainTip) once for them all. */
+export async function latestFix(repoDir: string, file: string, fixBranch?: string | null, main?: string | null): Promise<FixCut | null> {
+  if (main === undefined) main = await mainTip(repoDir);
   if (!main) return null;
   const key = `${repoDir}\0${main}\0${file}\0${fixBranch ?? ''}`;
   let cut = fixes.get(key);

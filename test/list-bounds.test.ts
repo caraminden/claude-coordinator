@@ -268,19 +268,20 @@ test('no page asks for or draws a list without a bound', { skip: !bin && skipMes
 
   browser = await launch(bin!);
   const page = await openSignedIn(browser, srv, p);
-  // What the page asks for, and how many answers it still waits on (a stream never ends, so it isn't waited on).
+  // What the page asks for, and the answers it still waits on (a stream never ends, so it isn't waited on).
   await page.send('Page.addScriptToEvaluateOnNewDocument', {
-    source: `window.asked = [], window.pending = 0;
+    source: `window.asked = [], window.pending = [];
       const ask = window.fetch;
       window.fetch = async (...a) => {
-        asked.push(new URL(a[0].url ?? a[0], document.baseURI).href);
-        pending++;
+        const url = new URL(a[0].url ?? a[0], document.baseURI).href;
+        asked.push(url);
+        pending.push(url);
         try {
           const res = await ask(...a);
           if (/json/.test(res.headers.get('content-type'))) await res.clone().text();
           return res;
         } finally {
-          pending--;
+          pending.splice(pending.indexOf(url), 1);
         }
       };`,
   });
@@ -297,12 +298,12 @@ test('no page asks for or draws a list without a bound', { skip: !bin && skipMes
     let same = 0;
     // Settled: twenty looks in a row with nothing drawn and no answer on its way.
     await until(`${hash} to settle`, async () => {
-      const now = await page.eval<string>("document.querySelector('#app *') && window.pending === 0 && !document.querySelector('body.navigating, .where-slot.loading') ? String(document.querySelectorAll('*').length) : ''").catch(() => '');
+      const now = await page.eval<string>("document.querySelector('#app *') && window.pending?.length === 0 && !document.querySelector('body.navigating, .where-slot.loading') ? String(document.querySelectorAll('*').length) : ''").catch(() => '');
       same = now && now === last ? same + 1 : 0;
       last = now;
       return same >= 20;
     }).catch(async (e) => {
-      throw new Error(`${e.message}: ${same} looks alike, ${await page.eval<string>("[window.pending, document.querySelectorAll('*').length, document.body.className, document.querySelectorAll('.where-slot.loading').length, asked.slice(-12).join(' ')].join(' | ')")}`);
+      throw new Error(`${e.message}: ${same} looks alike, ${await page.eval<string>("['waiting on ' + (window.pending.join(' ') || 'nothing'), document.querySelectorAll('*').length, document.body.className, document.querySelectorAll('.where-slot.loading').length, 'asked ' + asked.slice(-12).join(' ')].join(' | ')")}`);
     });
     const drawn = await page.eval<[string, number][]>(`[['elements', document.querySelectorAll('*').length], ...[...document.querySelectorAll('body *')].filter((e) => e.childElementCount > ${MOST} && !e.closest('svg')).map((e) => [e.localName + (e.classList[0] ? '.' + e.classList[0] : ''), e.childElementCount])]`);
     if (await page.eval("!!document.querySelector('.route-error')")) over.push(`${name}: opened on an error, so nothing of it was seen`);

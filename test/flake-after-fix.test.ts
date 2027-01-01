@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -149,4 +149,26 @@ test("a fix minion's shipped branch is the file's latest fix when it is newer th
   git(['merge', '-q', '--ff-only', 'ticket/9-fix'], now);
   assert.deepEqual(await latestFix(r.dir, FILE, 'ticket/9-fix'), { sha: tip, at: Math.floor((now - HOUR) / 1000) * 1000 }, 'shipped: its tip');
   assert.equal((await latestFix(r.dir, FILE, null))?.sha, r.fix, "no fix minion: the file's own commit");
+});
+
+test('reading the Test health tab again starts one git, however many flaky files it lists (#3248)', async () => {
+  const r = repo('many', Date.now() - 2 * HOUR);
+  const p = scheme('Many', r.dir);
+  const files = Array.from({ length: 30 }, (_, i) => ({ file: `test/${i}.test.ts`, source: 'in CI', detail: '' }));
+  store.addFlakeEvents(p.id, null, null, Date.now(), files);
+  await health(p.id, r.dir);
+  const bin = join(root, 'bin');
+  const log = join(root, 'git.log');
+  mkdirSync(bin);
+  writeFileSync(log, '');
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\necho "$*" >> '${log}'\nexec '${real}' "$@"\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  try {
+    assert.equal((await health(p.id, r.dir)).flakes.length, 10);
+  } finally {
+    process.env.PATH = path;
+  }
+  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), ['rev-parse -q --verify refs/heads/main']);
 });

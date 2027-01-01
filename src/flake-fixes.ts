@@ -14,7 +14,7 @@ import type { Job, Run } from './ci-health.ts';
 import type { FlakeFix, Project, Store } from './db.ts';
 import { classifyFlake } from './flake-evidence.ts';
 import { thrown } from './thrown.ts';
-import { ALARM_QUIET_MS, ALARM_WINDOW_MS, afterFix, branchShippedAt, FLAKE_REPEAT, type FixCut, sameFlake, suspectCommits, fileChangedAt, FLAKE_REPEAT_MS, FLAKE_WINDOW_MS, cleanRuns, flakeBrief, type parseFlakes, smokeError, holdsFix, latestFix, parseRetroFlakes } from './flakes.ts';
+import { ALARM_QUIET_MS, ALARM_WINDOW_MS, afterFix, branchShippedAt, FLAKE_REPEAT, type FixCut, sameFlake, suspectCommits, fileChangedAt, FLAKE_REPEAT_MS, FLAKE_WINDOW_MS, cleanRuns, flakeBrief, type parseFlakes, smokeError, holdsFix, latestFix, mainTip, parseRetroFlakes } from './flakes.ts';
 
 /** A log line within this of a counted sighting of the same file is that sighting: a land counts at its end, the log at the flake. */
 /** Minions one scheme's pass starts at most. */
@@ -32,9 +32,9 @@ export function intermittentTier(): { model: string; effort: string } {
   return { model: row.model, effort: row.effort };
 }
 
-/** A file's latest fix from the scheme's repo (src/flakes.ts latestFix), its flake-fix minion's branch included; null with no repo. */
-export function repoFix(store: Store): (project: Project, file: string, fix: FlakeFix | undefined) => Promise<FixCut | null> {
-  return (p, file, fix) => (p.repo_dir ? latestFix(p.repo_dir, file, fix?.ticket_id == null ? null : store.getTicket(fix.ticket_id)?.branch) : Promise.resolve(null));
+/** A file's latest fix from the scheme's repo (src/flakes.ts latestFix), its flake-fix minion's branch included; null with no repo. `main`: its tip, when the caller has it. */
+export function repoFix(store: Store, main?: string | null): (project: Project, file: string, fix: FlakeFix | undefined) => Promise<FixCut | null> {
+  return (p, file, fix) => (p.repo_dir ? latestFix(p.repo_dir, file, fix?.ticket_id == null ? null : store.getTicket(fix.ticket_id)?.branch, main) : Promise.resolve(null));
 }
 
 /**
@@ -51,8 +51,10 @@ export async function countedSightings(store: Store, project: Project, file: str
 /** The Test health tab's flaky files since `since` (#2640): `counted`, ranked by their sightings after each file's latest fix (`before` the older ones), and `beforeFix`, the files with none after it, kept and shown behind a toggle. */
 export async function flakeTable(store: Store, project: Project, since: number) {
   const all = store.flakeCounts(project.id, since, 1000);
+  // One read of main for every file: a git each took 17 s when every start waited 0.4 s (#3248).
+  const fixOf = repoFix(store, project.repo_dir ? await mainTip(project.repo_dir) : null);
   const split: ({ f: (typeof all)[number] } & Awaited<ReturnType<typeof countedSightings>>)[] = [];
-  for (let i = 0; i < all.length; i += 10) split.push(...(await Promise.all(all.slice(i, i + 10).map(async (f) => ({ f, ...(await countedSightings(store, project, f.file, since)) }))))); // a git log each: 10 at a time
+  for (let i = 0; i < all.length; i += 10) split.push(...(await Promise.all(all.slice(i, i + 10).map(async (f) => ({ f, ...(await countedSightings(store, project, f.file, since, false, fixOf)) }))))); // a git log each: 10 at a time
   const counted = split
     .filter((x) => x.kept.length)
     .map(({ f, kept, before, fixAt }) => ({ ...f, count: kept.length, cloud: kept.filter((r) => r.cloud).length, last: kept[kept.length - 1].at, before, fixAt }))

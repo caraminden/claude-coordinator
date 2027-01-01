@@ -200,7 +200,11 @@ test('a page opening held by a read the server was slow on says so, though anoth
 
 test('a read given up on while still refused is all busy time, its last refusal no server time of its own', { skip }, async () => {
   const page = await open();
-  await page.eval(`(() => { const now = performance.now(); citadelSlow.request('GET', '/api/x', now - ${SLOW + 200}, new Response('{}', { status: 503, headers: { 'server-timing': 'app;dur=400' } }), now); })()`);
+  await page.eval(`(async () => {
+    const start = performance.now();
+    await new Promise((r) => setTimeout(r, ${SLOW + 200})); // timing-ok: the read is this long, not a guess at when something is done
+    citadelSlow.request('GET', '/api/x', start, new Response('{}', { status: 503, headers: { 'server-timing': 'app;dur=400' } }), performance.now());
+  })()`);
   const m = await until('the request was reported', () => rows('request')[0]);
   assert.equal(m.server, null);
   assert.ok(m.refused! + m.tab_ms >= SLOW + 199, JSON.stringify(m));

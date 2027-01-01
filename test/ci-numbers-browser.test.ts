@@ -60,7 +60,7 @@ test("on a phone a run's number stays on one line, and the legend's tick shows i
   const one = series('push-to-verdict', true, true);
   one.points = one.points.map((p) => ({ ...p, value: p.value + 12000, run_id: p.run_id + firstRun }));
   one.steps = one.steps.map((s) => ({ ...s, run_id: s.run_id + firstRun }));
-  const got = await page.eval<{ lines: number[]; border: string }>(`(async () => {
+  const got = await page.eval<{ lines: number[]; dateBelow: boolean; tick: { width: string; border: string; painted: boolean } }>(`(async () => {
     const { numbersTab } = await import('./ci-numbers.js');
     const data = { repo: null, series: ${JSON.stringify([one])}, rules: { held: 3, base: 10, pct: 0.05, noise: 3, keepDays: 90 } };
     const [block] = numbersTab({ id: 1 }, data, () => {});
@@ -69,7 +69,11 @@ test("on a phone a run's number stays on one line, and the legend's tick shows i
     const runs = [...block.querySelectorAll('.hue-rows')].at(-1);
     runs.style.width = '316px'; // what the page's own padding leaves of 390 px
     const lines = [...runs.querySelectorAll('.hue-row-text')].map((text) => text.lastElementChild.getClientRects().length);
-    return { lines, border: getComputedStyle(block.querySelector('.ci-legend i.key')).borderTopWidth };
+    const row = runs.querySelector('.hue-row');
+    const dateBelow = row.querySelector('.hue-row-meta').getBoundingClientRect().top >= row.querySelector('.hue-row-text').getBoundingClientRect().bottom;
+    const tick = getComputedStyle(block.querySelector('.ci-legend i.key'));
+    const painted = (tick.backgroundImage + tick.backgroundColor).includes(getComputedStyle(block.querySelector('.ci-chart line.step')).stroke);
+    return { lines, dateBelow, tick: { width: tick.width, border: tick.borderTopWidth, painted } };
   })()`);
-  assert.deepEqual(got, { lines: [1, 1, 1, 1, 1], border: '0px' });
+  assert.deepEqual(got, { lines: [1, 1, 1, 1, 1], dateBelow: true, tick: { width: '2px', border: '0px', painted: true } });
 });

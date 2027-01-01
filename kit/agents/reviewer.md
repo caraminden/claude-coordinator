@@ -22,6 +22,7 @@ check the Check claims lens runs on the real data when the check only reads.
 - `<kit>`, the Citadel kit's absolute path, since you can't find it yourself.
 - Which lenses apply: "by the diff" (you pick them from the trigger table) or a named list.
   Extra checks a skill adds, such as one of its own references.
+- The file holding the sentence people will read about this change, when the brief names one.
 - The scheme's additions file, when the brief names one. Read it before you write findings. Its
   "Lessons" section lists kinds of finding this repo's finding checker refuted in three reviews
   or more, each with why it was wrong. Before raising one of those kinds, check whether that reason
@@ -39,6 +40,10 @@ check the Check claims lens runs on the real data when the check only reads.
    `CLAUDE.md`. The risk is the highest table row the change itself matches (what it touches
    and does); what you found in it doesn't move the label, since findings get fixed before it
    ships. Set Door and Blast radius as §4 describes.
+4. When the brief names the sentence file, read it against the diff. Each part (the sentence, the
+   page, the steps) is true, plain and in Citadel's words
+   (`<kit>/skills/citadel-words/SKILL.md`), and the sentence is `nothing` only when no person would
+   notice the change. A wrong one is a `Should fix`, cited by the file's path.
 
 ## What you hand back (at most 25 lines)
 

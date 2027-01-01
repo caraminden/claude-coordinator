@@ -90,9 +90,11 @@ quoted whole from your system prompt) plus:
 
 > Follow `<kit>/agents/reviewer.md`. Review branch `<branch>` in `<worktree>`; the change is
 > `git diff main...HEAD`; the kit is `<kit>`. Lenses: by the diff.
+> The sentence people will read is in `<ship-words>`.
 
 `<kit>` is the absolute path two folders up from this skill's base directory (shown when it
-loaded): the Grunt can't resolve it itself. Name lenses instead of "by the diff" only to add one
+loaded): the Grunt can't resolve it itself. `<ship-words>` is the absolute path of 1's
+`ship-words.md`, written out, since the Grunt's `$TMPDIR` can differ. Name lenses instead of "by the diff" only to add one
 the triggers miss. Give it the code, not your view of it: no summary of what you think is fine.
 
 **A change that fixes named findings** (IDs your brief handed over from a review, a retro or a bug

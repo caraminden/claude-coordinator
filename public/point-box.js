@@ -11,7 +11,7 @@ import { optimistic } from './ui/optimistic.js';
 import { toast } from './ui/status.js';
 
 /** @typedef {{ chatId: number, projectId: number, name: string }} PointTo */
-/** What a box sends: `sent` is the words its `sendId` went out with. @typedef {{ to: PointTo, text: string, atts: ReturnType<typeof cardAttachments>, ready: Promise<unknown>, sendId: string, sent?: string }} Point */
+/** What a box sends: `sent` is what its `sendId` went out with. @typedef {{ to: PointTo, text: string, atts: ReturnType<typeof cardAttachments>, ready: Promise<unknown>, sendId: string, sent?: string }} Point */
 
 /** Points whose send failed for good, oldest first: each waits whole, to be opened again. @type {Point[]} */
 const unsent = [];
@@ -33,7 +33,14 @@ export function openPointBox(to, note, cropping) {
 function show(point, draftKey) {
   const { to, atts } = point;
   const host = h('div', { class: 'point-box' }, atts.el);
-  const dialog = openDialog({ title: `Point this out to ${to.name}`, className: 'point-dialog', body: host, onClose: remind });
+  let sent = false;
+  const onClose = () => {
+    if (sent) return;
+    // Closing one that failed before keeps it, unless it was emptied first.
+    if (!draftKey && (box.value.trim() || atts.items.length)) wait({ ...point, text: box.value }, true);
+    else remind();
+  };
+  const dialog = openDialog({ title: `Point this out to ${to.name}`, className: 'point-dialog', body: host, onClose });
   const box = mountComposer(host, {
     placeholder: 'What about it?',
     draftKey,
@@ -42,6 +49,7 @@ function show(point, draftKey) {
       return !looksSecret(text) || confirm('This looks like it holds a password or key, and chats are kept. Send it anyway?');
     },
     send: (/** @type {string} */ text) => {
+      sent = true;
       dialog.close();
       post({ ...point, text });
     },
@@ -50,12 +58,26 @@ function show(point, draftKey) {
   box.focus();
 }
 
+/** Keep a failed point, first or last in line; until it's opened again it holds off a reload, as one on its way does. @param {Point} point @param {boolean} [first] */
+function wait(point, first) {
+  unsent[first ? 'unshift' : 'push'](point);
+  setSending(sending + 1);
+  remind();
+}
+
+function openWaiting() {
+  const point = unsent.shift();
+  if (!point) return;
+  setSending(sending - 1);
+  show(point);
+}
+
 /** One toast for whatever still waits, up until it's tapped: again after each box, since a newer toast may have taken its place. */
 function remind() {
   const [next] = unsent;
   if (!next) return;
   const more = unsent.length > 1 ? ` (and ${unsent.length - 1} more)` : '';
-  toast(`Not sent to ${next.to.name}${more}`, { tone: 'warn', ms: 3_600_000, action: { label: 'Open it again', run: () => show(/** @type {Point} */ (unsent.shift())) } });
+  toast(`Not sent to ${next.to.name}${more}`, { tone: 'warn', ms: 3_600_000, action: { label: 'Open it again', run: openWaiting } });
 }
 
 /** @param {Point} point */
@@ -71,16 +93,14 @@ function post(point) {
       await ready;
       const said = [text, ...atts.items.flatMap((i) => (i.note ? [i.note.text] : []))].filter(Boolean).join('\n\n');
       const images = atts.items.flatMap(({ mediaType, data }) => (data ? [{ mediaType, data }] : []));
-      // The server takes an id once, however often it's tried; opened again and reworded, it is a new message.
-      const again = sent === said;
+      // The server takes an id once, however often it's tried; opened again and changed, it is a new message.
+      const now = JSON.stringify([said, images]);
+      const again = sent === now;
       if (sent != null && !again) sendId = crypto.randomUUID();
-      sent = said;
+      sent = now;
       return api(`api/tickets/${to.chatId}/messages`, { method: 'POST', body: { text: said, images, sendId, ...(again ? { again: true } : {}) }, ms: SEND_MS });
     },
   })
-    .catch(() => {
-      unsent.push({ ...point, sendId, sent });
-      remind();
-    })
+    .catch(() => wait({ ...point, sendId, sent }))
     .finally(() => setSending(sending - 1));
 }

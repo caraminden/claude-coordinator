@@ -155,8 +155,15 @@ test('points that could not be sent wait whole, each its own, until opened again
   await undo(page);
   await waitFor(page, 'the box again', '!!document.querySelector(".point-dialog .attachments img")');
   assert.deepEqual(await box(), ['words one', 1, 1]);
+  await page.eval('document.querySelector(".point-dialog").close()');
+  await waitFor(page, 'the box to go', '!document.querySelector(".point-dialog")');
+  await toast('(and 1 more)'); // closed unsent, it still waits
+  await undo(page);
+  await waitFor(page, 'the box again', '!!document.querySelector(".point-dialog .attachments img")');
+  assert.deepEqual(await box(), ['words one', 1, 1]);
   await page.eval('document.querySelector(".point-dialog textarea").form.requestSubmit()');
   await until('the first to arrive', async () => JSON.stringify((await srv.call(`/api/tickets/${(await scheme(citadel)).coordinator_id}/events?after=0`)).data).includes('words one'));
+  await toast('Sent to'); // not taken over by the one still waiting
 });
 
 test('a list fetched while a pause saves leaves it paused on the page', { skip }, async () => {

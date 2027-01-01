@@ -609,7 +609,7 @@ names that container in their Codex config and a review from them runs there (#3
 mounted turns folder, against the same worktree path; that copy checks the hook and
 sign-in itself. A host turn also starts that container if it stopped. It reads the person's Codex
 usage first and skips the review when the 5-hour or weekly window is 80% used (or at
-the ceiling the person set for it) or running ahead of an even pace to its reset, so reviews
+the person's own ceiling for it, which replaces 80%) or running ahead of an even pace to its reset, so reviews
 never max out their plan.
 `--image <path>` (repeatable, #408) attaches a screenshot or art sheet as one of Codex's
 local image inputs, for critique's cross-family pass on visual work; it takes only image
@@ -634,8 +634,8 @@ contraption mode give the agent only the app's own MCP tools, and a blind turn s
 **Gemini reviews (#2589).** Beside Codex's, `citadel-gemini-review` (`src/gemini-review.ts`,
 on every turn's PATH) gives self-review a second opinion on the person's own Gemini plan:
 `--check` prints `ready` once `agy models` says they're signed in, in a container that has
-the hook. It reads their `/usage` first and skips (exit 4) when a quota is 80% used (or at the
-person's own ceiling), then
+the hook. It reads their `/usage` first and skips (exit 4) when a quota is 80% used (their own
+ceiling replaces the 80%), then
 runs `agy` once with a fresh `HOME` whose hook gets the turn's tripwire config in mode
 `review`. agy has no read-only sandbox, so that hook is the guard: file reads and
 `run_command` with a short list of reading programs (git's reading commands, rg, grep, cat,

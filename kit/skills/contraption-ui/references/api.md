@@ -476,7 +476,8 @@ When the person is signed in to Gemini in their container, the turn also gets `g
 (#2590): a PNG from Gemini's own image generation (agy's `generate_image`, about 1024 px) on their
 Google AI plan, with no per-image charge. It takes `prompt`, `out` (`.png`), `refs` and `overwrite`;
 no transparent background, so ask for that with `generate_image_codex`. Its description puts it after
-Codex for a PNG, and it's refused with `gemini_over_pace` once any of their Gemini quotas is 80% used.
+Codex for a PNG, and it's refused with `gemini_over_pace` once any of their Gemini quotas is 80% used (or at their own
+ceiling, which replaces 80%).
 Same folder, note and `media` event, with `"model": "gemini generate_image"` and `"cost_usd": 0`
 (tested with a stand-in for Gemini's driver).
 
@@ -537,7 +538,7 @@ starts with the same `code`.
 | `bad_request` | A bad argument; the agent usually fixes it and retries |
 | `codex_over_pace` | `generate_image_codex` only: the person's Codex use is ahead of pace for their 5-hour or weekly limit, so it's left for their own work; the agent uses `generate_image` instead |
 | `codex_not_ready` | `generate_image_codex` only: Codex can't run for them right now (not signed in, or their container isn't set up for it) |
-| `gemini_over_pace` | `generate_image_gemini` only: one of the person's Gemini quotas is 80% used, so it's left for their own work; the agent uses `generate_image_codex` or `generate_image` instead |
+| `gemini_over_pace` | `generate_image_gemini` only: one of the person's Gemini quotas is 80% used (or at their own ceiling), so it's left for their own work; the agent uses `generate_image_codex` or `generate_image` instead |
 | `gemini_not_ready` | `generate_image_gemini` only: Gemini can't run for them right now (not signed in, or their container isn't set up for it) |
 | `failed` | OpenRouter or Codex didn't answer, or the call broke |
 

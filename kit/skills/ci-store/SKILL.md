@@ -30,7 +30,7 @@ in one place, so split anyway.
 - **How the pool sizes a job.** A job kind is its repo and job name. It books its labels' size until its runs are
   measured: 4 threads for a plain job, or the size of a `citadel-heavy-<kind>` label (`suite` 6, `apk` 8, `desktop` 8; an unknown kind books 8). Then, from
   its first traced run, it books its steady level (the mean threads over its last 10 traced runs; a job too short to trace,
-  its highest sample). A desktop or perf job, and a test-box VM, go by the 90th percentile of the last 10 measured runs (a
+  once it has 10 runs, its highest sample). A desktop or perf job, and a test-box VM, go by the 90th percentile of the last 10 measured runs (a
   Windows job never under its label's size). Renaming a job
   makes a new kind, which starts at the label's size again. A new heavy job takes the nearest
   `citadel-heavy-<kind>` label so its first runs book about what they use; its first traced run sets its real size.

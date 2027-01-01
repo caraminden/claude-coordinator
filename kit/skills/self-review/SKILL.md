@@ -225,8 +225,8 @@ radius** is a word or two for how far a slip reaches (`page`, `route`, `server`,
   what's hard to undo"): a delete or rewrite that Undo, a kept copy or a put-back restores or that a person presses for
   themselves, and a safety check that only gets stricter. So is an app restarting itself on people's PCs (our reading; her pick didn't name it). The server still
   asks about an `other` one, and says why, when it changes how changes ship (`tools/land.sh`, `land.local.sh`,
-  `land/`, `deploy.sh`, `guard.sh`, `.githooks/`, `tools/pipeline-files.txt`'s entries), when the scheme has no passing
-  test run on main on record or its ship check can't vouch for the change, and, in a scheme on Citadel's own code, when it
+  `land/`, `deploy.sh`, `guard.sh`, `.githooks/`, `tools/pipeline-files.txt`'s entries), when nothing vouches for main's tests (no passing
+  test run on main on record, and its ships don't run the full check) or the branch changes that check, and, in a scheme on Citadel's own code, when it
   changes a file on main's "High risk by file" list (the tripwire's among them, stricter or not). The answer may be that ships are on hold:
   end your turn, the server ships it after. Never raise or lower a label to change who is asked.
 - **The fix route:** at or above the threshold, a bug fix with a recorded red-then-green test, a clean

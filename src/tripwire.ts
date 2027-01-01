@@ -604,11 +604,11 @@ export function lex(s: string, home: string): Tok[] {
       continue;
     }
     if (c === '$' && s[i + 1] === "'") {
-      // ANSI-C quoting: rare enough to take literally.
-      const end = s.indexOf("'", i + 2);
-      put(s.slice(i + 2, end < 0 ? n : end));
+      // ANSI-C quoting: a backslash keeps a quote from ending it. Other escapes (\n, \x41) are rare enough to take literally.
+      const body = /^(?:[^'\\]+|\\.)*/s.exec(s.slice(i + 2))![0];
+      put(body.replace(/\\(['"\\])/g, '$1'));
       inWord = true;
-      i = end < 0 ? n : end + 1;
+      i += body.length + 3;
       continue;
     }
     if (c === '"') {
@@ -697,11 +697,11 @@ export function lex(s: string, home: string): Tok[] {
         }
       }
       if (op === '<<' || op === '<<-') {
-        const m = /^[ \t]*(['"]?)([^\s'";&|<>()]+)\1/.exec(s.slice(i));
+        const m = /^[ \t]*(?:\$(?=['"]))?(['"]?)([^\s'";&|<>()]+)\1/.exec(s.slice(i));
         if (m) {
           // The body is filled in at the end of the line; only a shell reading it as its script looks at it.
           const body: Word = { text: '', unknown: false };
-          // `<<\EOF` (or E\OF) quotes the delimiter like `<<'EOF'`: the end line is EOF.
+          // `<<\EOF` (or E\OF, $'EOF', $"EOF") quotes the delimiter like `<<'EOF'`: the end line is EOF.
           heredocs.push({ delim: m[2].replace(/\\/g, ''), strip: op === '<<-', body });
           toks.push({ kind: 'redir', op: '<<' }, { kind: 'word', word: body });
           i += m[0].length;

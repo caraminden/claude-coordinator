@@ -310,6 +310,15 @@ const BLOCKED: [string, string?][] = [
   [`cat <<\\EOF > /tmp/x\nhi\nEOF\nrm -rf ${data}/state.db`],
   ['cat <<\\EOF\nhi\nEOF\npkill -f node'],
   ['git commit -m "$(cat <<\\EOF\nmsg\nEOF\n)" && git stash'],
+  // #3235: $'…' ends at its first unescaped quote, and what follows it is checked
+  [`echo $'it\\'s'; rm ${data}/state.db`],
+  ["echo $'it\\'s' && pkill node"],
+  [`echo $'a\\\\'; rm ${data}/state.db`],
+  [`echo $'a\\\\\\'b' $'\\n'; rm ${data}/state.db`],
+  [`rm $'${data}/state.db`],
+  [`bash -c $'echo \\'hi\\'; rm ${data}/state.db'`],
+  [`cat <<$'EOF'\nhi\nEOF\nrm ${data}/state.db`],
+  ['cat <<$"EOF"\nhi\nEOF\npkill -f node'],
   // #468 S01-2: the live tools/deploy.sh may run, but naming it doesn't let a write to the live checkout through
   ['cp tools/deploy.sh ~/claude-coordinator/tools/deploy.sh'],
   ['rm -f ~/claude-coordinator/tools/deploy.sh', 'deploy'],
@@ -652,6 +661,12 @@ const ALLOWED = [
   "systemctl --user restart 'my-app*'",
   'D=/tmp/a; [ -n "$X" ] && D=/tmp/b; rm -rf $D/build',
   '[ -n "$D" ] || D=/tmp/x; rm -rf $D/build',
+  // #3235: escapes in $'…', and quoted text that only names a blocked command
+  "IFS=$'\\n'; printf '%s' a$'\\t'b",
+  "echo $'don\\'t pkill node; or git stash'",
+  "echo $'never closed \\' ; pkill node",
+  "cat <<$'EOF'\npkill node\nEOF\necho done",
+  'cat <<$EOF\npkill node\n$EOF\necho done',
 ];
 
 // Things a person may reasonably allow once: a card for that exact call.

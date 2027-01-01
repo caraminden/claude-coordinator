@@ -25,7 +25,7 @@
     ) + (matchMedia('(display-mode: standalone), (display-mode: window-controls-overlay)').matches ? ' · installed app' : '');
 
   /**
-   * @typedef {{ kind: string, what: string, start: number, end: number, server: number | null, askedAgain: number | null, page: string }} Moment
+   * @typedef {{ kind: string, what: string, start: number, end: number, server: number | null, refused: [number, number][], page: string }} Moment
    * @typedef {[number, number, number | null, string, number | null]} Request
    */
   /**
@@ -235,6 +235,18 @@
    * @param {number} end
    */
   const tabTime = (start, end) => blocked.reduce((sum, [a, b]) => sum + Math.max(0, Math.min(b, end) - Math.max(a, start)), 0);
+  /** How long a read was being refused, requests refused at the same time counted once and the tab's own time left out. @param {[number, number][]} spans */
+  const refusedTime = (spans) => {
+    let sum = 0,
+      upTo = -Infinity;
+    for (const [a, b] of spans.sort((x, y) => x[0] - y[0])) {
+      const from = Math.max(a, upTo);
+      if (b <= from) continue;
+      sum += b - from - tabTime(from, b);
+      upTo = b;
+    }
+    return sum;
+  };
   /** @param {string | null | undefined} h */
   const serverMs = (h) => {
     const m = /(?:^|,)\s*app;dur=([\d.]+)/.exec(h || '');
@@ -255,7 +267,7 @@
    */
   function noteMoment(kind, what, start, end, server, askedAgain = null) {
     if (end - start <= SLOW) return;
-    note.push({ kind, what, start, end, server, askedAgain, page: pageAt(start) });
+    note.push({ kind, what, start, end, server, refused: askedAgain == null ? [] : [[start, askedAgain]], page: pageAt(start) });
     clearTimeout(/** @type {ReturnType<typeof setTimeout>} */ (timer));
     timer = setTimeout(settle, 1000); // after the heartbeat has measured the pause
   }
@@ -277,7 +289,7 @@
         if (slowest) {
           o.what = slowest[3];
           o.server = within.reduce((/** @type {number | null} */ s, r) => (r[2] == null ? s : Math.max(s ?? 0, r[2])), null);
-          o.askedAgain = within.reduce((/** @type {number | null} */ s, r) => (r[4] == null ? s : Math.max(s ?? 0, r[4])), null);
+          o.refused = within.flatMap(([a, , , , again]) => (again == null ? [] : [[Math.max(a, o.start), again]]));
         }
       }
       const rows = moments
@@ -285,7 +297,7 @@
         .map((m) => {
           const total = m.end - m.start,
             tabMs = Math.min(total, tabTime(m.start, m.end)),
-            refused = m.askedAgain == null ? null : Math.min(total - tabMs, Math.max(0, m.askedAgain - m.start - tabTime(m.start, m.askedAgain))),
+            refused = m.refused.length ? Math.min(total - tabMs, refusedTime(m.refused)) : null,
             server = m.server == null ? null : Math.min(m.server, total - tabMs - (refused ?? 0));
           return { kind: m.kind, what: m.what, page: m.page, at: Math.round(performance.timeOrigin + m.start), tab: tab, total, server, refused, held: heldBy(m.start, m.end, tabMs), tab_ms: tabMs, network: Math.max(0, total - tabMs - (refused ?? 0) - (server ?? 0)) };
         });

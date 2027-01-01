@@ -166,6 +166,23 @@ test('a page opening whose read was refused as busy says so too', { skip }, asyn
   blamesTheServer(await until('the opening was reported', () => rows('open')[0]));
 });
 
+test('a page opening counts only the stretches a read was refused, one at the same time as another once', { skip }, async () => {
+  const page = await open();
+  // Fed to the recorder directly: one read out for the whole 2 s, two others refused over its last 500 ms or so.
+  await page.eval(`(async () => {
+    document.body.classList.add('navigating');
+    await new Promise((r) => setTimeout(r, 2000)); // timing-ok: the opening is this long, not a guess at when something is done
+    const now = performance.now();
+    citadelSlow.request('GET', '/api/long', now - 2000, null);
+    citadelSlow.request('GET', '/api/a', now - 500, null, now - 100);
+    citadelSlow.request('GET', '/api/b', now - 400, null, now);
+    document.body.classList.remove('navigating');
+  })()`);
+  const m = await until('the opening was reported', () => rows('open')[0]);
+  assert.equal(m.what, 'GET /api/long');
+  assert.ok(m.refused! + m.tab_ms >= 499 && m.refused! <= 501, JSON.stringify(m));
+});
+
 test('a read never refused has no busy time', { skip }, async () => {
   const page = await open();
   await page.eval(SLOW_FETCH);

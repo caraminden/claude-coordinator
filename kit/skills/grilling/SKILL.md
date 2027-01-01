@@ -32,4 +32,4 @@ Finding _facts_ is your job, never the user's. When a frontier question needs a 
 
 **Record as you go.** After each round, write down what it settled, before asking the next: a term that got a name goes to the scheme's glossary, a decision goes to its decisions log or an ADR, each quoting the person's words with the date. `citadel:domain-modeling` holds the files and formats (its "File structure" finds them from CLAUDE.md's Project facts). A scheme with no glossary or decisions log skips this step; create nothing.
 
-The session is done when the frontier is empty: every branch of the design tree visited, nothing left silently assumed. Do not act on it until the user confirms you have reached a shared understanding.
+The session is done when the frontier is empty: every branch of the design tree visited, every fact looked up, nothing left silently assumed. Do not act on it until the user confirms you have reached a shared understanding.

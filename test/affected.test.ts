@@ -241,6 +241,8 @@ test("Citadel's map picks the tests the named misses broke (#2615)", () => {
     ['public/new-agent.mjs', 'test/typecheck.test.ts'],
     ['public/settings-machines.js', 'test/machine-setup-browser.test.ts'],
     ['src/new-module.ts', 'test/layout-map.test.ts'],
+    // A new hook with no row in HOOKS.md: kit-hooks lists the folder, which the record of reads can't see (#3212).
+    ['kit/hooks/new-hook.ts', 'test/kit-hooks.test.ts'],
   ];
   for (const [p, t] of cases) assert.ok(picks(p).includes(t), `${p} picks ${t}`);
 });

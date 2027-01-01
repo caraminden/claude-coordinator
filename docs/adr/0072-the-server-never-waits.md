@@ -17,6 +17,18 @@ a place where the app never becomes unresponsive, do whatever you need to do to 
   it is written the async way or classed with why it is small. The totals of what is left only go down.
 - What is left is the shared report `reports/server-never-freezes-2026-12.md`, worst first, each with who fixes it.
 
+## The goal is the app, not only the server
+
+Cara's words are "the app". The first audit measured the server alone; a tab then froze for a minute (#3108), and another
+scheme's job froze the server for minutes (#3199). Each of these has its own guard, and a check of one says nothing about the others:
+
+- **The server's thread:** the decision above, `test/sync-calls.test.ts`.
+- **The browser tab:** a page loads and draws a bounded part, however much is saved (#3108, #3110; ADR 0075): `test/list-bounds.test.ts`.
+  Measure it on a big seeded chat or list; reading the code ranked the worst one as an estimate.
+- **What shares the box:** the server has its own memory room (#3199, ADR 0082), and `src/growth-stop.ts` holds a turn that fills the turns' room.
+
+An audit for this goal covers all three. What it lists as "not checked" or "estimate" goes into a handoff, or is named to a person as left.
+
 ## Numbers
 
 Replaying the Dec 28 load on a copy with a cold, busy disk: the longest hold went from 29.2 s to under 0.5 s.

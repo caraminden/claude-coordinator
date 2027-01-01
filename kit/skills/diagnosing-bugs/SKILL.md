@@ -68,11 +68,12 @@ A 30-second flaky loop is barely better than no loop; a 2-second deterministic o
 The goal is not a clean repro but a **higher reproduction rate**. Loop the trigger 100×, parallelise, add stress, narrow timing windows, inject sleeps. A 50%-flake bug is debuggable; 1% is not, so keep raising the rate until it's debuggable.
 
 **Only on a busy disk?** A freeze, timeout or flake that shows when the disk is slow comes back with
-`citadel-slow-disk --read 20 --log "$TMPDIR/slow.log" "$TMPDIR" -- <command>`: the folder is the one the command's
-files are in (point `TMPDIR` or its data folder there), and nothing else on the box is slowed. Delay one kind of call
-at a time (`--read`, then `--sync`, then `--rename`), compare with the delay off, and name the call that reproduces
-it; the log has each delayed call's thread and file. `--switch <file>` lets a server boot before the delays start
-(`--help`). Don't write your own `LD_PRELOAD` library for this, and don't load the box.
+`citadel-slow-disk --sync 200 --log "$TMPDIR/slow.log" "$TMPDIR" -- <command>`. The folder is where the command
+reads and writes its data (point `TMPDIR` or its data folder there), not where its code sits; nothing outside it is
+slowed. Delay one kind of call at a time (`--read`, `--sync`, `--rename`), compare with the delay off, and name the
+call that reproduces it. Pick a delay whose total over the calls passes the deadline you are chasing, and try bigger
+before ruling a kind out. The log has each delayed call's thread and file; no log means nothing was delayed.
+`--switch <file>` lets a server boot before the delays start (`--help`). Don't write your own `LD_PRELOAD` library for this, and don't load the box.
 
 **Heavy runs go to a runner.** Heavy runs (loops, stress, flake hunts) go to a CI or desktop runner, not the host that carries the agents: when your turn note names `citadel-cloud`, send each through `citadel-cloud run -- <command>`, which picks that place for you. In Citadel's repo read `references/perigee-stress.md` first (burn-in copies, quota mode, the gate queue).
 

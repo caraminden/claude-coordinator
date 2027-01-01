@@ -11,7 +11,7 @@ Runs command (and what it starts) with calls on files under DIR made slow. Nothi
   --sync MS      each fsync and fdatasync takes MS longer
   --rename MS    each rename into or out of DIR takes MS longer
   --warm S       only a cold read is slow: a 4 KB page read in the last S seconds is free (default 0: every read)
-  --log FILE     one line per delayed call: epoch ms, pid, thread ("main" when it is the main one), call, ms taken, path
+  --log FILE     one line per delayed call: epoch ms, pid, thread ("main" when it is the main one), call, ms taken, path. No file: nothing was delayed
   --switch FILE  delay only while FILE exists: let a server boot at full speed, then `touch FILE`
 At least one of --read, --sync and --rename. Delay one kind at a time, and compare with the delay off.
 Not slowed: statically linked programs (they ignore this kind of library), setuid programs, mmap reads,

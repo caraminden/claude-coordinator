@@ -325,7 +325,7 @@ export async function createMinion(app: App, project: Project, body: Awaited<Ret
     const names = await namesWarning(briefText, { repo: project.repo_dir, lead: leads, refs: ['main', 'origin/main', 'HEAD', ...(build ? [`build/${build}`] : [])] }).catch(() => null);
     if (names) notes.push(names);
     const claim = { text: briefText, after: leader?.number ?? undefined, build };
-    const shipped = await shippedWarning([claim], { repo: project.repo_dir, open: openMinion(store, project.id), done: 'The minion was still created' }).catch(() => null);
+    const shipped = await shippedWarning([claim], { repo: project.repo_dir, open: openMinion(store, project.id), advice: (list) => `The minion was still created and start_after can't be added now: tell it with message_ticket to wait until ${list} ships, or ignore this if that work is on main.` }).catch(() => null);
     if (shipped) notes.push(shipped);
     notes.push(...proofWarnings(briefText, proofContext(app, project.id, id, title, leader, needs ?? [], [runsOn?.name, ...namedTools(named)])));
     if (estimate == null) notes.push(`Cost check: the brief has no "Expected cost: $N" line (citadel:briefing, part 8), so its budget marks use the usual cost for its type. Put one in your next brief.`);

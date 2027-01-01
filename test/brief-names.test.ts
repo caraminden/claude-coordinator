@@ -76,20 +76,25 @@ test('create_ticket in any scheme gets the warning in its notes and the minion i
 test("a brief that calls an open minion's work shipped, with nothing of it on main, is warned (#3222)", async () => {
   git('commit', '-qm', '#5 Add the box', '--allow-empty');
   git('commit', '-qm', 'Merge the lid (#6)', '--allow-empty');
+  git('commit', '-qm', 'WIP: #4 The hinge', '--allow-empty');
   git('commit', '-qm', '#70 Another', '--allow-empty');
-  const open = new Set([5, 6, 7, 8]);
-  const warned = async (text: string, more: object = {}) => (await shippedWarning([{ text, ...more }], { repo, open: (n) => open.has(n), done: 'Posted' }))?.match(/names (.*?), still/)?.[1] ?? null;
+  const open = new Set([4, 5, 6, 7, 8]);
+  const warned = async (text: string, more: object = {}) => (await shippedWarning([{ text, ...more }], { repo, open: (n) => open.has(n), advice: () => 'Posted' }))?.match(/names (.*?), still/)?.[1] ?? null;
   const part = (body: string) => `# H\n\n## Already shipped on this\n${body}\n\n## Leave alone\n#8\n`;
 
   assert.equal(await warned(part('#7 added startLater.')), '#7', '#70 on main is not #7');
   assert.equal(await warned(part('- #5 made the box.\n- #8 added the\n  latch.\n- #7 did too.')), '#8, #7');
   assert.equal(await warned('Done when x. Already shipped on this: #7 added the latch. Leave alone: #8.'), '#7', 'a label in a line');
-  assert.equal(await warned(part('#5 and #6 shipped it; PR #7 was its pull request, and #9 is closed.')), null, 'on main, a pull request, a closed one');
+  assert.equal(await warned(part('#4, #5 and #6 shipped it; PR #7 was its pull request, and #9 is closed.')), null, 'on main, a pull request, a closed one');
   assert.equal(await warned(part('#7 adds the latch, which is not on main yet.')), null);
   assert.equal(await warned(part("#7 adds the latch. It hasn't shipped.")), null);
+  for (const said of ['#7 has not reached main.', "#7 isn't in main yet.", '#7 is still being built.', "Nothing on main as of today. The same fix sits on #7's branch.", '#7 has it on its branch only.', 'So it waits for #7.']) assert.equal(await warned(part(said)), null, said);
+  for (const said of ['#7 made land.sh wait for CI.', "#7 fixed the card that wasn't there.", '#7 added the start_after field.']) assert.equal(await warned(part(said)), '#7', said);
+  assert.equal(await warned('**Already shipped on this:**\n\n- #7 added it.\n\nMore.'), '#7', 'a list after a bare label');
+  assert.equal(await warned('Already shipped on this: nothing found.\nDone when: #7 still works.'), null, 'the next part');
   assert.equal(await warned(part('#7 added the latch.'), { after: 7 }), null, 'start_after #7');
   assert.equal(await warned('## Goal\n#7 added the latch.'), null, 'only the Already shipped section');
-  assert.equal(await shippedWarning([{ text: part('#7 did.') }], { repo: null, open: () => true, done: 'Posted' }), null);
+  assert.equal(await shippedWarning([{ text: part('#7 did.') }], { repo: null, open: () => true, advice: () => 'Posted' }), null);
 });
 
 test("a card, create_ticket and a person's Start give the shipped warning, in any scheme (#3222)", async () => {
@@ -120,6 +125,11 @@ test("a card, create_ticket and a person's Start give the shipped warning, in an
     // The unfinished minion's own card, as when it hands off the rest of its work.
     const card = await asAgent<{ id: string; warning?: string }>(sibling, `/api/tickets/${sibling.id}/questions`, { questions: [{ question: 'Start it?', options: [option, { label: 'Not now', why_not: 'Slower' }] }] });
     assert.match(card.warning ?? '', warning, 'one start is checked too');
+    // Chained after a sibling option that itself starts after the unfinished minion: both wait, so neither is warned.
+    const first = { ...option, start: { ...option.start, start_after: sibling.number } };
+    const chained = { label: 'Then the lid', why_not: 'Slower', start: { handoff, title: 'Lid', type: 'chore', after: 'Start the lid' } };
+    const quiet = await asAgent<{ warning?: string }>(sibling, `/api/tickets/${sibling.id}/questions`, { not_duplicate: true, questions: [{ question: 'Start both?', multiSelect: true, options: [first, chained] }] });
+    assert.doesNotMatch(quiet.warning ?? '', /Shipped check/);
 
     assert.equal((await s.call(`/api/tickets/${sibling.id}/answer`, { questionId: card.id, answers: [{ selected: ['Start the lid'] }] })).status, 202);
     await until('the Start says so', async () => ((await s.call(`/api/tickets/${tm.id}/events?after=0`)).data as { data: string }[]).some((e) => e.data.includes('brief warnings') && e.data.includes('Shipped check')));

@@ -2,7 +2,9 @@
 // repo file, function or tool that is not there"). Beside briefWarning (src/brief-lint.ts): it only ever warns.
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
+import { NEXT_PART } from './brief-lint.ts';
 import type { Store } from './db.ts';
+import { subjectTicket } from './deploy-watch.ts';
 import { gitOut } from './git.ts';
 
 /** A sentence that says the named thing is made by this work, or is already known to be gone. */
@@ -142,10 +144,11 @@ export async function namesWarning(text: string, ctx: NamesContext): Promise<str
   return `Names check (citadel:briefing): it names ${list.join(', ')}${missing.size > list.length ? ` and ${missing.size - list.length} more` : ''}, which ${missing.size === 1 ? "isn't" : "aren't"} there (the repo's main, or the minion's tools). The minion was still created: send it the right name with message_ticket, or ignore this if its work makes it.`;
 }
 
-/** A label or heading that ends an "Already shipped" section written without one. */
-const NEXT_LABEL = /\b(?:leave[\s-]*alone|ruled out|read first|expected cost)\b/i;
-/** Words that say a named minion's work isn't on main, or that the new one waits for it. */
-const NOT_YET = /(?:\bnot|n['’]t|\bnever)\s+(?:yet\s+|been\s+)?(?:on main|shipped|landed|merged|live|there)\b|\bunshipped\b|\bnothing\s+(?:of\s+[^.]{0,30})?on main\b|\bstart[\s_-]?after\b|\bwaits? (?:for|on)\b/i;
+/** The next part's label on the same line as an "Already shipped" written without a heading. */
+const NEXT_LABEL = /\b(?:done[\s-]*when|leave[\s-]*alone|ruled out|read first|expected cost)\b/i;
+/** Words that say a named minion's work isn't on main, or that the new one starts after it. */
+const NOT_YET =
+  /(?:\bnot|n['’]t|\bnever)\s+(?:(?:yet|been|reached)\s+)*(?:(?:on|in)\s+main|main\b|shipped|landed|merged|live)\b|\b(?:not|n['’]t)\s+(?:\w+\s+)?there\s+yet\b|\bunshipped\b|\bstill\s+(?:being\s+)?(?:built|building|to ship)\b|\bnothing\b[^.]{0,40}\b(?:on main|found)\b|\bbranch only\b|\bonly on\b[^.]{0,30}\bbranch\b|#\d+['’]s\s+branch\b|\b(?:start[\s_-]?after|waits? (?:for|on))\s+`?#\d/i;
 /** A minion's number: not a pull request's. */
 const MINION = /(?<![\w/#]|\bPRs? )#(\d+)\b/g;
 
@@ -156,7 +159,10 @@ function shippedParts(text: string): string[] {
     const at = line.search(/already[\s-]*shipped/i);
     if (at < 0) return [];
     const heading = /^#+\s/.test(line);
-    const end = lines.findIndex((l, j) => j > i && (/^#+\s/.test(l) || (!heading && (!l.trim() || NEXT_LABEL.test(l)))));
+    // A bare label's list may start after blank lines.
+    let from = i + 1;
+    if (/:\**\s*$/.test(line)) while (lines[from]?.trim() === '') from++;
+    const end = lines.findIndex((l, j) => j >= from && (/^#+\s/.test(l) || (!heading && (!l.trim() || NEXT_PART.test(l)))));
     const part = [line.slice(at), ...lines.slice(i + 1, end < 0 ? undefined : end)].join('\n');
     return [heading ? part : part.split(NEXT_LABEL)[0]];
   });
@@ -194,9 +200,9 @@ export interface ShippedClaim {
 
 /**
  * A handoff or brief that says an open minion already shipped something when no commit on main is that minion's (#3222),
- * as one warning line, or null. A git that can't say warns of nothing. `done` says what happened anyway.
+ * as one warning line, or null. A git that can't say warns of nothing. `advice` says what the caller can still do.
  */
-export async function shippedWarning(claims: ShippedClaim[], { repo, open, done }: { repo: string | null; open: (n: number) => boolean; done: string }): Promise<string | null> {
+export async function shippedWarning(claims: ShippedClaim[], { repo, open, advice }: { repo: string | null; open: (n: number) => boolean; advice: (list: string) => string }): Promise<string | null> {
   if (!repo) return null;
   const missing = new Set<number>();
   for (const claim of claims) {
@@ -208,12 +214,11 @@ export async function shippedWarning(claims: ShippedClaim[], { repo, open, done 
       const out = await gitOut(['log', ref, '--format=%s', '-E', `--grep=#(${asked.join('|')})([^0-9]|$)`, '--'], repo);
       if (out == null) continue;
       read = true;
-      // A commit is a minion's by its title's "#N", "WIP #N" or closing "(#N)".
-      for (const title of out.split('\n')) for (const m of title.matchAll(/^(?:WIP )?#(\d+)\b|\(#(\d+)\)$/g)) there.add(Number(m[1] ?? m[2]));
+      for (const title of out.split('\n')) there.add(Number(subjectTicket(title)));
     }
     if (read) for (const n of asked) if (!there.has(n)) missing.add(n);
   }
   if (!missing.size) return null;
   const list = [...missing].map((n) => `#${n}`).join(', ');
-  return `Shipped check (citadel:briefing): "Already shipped" names ${list}, still open with no commit on main. ${done}: give the start \`start_after\` ${list}, or say in that section the work isn't on main yet.`;
+  return `Shipped check (citadel:briefing): "Already shipped" names ${list}, still open with no commit on main. ${advice(list)}`;
 }

@@ -154,8 +154,10 @@ export async function setWarning(app: App, projectId: number, questions: { optio
         readFile(handoff, 'utf8').catch(() => ''),
       );
   const files = await Promise.all([...read].map(async ([path, text]) => ({ path, text: await text })));
-  const claims = await Promise.all(starts.map(async (s) => ({ text: await read.get(s.handoff)!, after: s.start_after, build: s.build })));
-  const shipped = await shippedWarning(claims, { repo: app.store.getProject(projectId)?.repo_dir ?? null, open: openMinion(app.store, projectId), done: 'The card was still posted' });
+  // A start chained `after` a sibling option starts after whatever that chain starts after.
+  const leader = (s?: CardStart): number | undefined => s && (s.start_after ?? leader(starts.find((x) => x.handoff === s.after)));
+  const claims = await Promise.all(starts.map(async (s) => ({ text: await read.get(s.handoff)!, after: leader(s), build: s.build })));
+  const shipped = await shippedWarning(claims, { repo: app.store.getProject(projectId)?.repo_dir ?? null, open: openMinion(app.store, projectId), advice: (list) => `The card was still posted: add \`start_after\` ${list} to that start, or say in that section the work isn't on main yet.` });
   return [handoffSetWarning(files), shipped].filter(Boolean).join('\n') || null;
 }
 

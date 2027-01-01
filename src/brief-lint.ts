@@ -56,7 +56,7 @@ function searchedDecisions(text: string): boolean {
 const SOFTWARE = /^\s*(?:(?:[-*]|\d+\.)\s+)?(#+\s*)?\**existing software\**\s*(?::\**(.*))?$/i;
 
 /** A line that starts another part of the brief, so it answers nothing under an empty heading. */
-const NEXT_PART = /^\W*(?:goal|done[\s-]*when|already shipped|leave alone|ruled out|read first|model|expected cost)\b/i;
+export const NEXT_PART = /^\W*(?:goal|done[\s-]*when|already shipped|leave alone|ruled out|read first|model|expected cost)\b/i;
 
 /** Whether the brief's own words say what existing software was looked at, or why none applies. A bare label or a bare "none" doesn't. */
 function lookedForSoftware(text: string): boolean {

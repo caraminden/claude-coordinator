@@ -35,6 +35,9 @@ const STUB = pageStub(
     mix.forEach((m, i) => { m.id = 300 + i; m.number = 30 + i; });
     cabals[0].members = mix;
   }
+  // ?gone: members closed without finishing among the rest; ?allgone: nothing but those (#3219).
+  if (location.search === '?gone') cabals[0].members = [member('H1', 'merged', 'merged'), member('H2', 'closed', 'replaced'), member('H3', 'closed', 'dropped'), member('H4', 'merged', 'merged'), member('H5', 'closed', 'dismissed')], cabals[0].finished = 2;
+  if (location.search === '?allgone') cabals[0].members = [member('H1', 'closed', 'replaced'), member('H2', 'closed', 'dropped')], cabals[0].finished = 0;
   // ?sealed: H2 is sealed, with its own row in the list (hidden while the card is shut).
   if (location.search === '?sealed') cabals[0].members[1].state = 'sealed';
   // ?leadcard: the Overseer has a question of its own.
@@ -50,7 +53,7 @@ const STUB = pageStub(
     // The Overseer's chat strip (#2303): the board in roster order, not started first and finished last.
     if (path === 'api/tickets/101/cabal') {
       const bm = (label, state) => ({ row: 1, label, title: label, number: null, project_id: 1, scheme: null, open: true, lane: '', role: '', state, word: state, after: null, note: '', note_at: null, spend: 0, risk: null, claims: [], files: [], doubled: [] });
-      return reply(200, { lead: 101, board: { lead: { id: 101, number: 7, title: lead.title, spend: 0, project_id: 1, open: true }, name: 'Plot 10', kind: 'build', build: 10, members: [bm('R', 'roster'), bm('B', 'blocked'), bm('M1', 'merged'), bm('S', 'sealed'), bm('RN', 'running'), bm('M2', 'merged')], asks: [], log: [], red: null, counts: { members: 6, started: 5, merged: 2, open: 2, running: 1, spend: 0 } } });
+      return reply(200, { lead: 101, board: { lead: { id: 101, number: 7, title: lead.title, spend: 0, project_id: 1, open: true }, name: 'Plot 10', kind: 'build', build: 10, members: [bm('R', 'roster'), bm('B', 'blocked'), bm('M1', 'merged'), bm('S', 'sealed'), bm('RN', 'running'), bm('M2', 'merged'), { ...bm('X', 'closed'), word: 'replaced' }], asks: [], log: [], red: null, counts: { members: 7, started: 5, merged: 2, open: 2, running: 1, spend: 0 } } });
     }
     if (path === 'api/projects/1/recap') return reply(200, { since: null, turns: {} });
     let m;
@@ -104,10 +107,11 @@ for (const [what, dot] of [
 }
 
 // Cara, 2026-11-28: "these 2 views of the Plot status are backwards, both should have the green on the left".
-test("the Overseer's chat strip fills finished, then at work, then not started (#2303)", { skip }, async () => {
+test("the Overseer's chat strip shows closed-unfinished first, then finished, then at work, then not started (#2303)", { skip }, async () => {
   const page = await browser.page(`${base}#/p/1/t/7`, { width: 1280, height: 800 });
-  await waitFor(page, 'the strip to draw', `document.querySelectorAll('#chat-cabal .cabal-meter i').length === 6`);
-  assert.deepEqual(await page.eval(`[...document.querySelectorAll('#chat-cabal .cabal-meter i')].map((i) => i.dataset.s)`), ['merged', 'merged', 'blocked', 'running', 'roster', 'sealed']);
+  await waitFor(page, 'the strip to draw', `document.querySelectorAll('#chat-cabal .cabal-meter i').length === 7`);
+  assert.equal(await page.eval(`document.querySelector('#chat-cabal .cabal-meter i').title`), 'X X: replaced by another minion');
+  assert.deepEqual(await page.eval(`[...document.querySelectorAll('#chat-cabal .cabal-meter i')].map((i) => i.dataset.s)`), ['closed', 'merged', 'merged', 'blocked', 'running', 'roster', 'sealed']);
 });
 
 test('opening a card that has no member rows to show moves nothing', { skip }, async () => {
@@ -236,6 +240,17 @@ test('the bar fills finished, then at work, then not started; a working member w
   );
   assert.match(segs[1][2], /^B1 #31 B1 work: building, with a question open with the Overseer$/);
   assert.match(segs[3][2], /^B2 #34 B2 work: waiting on the Overseer's answer$/);
+});
+
+// Cara, 2026-12-31: "maybe they should be at the beginning? that way the stuff left at the end is what is needed to finish the plot?"
+test("closed-unfinished members come first, say why on hover, and stay out of the count's total (#3219)", { skip }, async () => {
+  const page = await browser.page(`${base}?gone#/p/1`, { width: 1280, height: 800 });
+  await waitFor(page, 'the bar to draw', `document.querySelectorAll('.cabal-meter i').length === 5`);
+  assert.deepEqual(await page.eval(`[...document.querySelectorAll('.cabal-meter i')].map((i) => i.title)`), ['H2 H2 work: replaced by another minion', 'H3 H3 work: dropped', 'H5 H5 work: closed without saying why', 'H1 H1 work: merged', 'H4 H4 work: merged']);
+  assert.equal(await page.eval(`document.querySelector('.cabal-foot span').textContent`), '2 of 2 merged');
+  const none = await browser.page(`${base}?allgone#/p/1`, { width: 1280, height: 800 });
+  await waitFor(none, 'the bar to draw', `document.querySelectorAll('.cabal-meter i').length === 2`);
+  assert.equal(await none.eval(`document.querySelector('.cabal-foot span').textContent`), 'All 2 dismissed, none merged');
 });
 
 // #2282 (Cara, 2026-11-28): the section heading is "Plot 10: <title>" (an old "Build 10:" prefix dropped; a Plot with no number is its title), "current"

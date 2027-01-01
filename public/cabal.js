@@ -34,11 +34,17 @@ export const cabalHref = (projectId, number) => `#/p/${projectId}/cabal/${number
 /** "Build 7 cabal" and "Build 7's Overseer #1935": the names people read (code says lead). */
 const overseer = (/** @type {Board} */ b) => `${b.name}${/s$/i.test(b.name) ? "'" : "'s"} Overseer${b.lead.number ? ` #${b.lead.number}` : ''}`;
 
-/** Where a segment sits in a meter: 0 finished, 0.5 shipping (nearly done, #2444), 1 at work, 2 not started, 3 closed without finishing (dropped, replaced, or it never said). Both meters (the Plot card's and the chat strip's) sort by it. */
-export const stage = (/** @type {string} */ state) => (['merged', 'shipped', 'done'].includes(state) ? 0 : state === 'shipping' ? 0.5 : ['running', 'blocked', 'idle'].includes(state) ? 1 : state === 'closed' ? 3 : 2);
+/** Where a segment sits in a meter: -1 closed without finishing (dropped, replaced, or it never said), 0 finished, 0.5 shipping (nearly done, #2444), 1 at work, 2 not started. Both meters (the Plot card's and the chat strip's) sort by it. */
+export const stage = (/** @type {string} */ state) => (['merged', 'shipped', 'done'].includes(state) ? 0 : state === 'shipping' ? 0.5 : ['running', 'blocked', 'idle'].includes(state) ? 1 : state === 'closed' ? -1 : 2);
 
-/** Items in the meter's fill order, finished then at work then not started then dropped, roster order within each (Cara, 2026-11-28: "both should have the green on the left"). @template T @param {T[]} items @param {(item: T) => string} state */
+/** Items in the meter's order, closed without finishing then finished then at work then not started, roster order within each (Cara, 2026-11-28: "both should have the green on the left"; 2026-12-31, on the striped ones: "maybe they should be at the beginning? that way the stuff left at the end is what is needed to finish the plot?"). @template T @param {T[]} items @param {(item: T) => string} state */
 export const inMeterOrder = (items, state) => [...items].sort((a, b) => stage(state(a)) - stage(state(b)));
+
+/** A segment's hover words: who it is, and its state, with why a striped one closed. @param {{ label: string, number: number | null, title: string }} m @param {{ state: string, word: string }} now */
+export function segmentTitle(m, now) {
+  const why = now.state !== 'closed' ? now.word : now.word === 'replaced' ? 'replaced by another minion' : now.word === 'dropped' ? 'dropped' : 'closed without saying why';
+  return `${[m.label, m.number != null ? `#${m.number}` : '', m.title].filter(Boolean).join(' ')}: ${why}`;
+}
 
 /** The header line and the meter: one segment a member, in its state's colour. @param {Board} b @param {number} projectId */
 function boardHead(b, projectId) {
@@ -55,7 +61,7 @@ function boardHead(b, projectId) {
         ` · ${k.merged} ${doneWord(b)} · ${k.open} open · ${k.running} running · ${money(k.spend)} spent`,
       ),
     ),
-    h('div', { class: 'cabal-meter', 'aria-hidden': 'true' }, ...inMeterOrder(b.members, (m) => m.state).map((m) => h('i', { 'data-s': m.state }))),
+    h('div', { class: 'cabal-meter' }, ...inMeterOrder(b.members, (m) => m.state).map((m) => h('i', { 'data-s': m.state, title: segmentTitle(m, m) }))),
   ];
 }
 

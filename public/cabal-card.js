@@ -2,7 +2,7 @@
 // title, a meter with a segment a member, the counts, and the open asks in red. A click shows its members under it with
 // no request: the cards come with the scheme (src/cabal-cards.ts) and the rows are the page's own.
 import { h, phase, threadHref } from './base.js';
-import { inMeterOrder, money } from './cabal.js';
+import { inMeterOrder, money, segmentTitle } from './cabal.js';
 import { cardsYours } from './threadstate.js';
 /** @import { BuildHeader, CabalCard, ListedTicket as Row } from './types/list.js' */
 
@@ -61,7 +61,13 @@ export function cabalCard(c, { rows, mine, tickets, build, preview, row, badge, 
     if (!openCabals.delete(c.lead)) openCabals.add((opening = c.lead));
     redraw();
   };
-  const counts = !c.members.length ? [h('span', {}, 'No roster yet')] : !started ? [h('span', {}, `Roster of ${c.members.length}, nobody started yet`)] : [h('span', {}, `${c.finished} of ${c.members.length} ${c.done}`), c.next ? h('span', {}, `${c.next} next up`) : ''];
+  // Closed without finishing (replaced, dropped) is no work the Plot still needs: left out, the count can reach its total (#3219).
+  const needed = c.members.filter((m) => m.state !== 'closed').length;
+  const counts = !c.members.length
+    ? [h('span', {}, 'No roster yet')]
+    : !started
+      ? [h('span', {}, `Roster of ${c.members.length}, nobody started yet`)]
+      : [h('span', {}, needed ? `${c.finished} of ${needed} ${c.done}` : `All ${c.members.length} dismissed, none ${c.done}`), c.next ? h('span', {}, `${c.next} next up`) : ''];
   return h(
     'div',
     { class: 'cabal-card', 'data-lead': c.lead, 'data-open': open ? '' : null },
@@ -99,13 +105,12 @@ export function cabalCard(c, { rows, mine, tickets, build, preview, row, badge, 
         ? h(
             'span',
             { class: 'cabal-meter' },
-            // Filled like a progress bar (Cara, 2026-11-28: "fill green, then blue, then grey"): finished, then at work, then not started, then dropped, roster order within each.
+            // Filled like a progress bar (Cara, 2026-11-28: "fill green, then blue, then grey"), after the ones closed without finishing (Cara, 2026-12-31: "maybe they should be at the beginning?"), roster order within each.
             ...inMeterOrder(
               c.members.map((m) => ({ m, now: liveMember(m, m.id == null ? undefined : tickets.get(m.id)) })),
               (x) => x.now.state,
             ).map(({ m, now }) => {
-              const name = [m.label, m.number != null ? `#${m.number}` : '', m.title].filter(Boolean).join(' ');
-              const seg = h('i', { 'data-s': now.state, 'data-ask': now.ask ? '' : null, title: `${name}: ${now.word}` });
+              const seg = h('i', { 'data-s': now.state, 'data-ask': now.ask ? '' : null, title: segmentTitle(m, now) });
               // The list redraws on every bit of news: a building segment rejoins the shared pulse, or each redraw starts it over (#2197).
               return now.state === 'running' ? phase(seg, 1600) : seg;
             }),

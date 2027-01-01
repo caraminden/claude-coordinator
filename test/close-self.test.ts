@@ -388,6 +388,23 @@ test('a complete, idle minion closes when a member leaves it, having seen its la
   assert.deepEqual(notes(id), ['Closed: Cara saw its result']);
 });
 
+test('close on seen saves done, replaced when another took its work over, and keeps a word already saved (#3219)', async () => {
+  for (const [note, said, word] of [
+    ['nothing left', null, 'done'],
+    ['replaced by #12', null, 'replaced'],
+    ['nothing left', 'dropped', 'dropped'],
+  ] as const) {
+    const id = complete();
+    store.updateTicket(id, { note });
+    if (said) await store.props.set('minion', id, store.getTicket(id)!.project_id, { closedAs: said }, 'Cara');
+    await pause();
+    store.markSeen('Cara', id);
+    assert.equal(runner.closeIfSeen(id, 'Cara'), true);
+    await pause();
+    assert.equal(store.props.forTarget('minion', id).closedAs, word);
+  }
+});
+
 test('close on seen leaves it open with a card, in try or ready, mid-turn, or seen only before its last update', async () => {
   const seenFirst = complete();
   store.markSeen('Cara', seenFirst);

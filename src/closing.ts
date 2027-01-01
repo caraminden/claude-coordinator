@@ -470,6 +470,7 @@ export class Closing {
    * no card waits, no step by hand is owed, the server works on nothing for it (stillWorks), and `name` had it open at its latest update (seen_at is at least updated_at, the sidebar's own
    * isSeen). Called when they leave it, so nobody is closed out from under their reading. Try, ready and by-hand
    * work are never complete, so they stay open. A message to the closed minion reopens it as before.
+   * It saves why it closed (#3219): done, or replaced when its note says another took its work over (src/schedule-cards.ts); a word already saved stays.
    */
   closeIfSeen(ticketId: number, name: string): boolean {
     const t = this.d.store.getTicket(ticketId);
@@ -477,6 +478,12 @@ export class Closing {
     if (this.d.queue.size(ticketId) || this.d.queue.get(ticketId).paused || this.d.turnLine.has(ticketId) || this.d.store.openCardAt(ticketId) !== null || this.d.approvals.waiting(ticketId) || owedWhy(this.d.store, ticketId) || this.stillWorks(ticketId)) return false;
     if (this.d.store.seenAt(name, ticketId) < t.updated_at) return false;
     void this.close(ticketId, `Closed: ${name} saw its result`);
+    const { props } = this.d.store;
+    if (!props.forTarget('minion', ticketId).closedAs)
+      props.set('minion', ticketId, t.project_id, { closedAs: /^replaced by #\d/.test(t.note ?? '') ? 'replaced' : 'done' }, name).then(
+        () => this.d.broadcastTicket(ticketId),
+        (err) => console.error(`Ticket ${ticketId}: could not save why it closed: ${err.message}`),
+      );
     return true;
   }
 

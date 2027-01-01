@@ -328,7 +328,7 @@ test('a member closed as done with no ship is done and counted; dropped, replace
   assert.deepEqual([card.finished, card.done, card.members.map((m) => m.word)], [1, 'done', ['done', 'dropped', 'replaced', 'dismissed']]);
   assert.deepEqual(
     inMeterOrder(['closed', 'roster', 'done', 'running', 'shipped'], (s) => s),
-    ['done', 'shipped', 'running', 'roster', 'closed'],
-    'done sits with the finished, a dropped one after the not started',
+    ['closed', 'done', 'shipped', 'running', 'roster'],
+    'a dropped one comes first, so what is left at the end is what the Plot still needs (#3219)',
   );
 });

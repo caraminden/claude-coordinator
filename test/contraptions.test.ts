@@ -37,6 +37,17 @@ test("the rail's list says when each app's last deploy went live, so a frame ope
   assert.equal((await c.mine(dee.id))[0].deployed, 2_000, 'the newest that went live; a failed one left the old version up');
 });
 
+test("an app in a subfolder of its repo gets the clipboard its own manifest asks for, not the repo root's", async () => {
+  const eve = store.createUser({ name: 'Eve', login: 'eve' });
+  store.setContraptionUser(peek.id, eve.id, true, cara.id);
+  const repo = join(root, 'mono');
+  mkdirSync(join(repo, 'site'), { recursive: true });
+  writeFileSync(join(repo, 'site', 'citadel-app.json'), JSON.stringify({ start: ['node', 'server.js'], clipboard: 'write' }));
+  store.updateContraption('peek-auras', { folder: repo, subdir: 'site' });
+  assert.equal((await c.mine(eve.id))[0].clipboard, true);
+  store.updateContraption('peek-auras', { folder: null, subdir: null });
+});
+
 test('a contraption is enabled only for the people on its list, and disabling takes at once', () => {
   const scheme = store.createProject('Mandate', null, cara.id);
   store.addMember(scheme.id, josh.id);

@@ -247,6 +247,7 @@ test('Shift+F10 opens the same menu on a focused row, and the Taskmaster has its
   const page = await home();
   await waitFor(page, 'the computer problem over the list, which moves it down', '!!document.querySelector(".mprob")');
   await rightClick(page, '#coordinator-row a');
+  assert.equal(await kind(page), 'Taskmaster');
   const got = await labels(page);
   assert.ok(got.some((l) => l.startsWith('Model:')) && !got.includes('Put to sleep') && !got.includes('Dismiss minion'), got.join(' | '));
   await press(page, 'Escape');

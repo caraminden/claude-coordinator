@@ -270,6 +270,7 @@ function minionMenu(row, t) {
   const pins = view?.projectId === t.project_id ? view?.pins : null; // your pins of the open scheme are the only ones the page has
   return {
     ...KIND.minion,
+    ...(coord && { kind: 'Taskmaster' }),
     name: coord ? ref : `${ref} ${t.title ?? ''}`.trim(),
     foot: FOOT,
     items: [
@@ -545,7 +546,7 @@ function withInspect(spec, target, e) {
 
 // A phone's long press (#1664) opens the sheet on the things Cara listed (rows, cards, files, code blocks, releases,
 // links), not on message text, which keeps the phone's own selection, or on bare page and part menus.
-const LONG_PRESS = new Set(['Scheme', 'Minion', 'Card', 'File', 'Code block', 'Release', 'Link', 'Schedule', 'Computer', 'CI run']);
+const LONG_PRESS = new Set(['Scheme', 'Minion', 'Taskmaster', 'Card', 'File', 'Code block', 'Release', 'Link', 'Schedule', 'Computer', 'CI run']);
 mountMenus({
   menuFor: desktop ? (target, e) => withInspect(menuFor(target), target, /** @type {MouseEvent | null} */ (e)) : menuFor,
   longPress: (t, spec) => LONG_PRESS.has(/** @type {string} */ (spec.kind)) && !t.closest('[data-reorder]'),

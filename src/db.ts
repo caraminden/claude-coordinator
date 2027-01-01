@@ -142,6 +142,7 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   ['host_samples', 'app_mem', 'ALTER TABLE host_samples ADD COLUMN app_mem TEXT'],
   ['host_samples', 'server_mem', 'ALTER TABLE host_samples ADD COLUMN server_mem TEXT'],
   ['slow_moments', 'held', 'ALTER TABLE slow_moments ADD COLUMN held TEXT'],
+  ['slow_moments', 'refused_ms', 'ALTER TABLE slow_moments ADD COLUMN refused_ms INTEGER'],
   ['tickets', 'closed_at', 'ALTER TABLE tickets ADD COLUMN closed_at INTEGER'],
   ['tickets', 'note_at', 'ALTER TABLE tickets ADD COLUMN note_at INTEGER'],
   ['tickets', 'kind', "ALTER TABLE tickets ADD COLUMN kind TEXT NOT NULL DEFAULT 'ticket'"],
@@ -431,6 +432,7 @@ export const SCHEMA_HISTORY = [
   [157, 'slow_moments.held: what held the tab in each slow moment (#3108)'],
   [158, "machines.job_settings.auto: jobs start by themselves in job hours; cara-desktop's switched on, once (#3190)"],
   [159, 'tickets.note_at: when its status note was set, null for one set before (#3196)'],
+  [160, 'slow_moments.refused_ms: the time a busy server refused the read, apart from the network (#3220)'],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 

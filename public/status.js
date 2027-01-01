@@ -653,6 +653,7 @@ const slowSplit = (m) => {
   if (m.kind === 'freeze') return '';
   /** @type {[number | null, string][]} */
   const parts = [
+    [m.refused_ms ?? null, 'the server was too busy to answer'],
     [m.server_ms, 'server'],
     [m.network_ms, m.server_ms == null ? 'with no answer from the server' : 'network'],
     [m.tab_ms, 'the tab was frozen'],
@@ -686,14 +687,15 @@ export function slowWords(m) {
     split = slowSplit(m);
   return `${s1(m.total_ms)} ${doing[0].toLowerCase()}${doing.slice(1)}${split ? `: ${split}` : ''}`;
 }
-/** What took most of it, as [hue, chip tone, word]: the server, the network or the tab. */
+/** What took most of it, as [hue, chip tone, word]: the server (answering, or too busy to), the network or the tab. */
 /** @param {StatusSlowMoment} m @returns {[string, string, string, number?]} */
 const slowCause = (m) =>
-  m.server_ms == null && m.network_ms >= m.tab_ms
+  m.server_ms == null && m.network_ms >= Math.max(m.tab_ms, m.refused_ms ?? 0)
     ? ['muted', 'neutral', 'no answer']
     : // No answer came, so the server and the network can't be told apart.
       /** @type {[string, string, string, number][]} */ ([
         ['danger', 'danger', 'server', m.server_ms ?? 0],
+        ['danger', 'danger', 'server busy', m.refused_ms ?? 0],
         ['running', 'info', 'network', m.network_ms],
         ['waiting', 'warn', 'tab frozen', m.tab_ms],
       ]).reduce((a, b) => (b[3] > a[3] ? b : a));
@@ -714,7 +716,8 @@ function slowTile(slow) {
       h('div', { class: 'muted' }, `${pacificClock(m.at)} · ${m.person} · ${m.device}`),
     );
   };
-  const about = 'Pages note any wait over 2 s and whether the server, the network or the tab took it. Busy outside our scripts: the browser restyling the page, or an extension. Unexplained: most likely the computer or the browser itself';
+  const about =
+    'Pages note any wait over 2 s and whether the server, the network or the tab took it. Too busy to answer: the server said to try again, and the page asked until it got through. Busy outside our scripts: the browser restyling the page, or an extension. Unexplained: most likely the computer or the browser itself';
   // What held the tab goes with the three longest only: the chart sent with Investigate is cut at 2,000 characters.
   const longest = [...slow.rows.slice(0, 10)].sort((a, b) => b.total_ms - a.total_ms).slice(0, 3);
   return tile(

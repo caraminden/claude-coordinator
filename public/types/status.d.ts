@@ -157,6 +157,7 @@ export interface StatusSlowMoment {
   total_ms: number;
   server_ms: number | null;
   network_ms: number;
+  refused_ms?: number | null;
   tab_ms: number;
   held?: { by?: [string, number, number][]; script?: number; render?: number; busy?: number; other?: number; mostly?: [string, number]; drawn?: number; view?: 'mine' | 'everyone' } | null;
 }

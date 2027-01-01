@@ -766,7 +766,8 @@ CREATE TABLE IF NOT EXISTS slow_moments (
   server_ms INTEGER,
   network_ms INTEGER NOT NULL,
   tab_ms INTEGER NOT NULL,
-  held TEXT -- what held the tab, JSON (#3108)
+  held TEXT, -- what held the tab, JSON (#3108)
+  refused_ms INTEGER -- tries refused as busy, and the waits between them (#3220)
 );
 CREATE INDEX IF NOT EXISTS slow_moments_at ON slow_moments(at);
 -- perigee's own memory, disk and load every 5 minutes (#1123), for the Status page's week of history. Kept HOST_SAMPLE_KEEP_MS.

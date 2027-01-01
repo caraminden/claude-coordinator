@@ -70,6 +70,7 @@ export function slowRows(body: Record<string, unknown> | null | undefined, perso
       total_ms: total,
       server_ms: ms(m.server),
       network_ms: ms(m.network) ?? 0,
+      refused_ms: ms(m.refused),
       tab_ms: ms(m.tab_ms) ?? 0,
       held: heldOf(m.held),
     });

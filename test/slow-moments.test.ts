@@ -26,10 +26,23 @@ test('a report keeps checked, clipped rows and names the scheme from the page', 
       total_ms: 20_100,
       server_ms: 100,
       network_ms: 200,
+      refused_ms: null,
       tab_ms: 19_800,
       held: null,
     },
   ]);
+});
+
+test('the time a busy server refused a read is checked, kept and shown; a row from before it was kept has none', () => {
+  const [row] = slowRows({ moments: [moment({ refused: 9600.4 })] }, 'Cara', 60, NOW);
+  assert.equal(row.refused_ms, 9600);
+  const store = new Store(':memory:');
+  const { refused_ms: _, ...old } = row;
+  store.addSlowMoments([row, { ...old, at: NOW - 6000 }]);
+  assert.deepEqual(
+    slowView(store, fake<Viewer>({ canSee: () => true }), NOW).rows.map((r) => r.refused_ms),
+    [9600, null],
+  );
 });
 
 test('malformed, stale, future and unknown moments are dropped; numbers are clamped; room caps the count', () => {

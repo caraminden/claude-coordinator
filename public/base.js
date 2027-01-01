@@ -204,8 +204,10 @@ export function dropReads() {
 /** @typedef {{ method?: string, body?: unknown, ms?: number }} ApiOpts */
 /** @param {string} path @param {ApiOpts} opts */
 const send = async (path, { ms, ...opts }) => {
-  const start = performance.now(),
-    timed = (/** @type {Response | null} */ res) => /** @type {{ citadelSlow?: { request(method: string | undefined, path: string, start: number, res: Response | null): void } }} */ (globalThis).citadelSlow?.request(opts.method, path, start, res);
+  const start = performance.now();
+  /** @type {number | null} */
+  let askedAgain = null; // when the last refused try's wait ended: all before it is the busy server's time (#3220)
+  const timed = (/** @type {Response | null} */ res) => /** @type {{ citadelSlow?: { request(method: string | undefined, path: string, start: number, res: Response | null, askedAgain: number | null): void } }} */ (globalThis).citadelSlow?.request(opts.method, path, start, res, askedAgain);
   const read = !opts.method || opts.method === 'GET';
   const sending = opts.body ? JSON.stringify(opts.body) : undefined;
   const limit = AbortSignal.timeout(read ? GET_MS : (ms ?? WRITE_MS) + Math.round((sending?.length ?? 0) / 20));
@@ -228,6 +230,7 @@ const send = async (path, { ms, ...opts }) => {
       // Every reader thread is waiting for the disk (src/front.ts): ask again until the time is up.
       if (read && res.status === 503 && body.retry) {
         await new Promise((r) => setTimeout(r, jittered(1000)));
+        askedAgain = performance.now();
         if (!signal.aborted) continue;
       }
       timed(res);

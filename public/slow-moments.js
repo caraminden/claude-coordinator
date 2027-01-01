@@ -1,6 +1,7 @@
 // The slow-load recorder (#1752): any request, page opening or frozen tab on this page that waits over 2 s is noted
 // with where the time went: the server (its Server-Timing stamp, src/front.ts stampServerTime), the tab (the main
-// thread blocked, from a heartbeat timer running late) and the network (the rest). A classic script before app.js, so
+// thread blocked, from a heartbeat timer running late), a busy server's refusals (the tries it answered "busy, try again"
+// and the waits between them, #3220) and the network (the rest). A classic script before app.js, so
 // it hears the page open; base.js api() reports each request to it, and core.js's route() dims the page (body
 // .navigating) while it opens one. The report goes out a moment after the pause ends, kept on this device until it's
 // taken, so a tab that froze or was offline sends it later or on its next load. It never throws and never holds up the page.
@@ -24,8 +25,8 @@
     ) + (matchMedia('(display-mode: standalone), (display-mode: window-controls-overlay)').matches ? ' · installed app' : '');
 
   /**
-   * @typedef {{ kind: string, what: string, start: number, end: number, server: number | null, page: string }} Moment
-   * @typedef {[number, number, number | null, string]} Request
+   * @typedef {{ kind: string, what: string, start: number, end: number, server: number | null, askedAgain: number | null, page: string }} Moment
+   * @typedef {[number, number, number | null, string, number | null]} Request
    */
   /**
    * @param {[number, number, ...unknown[]][]} list
@@ -215,7 +216,7 @@
 
   // Every request in the last two minutes, fast ones too: a page opening is often several of them.
   /** @type {Request[]} */
-  const requests = []; // [start, end, server ms or null, what]
+  const requests = []; // [start, end, server ms or null, what, when it was last asked again or null]
   // The page's address over time, so a wait is put on the page it started on.
   /** @type {[number, string][]} */
   const pages = [[-Infinity, location.hash || '#/']];
@@ -250,10 +251,11 @@
    * @param {number} start
    * @param {number} end
    * @param {number | null} server
+   * @param {number | null} [askedAgain] when a read refused as busy was last asked again
    */
-  function noteMoment(kind, what, start, end, server) {
+  function noteMoment(kind, what, start, end, server, askedAgain = null) {
     if (end - start <= SLOW) return;
-    note.push({ kind, what, start, end, server, page: pageAt(start) });
+    note.push({ kind, what, start, end, server, askedAgain, page: pageAt(start) });
     clearTimeout(/** @type {ReturnType<typeof setTimeout>} */ (timer));
     timer = setTimeout(settle, 1000); // after the heartbeat has measured the pause
   }
@@ -275,6 +277,7 @@
         if (slowest) {
           o.what = slowest[3];
           o.server = within.reduce((/** @type {number | null} */ s, r) => (r[2] == null ? s : Math.max(s ?? 0, r[2])), null);
+          o.askedAgain = within.reduce((/** @type {number | null} */ s, r) => (r[4] == null ? s : Math.max(s ?? 0, r[4])), null);
         }
       }
       const rows = moments
@@ -282,8 +285,9 @@
         .map((m) => {
           const total = m.end - m.start,
             tabMs = Math.min(total, tabTime(m.start, m.end)),
-            server = m.server == null ? null : Math.min(m.server, total - tabMs);
-          return { kind: m.kind, what: m.what, page: m.page, at: Math.round(performance.timeOrigin + m.start), tab: tab, total, server, held: heldBy(m.start, m.end, tabMs), tab_ms: tabMs, network: Math.max(0, total - tabMs - (server ?? 0)) };
+            refused = m.askedAgain == null ? null : Math.min(total - tabMs, Math.max(0, m.askedAgain - m.start - tabTime(m.start, m.askedAgain))),
+            server = m.server == null ? null : Math.min(m.server, total - tabMs - (refused ?? 0));
+          return { kind: m.kind, what: m.what, page: m.page, at: Math.round(performance.timeOrigin + m.start), tab: tab, total, server, refused, held: heldBy(m.start, m.end, tabMs), tab_ms: tabMs, network: Math.max(0, total - tabMs - (refused ?? 0) - (server ?? 0)) };
         });
       if (rows.length) localStorage.setItem(KEY, JSON.stringify([...kept(), ...rows].slice(-KEEP)));
       // Kept first, named after: a reload while the sampler answers (2 s at most) loses only the names.
@@ -359,15 +363,16 @@
      * @param {unknown} path
      * @param {number} start
      * @param {Response | null} res
+     * @param {number | null} [askedAgain] when it was last asked again after the server said it was busy
      */
-    request(method, path, start, res) {
+    request(method, path, start, res, askedAgain = null) {
       try {
         const end = performance.now(),
           what = `${method || 'GET'} ${String(path).split('?')[0].slice(0, 140)}`,
           server = serverMs(res?.headers.get('server-timing'));
-        requests.push([start, end, server, what]);
+        requests.push([start, end, server, what, askedAgain]);
         trim(requests, end);
-        noteMoment('request', what, start, end, server);
+        noteMoment('request', what, start, end, server, askedAgain);
       } catch {}
     },
     /** A chat item (a message, a tool step, a note) was drawn, in which view of a Taskmaster's chat (thread.js appendEvent). @param {string} [view] */

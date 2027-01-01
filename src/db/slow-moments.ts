@@ -22,6 +22,8 @@ export type SlowMoment = {
   total_ms: number;
   server_ms: number | null;
   network_ms: number;
+  /** The tries the server refused as busy and the page's waits between them (#3220); null when none was, and on rows from before it was kept (theirs is in `network_ms`). */
+  refused_ms?: number | null;
   tab_ms: number;
   /** What held the tab (#3108); null on rows from before it was kept, and when there was nothing to say. */
   held?: SlowHeld | null;
@@ -45,11 +47,11 @@ export const slowMomentQueries = {
 
   /** One page's report, then everything older than the newest SLOW_KEEP dropped. */
   addSlowMoments(this: Store, rows: Omit<SlowMoment, 'id'>[]) {
-    const add = this.db.prepare('INSERT INTO slow_moments (at, person, device, tab, kind, what, page, project_id, total_ms, server_ms, network_ms, tab_ms, held) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    const add = this.db.prepare('INSERT INTO slow_moments (at, person, device, tab, kind, what, page, project_id, total_ms, server_ms, network_ms, refused_ms, tab_ms, held) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     const nested = this.db.isTransaction;
     if (!nested) this.db.exec('BEGIN');
     try {
-      for (const r of rows) add.run(r.at, r.person, r.device, r.tab, r.kind, r.what, r.page, r.project_id, r.total_ms, r.server_ms, r.network_ms, r.tab_ms, r.held ? JSON.stringify(r.held) : null);
+      for (const r of rows) add.run(r.at, r.person, r.device, r.tab, r.kind, r.what, r.page, r.project_id, r.total_ms, r.server_ms, r.network_ms, r.refused_ms ?? null, r.tab_ms, r.held ? JSON.stringify(r.held) : null);
       this.db.prepare('DELETE FROM slow_moments WHERE id <= (SELECT MAX(id) FROM slow_moments) - ?').run(SLOW_KEEP);
       if (!nested) this.db.exec('COMMIT');
     } catch (err) {

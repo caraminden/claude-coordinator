@@ -2,7 +2,7 @@
 // frozen tab, a slow request and a slow page opening each become one row with its split, and a report the server
 // couldn't take is kept on the device and sent on the next load. The server side is test/slow-moments.test.ts.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium, launch, serve, skipMessage, type App, type Browser, type Page } from './browser.ts';
@@ -10,7 +10,8 @@ import { until } from './wait.ts';
 
 const bin = chromium();
 const skip = !bin && skipMessage;
-const RECORDER = readFileSync(join(import.meta.dirname, '..', 'public', 'slow-moments.js'), 'utf8');
+const PUBLIC = join(import.meta.dirname, '..', 'public');
+const RECORDER = readFileSync(join(PUBLIC, 'slow-moments.js'), 'utf8');
 // The recorder's 2 s line and 5 s send-after-load turned down (its knob), so the waits below are a fraction of a second.
 const SLOW = 300;
 const SEND_AFTER = 200;
@@ -38,11 +39,24 @@ const HOG = `
   function bigPage() { document.body.insertAdjacentHTML('beforeend', '<p>words <b>and</b> words</p>'.repeat(120_000)); }
 `;
 
-type Row = { at: number; kind: string; what: string; page: string; total: number; server: number | null; network: number; tab_ms: number; tab: string; held?: { by?: [string, number, number][]; script?: number; render?: number; busy?: number; other?: number; mostly?: [string, number]; drawn?: number; view?: string } };
+type Row = {
+  at: number;
+  kind: string;
+  what: string;
+  page: string;
+  total: number;
+  server: number | null;
+  network: number;
+  refused?: number | null;
+  tab_ms: number;
+  tab: string;
+  held?: { by?: [string, number, number][]; script?: number; render?: number; busy?: number; other?: number; mostly?: [string, number]; drawn?: number; view?: string };
+};
 let app: App;
 let browser: Browser;
 let reports: { device: string; tab: string; moments: Row[] }[] = [];
 let refuse = false;
+let busyTries = 0; // how many times /api/busy still answers "busy, try again"
 let since = 0; // when the open page was ready, by its own clock
 
 before(async () => {
@@ -53,6 +67,12 @@ before(async () => {
     if (path === '/slow-moments.js') return void res.writeHead(200, { 'content-type': 'text/javascript' }).end(RECORDER);
     // A request the server spends 400 ms on, as its stamp says: the answer itself comes 600 ms after it was asked (over SLOW).
     if (path === '/api/slow') return void setTimeout(() => res.writeHead(200, { 'server-timing': 'app;dur=400.0' }).end('{}'), SLOW + 300);
+    // As src/front.ts refuses a read while the server waits for its disk, 400 ms after it was asked; then a good answer.
+    if (path === '/api/busy') {
+      const busy = busyTries-- > 0;
+      return void setTimeout(() => res.writeHead(busy ? 503 : 200, { 'server-timing': `app;dur=${busy ? 400 : 20}` }).end(JSON.stringify(busy ? { error: 'busy', retry: true } : { ok: 1 })), busy ? 400 : 20);
+    }
+    if (/^\/[a-z-]+\.js$/.test(path) && existsSync(join(PUBLIC, path))) return void res.writeHead(200, { 'content-type': 'text/javascript' }).end(readFileSync(join(PUBLIC, path)));
     if (path === '/api/slow-moments') {
       if (refuse) return void res.writeHead(503).end();
       const chunks: Buffer[] = [];
@@ -120,6 +140,36 @@ test('a slow request splits into the server time it was stamped with and the net
   assert.equal(req.server, 400);
   assert.ok(req.network > 0 && req.network < req.total - 400 + 1, JSON.stringify(req));
   assert.ok(req.tab_ms < 500, JSON.stringify(req));
+});
+
+const BUSY_READ = `(async () => { Math.random = () => 0.5; const { api } = await import('/base.js'); await api('/api/busy'); })()`; // the wait between tries is 1 s
+/** The refused try (400 ms) and the page's wait after it (1 s) are the busy server's, not the network's, and the parts add up. */
+function blamesTheServer(m: Row) {
+  assert.ok(m.refused! + m.tab_ms >= 1390, JSON.stringify(m)); // a loaded computer's frozen stretch in it is the tab's
+  assert.equal(m.server, 20, 'the answered try alone');
+  assert.ok(Math.abs(m.refused! + m.server + m.network + m.tab_ms - m.total) < 1, JSON.stringify(m));
+}
+
+test('a read refused as busy and then answered puts the refused try and the wait after it on the server, not the network', { skip }, async () => {
+  const page = await open();
+  busyTries = 1;
+  await page.eval(BUSY_READ);
+  const req = await until('the request was reported', () => rows('request')[0]);
+  assert.equal(req.what, 'GET /api/busy');
+  blamesTheServer(req);
+});
+
+test('a page opening whose read was refused as busy says so too', { skip }, async () => {
+  const page = await open();
+  busyTries = 1;
+  await page.eval(`(async () => { document.body.classList.add('navigating'); await ${BUSY_READ}; document.body.classList.remove('navigating'); })()`);
+  blamesTheServer(await until('the opening was reported', () => rows('open')[0]));
+});
+
+test('a read never refused has no busy time', { skip }, async () => {
+  const page = await open();
+  await page.eval(SLOW_FETCH);
+  assert.equal((await until('the request was reported', () => rows('request')[0])).refused, null);
 });
 
 test('opening a page that waits over the line is one row, named by its slowest request', { skip }, async () => {

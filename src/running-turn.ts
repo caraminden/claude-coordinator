@@ -1,7 +1,6 @@
 // A running turn, whatever kind of process it is (#1937, docs/adr/0024): the runner signals it, stops it, asks whether it
 // is alive and takes it up again after a restart through RunningTurn, and only this file knows how each kind does that.
 // Starting a turn and reading its stream are the runner's and the turn folder's, the same for every kind.
-import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -9,6 +8,7 @@ import { MachineTurn, placedAt, placedNow } from './machine-turn.ts';
 import { checkProcess, type ProcCheck } from './quiet.ts';
 import { supervisorAlive } from './supervisor-client.ts';
 import { START_GRACE_MS, wrapperAlive as hostOrContainerAlive, wrapperAliveOff as hostOrContainerAliveOff, wrapperInProc } from './wrapper-alive.ts';
+import { execFile } from './program-thread.ts';
 
 export { START_GRACE_MS, wrapperInProc };
 

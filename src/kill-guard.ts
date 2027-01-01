@@ -1,12 +1,12 @@
 // The library behind src/kill-guard.c, which says what it refuses and why (#3088): built once per version with the box's own C
 // compiler, beside the turns, and loaded into a host turn by its environment. A container's turns need none: they see only
 // their own processes. Nothing else of the server's gets it.
-import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { access, mkdir, readFile, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { execFile } from './program-thread.ts';
 
 const SOURCE = fileURLToPath(new URL('kill-guard.c', import.meta.url));
 const built = new Map<string, Promise<string | null>>();

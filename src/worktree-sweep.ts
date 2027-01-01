@@ -5,13 +5,13 @@
  * is first saved as a commit under refs/citadel/saved/, without touching the worktree, its index or the
  * branch; a reopen puts it back. Git-ignored files are not saved: they are build output and caches.
  */
-import { execFile } from 'node:child_process';
 import { copyFile, lstat, mkdtemp, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { diskUsage, exists, low, removeTree, whyStuck } from './build-output.ts';
 import { identity } from './scheme-repo.ts';
+import { execFile } from './program-thread.ts';
 
 const DAY = 24 * 60 * 60_000;
 /** Josh, 2026-11-13: "lets do 3 days", one number for every scheme. */

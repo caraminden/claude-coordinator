@@ -2,13 +2,13 @@
 // when none runs. Nothing here waits for it: a turn it doesn't take at once starts in a wrapper unit of its own, as
 // before, so a slow, starting or broken supervisor never delays a turn (Cara, 2026-11-20: nothing may count, cap or
 // delay turn starts).
-import { execFile } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { dirname, join } from 'node:path';
 import { TASKMASTER_SLICE, TURN_NODE } from './turn-launch.ts';
 import { thpProps } from './unit-thp.ts';
+import { execFile } from './program-thread.ts';
 
 /** Where one turns folder's supervisor of one version lives, and what starts it. */
 export interface SupervisorSpec {

@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile } from './program-thread.ts';
 
 export interface GitOutOptions {
   /** Trim the output (default). Off for file contents, where a trailing newline is part of them. */

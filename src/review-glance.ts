@@ -1,10 +1,10 @@
 // The Reviewers page at a glance (#1094): what a scheme's headline and the every-scheme table read. Where this month's
 // changes fall that no critic of the scheme's own watches, how many closed minions a judge ran on, and the last run.
-import { execFile } from 'node:child_process';
 import { posix } from 'node:path';
 import { promisify } from 'node:util';
 import type { DatabaseSync } from 'node:sqlite';
 import { fromFile, type ReviewEntry } from './review-set.ts';
+import { execFile } from './program-thread.ts';
 
 const git = promisify(execFile);
 const DAY = 86_400_000;

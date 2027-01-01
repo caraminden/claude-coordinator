@@ -2,8 +2,8 @@
 // data still asks": "the thing we are trying to protect is already broken, shouldnt we just fix it?"). The how-to and the
 // four conditions live in the self-review skill, `references/ship.md` "The fix route"; this is the hand-off gate's half: what it can
 // check from git and the minion's properties, so the route never takes the minion's word for what it can see itself.
-import { execFile } from 'node:child_process';
 import { isAbsolute, normalize } from 'node:path';
+import { execFile } from './program-thread.ts';
 
 /** The one line a fix shipped without a go shows (#1398): in its shipped line, through the hand-off's reason, and on its Releases row. */
 export const fixLine = (f: { test: string; redOn: string }) => `Shipped as a fix without a go: ${f.test} (red on ${f.redOn.slice(0, 7)})`;

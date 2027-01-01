@@ -12,7 +12,6 @@
  * the next one. Messages go through the outbox before the state is saved, each under a key of its own, so a restart at any point
  * neither loses nor repeats one.
  */
-import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { Project, Store } from './db.ts';
 import type { Suspect, Watched } from './deploy-watch.ts';
@@ -21,6 +20,7 @@ import type { Outbox } from './outbox.ts';
 import { pacific } from './pacific.ts';
 import { repoSlug } from './repo-slug.ts';
 import type { GithubEnv } from './scheme-repo.ts';
+import { execFile } from './program-thread.ts';
 
 /** Settings key: the commit last seen live, and each scheme's check. */
 export const KIT_UI_KEY = 'kit-ui-check';

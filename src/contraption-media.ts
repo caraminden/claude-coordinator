@@ -5,7 +5,7 @@
 // When the person has Codex, it also gets generate_image_codex (#733's tool): a PNG from Codex's image_gen on
 // their own ChatGPT login, run in their container by codexImage() below; signed in to Gemini, generate_image_gemini
 // (#2590), agy's generate_image on their Google AI plan, by geminiImage() the same way.
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, open, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -18,6 +18,7 @@ import { isImage, MAX_IMAGE_BYTES } from './turn-images.ts';
 
 /** The MCP server's name on the turn: its tools show as mcp__citadel__<tool>. */
 import { MEDIA_SERVER } from './contraption-args.ts';
+import { execFile } from './program-thread.ts';
 export { MEDIA_SERVER };
 /** Media files are kept this long from when they were written (overwriting one starts again). */
 export const MEDIA_KEEP_MS = 30 * 86_400_000;

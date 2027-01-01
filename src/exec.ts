@@ -1,7 +1,8 @@
 // One copy of the two ways Citadel runs a program: into a log with a time limit, and to a result.
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { appendFile, open } from 'node:fs/promises';
 import { constants } from 'node:os';
+import { execFile } from './program-thread.ts';
 
 /**
  * Runs a command, its output appended to `log`: its exit code, 124 when it ran out of time, 127 when it wouldn't start, 128 + the

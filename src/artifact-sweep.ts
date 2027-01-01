@@ -7,13 +7,13 @@
 // branch's builds must not push those out. Repo
 // settings can't do this: the retention endpoint answers 404 on personal repos (#657's report).
 // Josh, 2026-11-13: "we need the system to work without manual work and for repos not owned by cara".
-import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { Project, Store } from './db.ts';
 import { ghGet, type GhGet } from './ci-health.ts';
 import { repoSlug } from './prlinks.ts';
 import { asEnv, type GithubEnv } from './scheme-repo.ts';
 import { thrown } from './thrown.ts';
+import { execFile } from './program-thread.ts';
 
 const run = promisify(execFile);
 

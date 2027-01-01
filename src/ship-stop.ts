@@ -7,7 +7,6 @@
 // so those get the signal too. Once main has moved (deploying, or the kit's push) it is refused: it ends by itself.
 import { setTimeout as sleep } from 'node:timers/promises';
 import { unquoted } from './land.ts';
-import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -16,6 +15,7 @@ import type { App } from './http.ts';
 import { landQueue } from './release-readers.ts';
 import { CITADEL_TARGET } from './releases.ts';
 import { landPhase, ordinal, procAlive, readQueue, readQueueA, type LandTicket } from './waits.ts';
+import { execFile } from './program-thread.ts';
 
 const execFileAsync = promisify(execFile);
 

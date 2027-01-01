@@ -1,5 +1,4 @@
 // Project checkouts and per-ticket working directories.
-import { execFile } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -10,6 +9,7 @@ import { asEnv, identity, type GithubEnv } from './scheme-repo.ts';
 import { restoreSaved } from './worktree-sweep.ts';
 import { thrown } from './thrown.ts';
 import { within } from './within.ts';
+import { execFile } from './program-thread.ts';
 
 const run = promisify(execFile);
 const GIT_TIMEOUT_MS = 10 * 60 * 1000;

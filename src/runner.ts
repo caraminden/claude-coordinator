@@ -1,7 +1,6 @@
 // Runs ticket turns as headless `claude -p` processes, one turn per process. Each runs through
 // src/turn-wrapper.mjs in a transient systemd unit of its own (or, without units, a detached child),
 // with its input and output in a turn folder the server tails, so a server restart doesn't stop it.
-import { execFile } from 'node:child_process';
 import { oomKilled } from './host-job.ts';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
@@ -109,6 +108,7 @@ import { schemePause } from './scheme-pause.ts';
 import { claudePidNow } from './wrapper-alive.ts';
 import { TurnCpu } from './turn-cpu.ts';
 import { TurnFollow, type LiveTurn, type TurnState } from './turn-follow.ts';
+import { execFile } from './program-thread.ts';
 export type { LiveTurn, TurnState };
 
 /** Whether `path` is there, asked off the server's thread (#1808). */

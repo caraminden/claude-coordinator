@@ -3,7 +3,7 @@ import { RepoToolsReader } from './src/ci-tools-repo.ts';
 import { fillFor, retroWake } from './src/cabal-start.ts';
 import { cores as hostCores } from './src/host-signals.ts'; // first: a test server's fixed zone (TZ) is set before any module reads the clock (#1485)
 import { flagUnbacked, FLAG_KEY } from './src/backup-flag.ts';
-import { execFile, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFile, readdir, mkdir, mkdtemp, rm, writeFile, stat } from 'node:fs/promises';
 import { existsSync, mkdirSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs';
@@ -261,6 +261,7 @@ import { missingDatabase } from './src/db-home.ts';
 import { moveToNoCow, ON_ANOTHER_DRIVE } from './src/db-nocow.ts';
 import { Presence } from './src/presence.ts';
 import { COMMAND_MS } from './src/exec.ts';
+import { execFile, startProgramThread } from './src/program-thread.ts';
 
 const HOST = config.host;
 const PORT = config.port;
@@ -438,6 +439,8 @@ if (config.noCowDb || (!BOOT_CHECK && DATA_DIR === DEFAULT_DATA_DIR)) {
 const BOOT_AT = Date.now();
 let writerQueued: () => number = () => 0;
 if (!BOOT_CHECK) watchLoopLag((line) => (console.warn(line), deployWatch?.record('loop-lag', line.slice(0, 700))), 100, 500, { profile: true, backlog: () => writerQueued(), files: ['coordinator.db', 'state.db', 'events.db'].map((f) => join(DATA_DIR, f)) });
+// Programs (git, gh, podman) start on a thread of their own: a start the box holds up must not hold this one (#3241).
+startProgramThread();
 // systemd restarts a hung server once these pings stop (#1135, deploy/claude-coordinator.service.d/watchdog.conf).
 const watchdog = startWatchdog();
 // Before any unit starts: whether systemd-run takes MemoryTHP= (src/unit-thp.ts).

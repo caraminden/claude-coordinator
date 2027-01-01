@@ -1,11 +1,11 @@
 // What GitHub's answers hold and how the CI page shows them (#968, #1019): runs, jobs, runners, the saved view, whose
 // minion a run tests. Moved out of src/ci-health.ts (#1954). No GitHub calls of its own.
-import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { runUrl, servers } from './ci-problems.ts';
 import type { Ticket } from './db.ts';
 import type { WaitsOn } from './waits-on.ts';
 import { COMMAND_MS } from './exec.ts';
+import { execFile } from './program-thread.ts';
 const run = promisify(execFile);
 
 export interface Run {

@@ -6,11 +6,11 @@
  * worktree at exactly projects/<scheme>/tickets/<id>, reached through no symlink. `rm` never follows
  * symlinks inside what it removes.
  */
-import { execFile } from 'node:child_process';
 import { access, lstat, realpath } from 'node:fs/promises';
 import { basename, dirname, join, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { thrown } from './thrown.ts';
+import { execFile } from './program-thread.ts';
 
 const run = promisify(execFile);
 const NAMES = new Set(['target', 'node_modules']);

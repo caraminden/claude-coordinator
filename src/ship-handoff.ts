@@ -1,7 +1,6 @@
 // A minion's hand-off to the server (#706) and the checks it must pass, for both who start one: the minion itself
 // (hand_off_land) and, since #1930 (Josh, 2026-11-25, "Yes, server ships it"), a member's Ship It on a card the minion
 // posted with its hand-off prepared, which the server ships with no turn and no worker.
-import { execFile } from 'node:child_process';
 import { access, readFile } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { needsGo } from '../public/shipping.js';
@@ -29,6 +28,7 @@ import { armForLane, joinLane, takeFreeLane } from './armed-handoff.ts';
 import { shipPrepKey } from './waits-on.ts';
 import { COMMAND_MS } from './exec.ts';
 import { owedRefusal } from './owed-steps.ts';
+import { execFile } from './program-thread.ts';
 
 /** A hand-off that passed every check, ready for startHandoff. */
 interface Ready {

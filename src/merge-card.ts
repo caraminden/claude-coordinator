@@ -1,8 +1,8 @@
 // The PR behind a `gh pr merge` approval card (#200): which PR a Bash command merges and how, and the
 // PR's title, branches, size and checks, looked up once when the card is posted.
-import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { check, verdict } from './github.ts';
+import { execFile } from './program-thread.ts';
 
 const run = promisify(execFile);
 const VIEW_MS = 5_000;

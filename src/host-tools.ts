@@ -4,10 +4,10 @@
 // (`node tools/host-tools.ts install`) and a turn reads to see what the host has. Josh's picks, 2026-11-19: Citadel
 // scheme members approve; mise's tools, npm, Python packages, cargo crates, GitHub release binaries and Arch packages
 // are allowed; the list lives in Citadel's repo, and the server ships each line itself.
-import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { execFile } from './program-thread.ts';
 
 export const SOURCES = ['mise', 'npm', 'pypi', 'cargo', 'github', 'pacman'] as const;
 export type Source = (typeof SOURCES)[number];

@@ -4,10 +4,10 @@
 //
 // A container runs `sleep infinity` under catatonit (--init) in a transient systemd user unit of its
 // own name, so it stays up without a unit file to install, and work goes in with `podman exec`.
-import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { thpProps } from './unit-thp.ts';
+import { execFile } from './program-thread.ts';
 
 export interface Mount {
   /** A host path, or with `volume` a named volume. */

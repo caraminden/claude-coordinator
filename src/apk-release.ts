@@ -2,7 +2,6 @@
 // start its release workflow on the default branch, and once a run has signed an APK, copy it into the contraption's
 // android/ folder and point latest.json at it, so installed phones see the update banner. GitHub calls go through the
 // gh CLI as the scheme owner's linked login, as CI health's reads do.
-import { execFile } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -12,6 +11,7 @@ import { ANDROID_SDK, androidEnvLater } from './claude-link.ts';
 import { HttpError } from './http.ts';
 import { asEnv, type GithubEnv } from './scheme-repo.ts';
 import { thrown } from './thrown.ts';
+import { execFile } from './program-thread.ts';
 
 const run = promisify(execFile);
 

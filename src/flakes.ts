@@ -2,10 +2,10 @@
 // (land.sh's `land: flake: <file> · <where>` lines, run-tests.sh's "failed in the full run, passed alone"). Each becomes a
 // flake_events row, and the CI page's Test health tab counts them and offers a minion to fix one.
 
-import { execFile } from 'node:child_process';
 import { classifyFlake, type FlakeClass, MESSAGE_MAX, scrubSecrets } from './flake-evidence.ts';
 import { gitOut } from './git.ts';
 import { pacificStamp } from './pacific.ts';
+import { execFile } from './program-thread.ts';
 
 /** When `file`'s newest commit on main was made (ms), or null when git can't say. A sighting from before it was of the old file (#1219). */
 export function fileChangedAt(repoDir: string, file: string): Promise<number | null> {

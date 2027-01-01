@@ -12,7 +12,6 @@
 // And a commit counts by its change (#261): one landed from another branch, cherry-picked or rebased
 // with a new hash, the way one minion lands another's work. A branch with no commits of its own never
 // counts as work in: it is on main trivially.
-import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -33,6 +32,7 @@ import { catchUpTicketDir } from './workspace.ts';
 import { ZONE, pacificWeekday } from './pacific.ts';
 import { thrown } from './thrown.ts';
 import { COMMAND_MS } from './exec.ts';
+import { execFile } from './program-thread.ts';
 
 const run = promisify(execFile);
 /** A PR lookup's answer: tests' stand-ins answer at once. */

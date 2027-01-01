@@ -9,7 +9,6 @@
  *   so a scheme's everyday words ("release panel", "land.sh") don't count.
  * Files that most minions touch (a store, a router) and pairs most briefs use are ignored as noise.
  */
-import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
@@ -19,6 +18,7 @@ import { attachEventsIfThere } from './events-db.ts';
 import { subjectTicket } from './deploy-watch.ts';
 import { nextStep } from '../public/model-table.js';
 import { offSkills } from './skills.ts';
+import { execFile } from './program-thread.ts';
 
 const git = promisify(execFile);
 

@@ -5,12 +5,12 @@
 // in their turn box (public/machine-worker.mjs), perigee in a host turn's environment here (PerigeeNeeds); the turn's
 // wrapper checks once more just before Claude starts (src/needs-probe.mjs). `lacks` is the one matcher: the machine
 // pools (MachinePools.refuses), the turn line's perigee check and the scheduler's tryTier all call it.
-import { execFile } from 'node:child_process';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Store } from './db.ts';
 import type { Ticket } from './db-rows.ts';
 import { NEEDS_SH, needsHere, readAnswers } from './needs-probe.mjs';
+import { execFile } from './program-thread.ts';
 
 /** At most this many needs of a minion's own, and of a scheme's set list (starting values, section 5). */
 export const MINION_NEEDS = 8;

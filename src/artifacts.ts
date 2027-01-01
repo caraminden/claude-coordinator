@@ -1,8 +1,8 @@
 // Artifacts: documents and pages that tickets create in their working directories.
-import { execFile } from 'node:child_process';
 import { open, readdir, realpath, stat } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, normalize, sep } from 'node:path';
 import { promisify } from 'node:util';
+import { execFile } from './program-thread.ts';
 
 const run = promisify(execFile);
 

@@ -2,11 +2,11 @@
 // first time a feed or install zip needs it, and kept by the source's hash, so a launcher change in the kit reaches
 // every app's PCs through their feeds. Its version is the source's `Version = N`: the feed offers it to launchers older
 // than that, which check it (--selftest) before it replaces them.
-import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, readFile, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { execFile } from './program-thread.ts';
 
 const run = promisify(execFile);
 export const LAUNCHER_SOURCES = ['Launcher.cs', 'Launcher.csproj', 'Trial.cs'];

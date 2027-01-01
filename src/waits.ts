@@ -5,7 +5,6 @@
 // a test run's file counts (#545, tools/progress-reporter.ts) fill in done and total.
 import { readTail } from './wait-tail.ts';
 import { median as statsMedian } from './stats.ts';
-import { execFile } from 'node:child_process';
 import { readdirSync, readFileSync, readlinkSync, statSync } from 'node:fs';
 import { readdir, readFile, rm, stat as statFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -15,6 +14,7 @@ import type { Ship } from './branch.ts';
 import type { CiRuns } from './ci-wait.ts';
 import type { LandSeen } from './ci-health.ts';
 import { frozenCgroup, frozenCached, frozenChip, frozenWords, noteFrozen, type Frozen } from './frozen-ships.ts';
+import { execFile } from './program-thread.ts';
 
 export interface Wait {
   /** Its source: land (the land line and its landing), heavy (a heavy slot), ci (a PR's CI run), restart. */

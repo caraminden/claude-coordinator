@@ -1,11 +1,11 @@
 // The apps a clean land on main deploys (#712) and how (#1838, out of server.ts): what LandHandoffs (src/land.ts) calls.
 // In a file of its own, not land.ts, a pipeline file. It lists what it uses, as ADR 0002's background jobs do.
-import { execFile } from 'node:child_process';
 import { folderHolds, manifestOn, type AppServices } from './app-services.ts';
 import type { AutoDeploy } from './auto-deploy.ts';
 import type { ContraptionRow, Store } from './db.ts';
 import { HttpError } from './http.ts';
 import { type AppDeploy, type DeployOps, type Landings, landResult } from './land.ts';
+import { execFile } from './program-thread.ts';
 
 export interface ShipDeploysDeps {
   store: Pick<Store, 'getTicket' | 'getProject' | 'getContraption' | 'listContraptions' | 'listContraptionDeploys' | 'turnAsker'>;

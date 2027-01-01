@@ -1,7 +1,6 @@
 // Mirrors a shipped run's GitHub artifact into Citadel's CI store (#673; Cara, 2026-11-14: "Can we just fix the releases
 // so everything is on perigee?"), for schemes whose workflows still upload only to GitHub: the Releases page then links
 // a file on perigee that every member can open, where a GitHub link would need access to the repo.
-import { execFile } from 'node:child_process';
 import { mkdir, readdir, rename, statfs } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -11,6 +10,7 @@ import type { Project } from './db.ts';
 import type { Artifact } from './release-readers.ts';
 import { asEnv, type GithubEnv } from './scheme-repo.ts';
 import { thrown } from './thrown.ts';
+import { execFile } from './program-thread.ts';
 
 const exec = promisify(execFile);
 

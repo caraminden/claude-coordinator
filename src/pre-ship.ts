@@ -14,7 +14,6 @@
 //    pushing its run to GitHub (tools/land/ci.sh's ci_gate) still runs: the server's watch on <state> runs a round then.
 //    land.sh leaves its mark (its size budget); the next round here deletes it.
 // A green doesn't count toward the ship: by the go main has nearly always moved, and land.sh rebases and runs its own commit.
-import { execFile } from 'node:child_process';
 import { readdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
@@ -25,6 +24,7 @@ import type { GhGet } from './gh-api.ts';
 import { repoSlug } from './prlinks.ts';
 import type { GithubEnv } from './scheme-repo.ts';
 import { asEnv } from './scheme-repo.ts';
+import { execFile } from './program-thread.ts';
 
 export const TICK_MS = 30_000;
 /** How long a repo's visibility is taken as read. */

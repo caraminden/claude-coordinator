@@ -9,8 +9,8 @@
 // It needs systemd 260+: an older systemd-run refuses the whole unit ("Unknown assignment"; CI's runners have one), so
 // the server asks systemd's version once at boot (probeThp) and thpProps() gives the property only where it's known.
 // An unknown key in a unit file is only a warning, so THP_LINE always goes in.
-import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { execFile } from './program-thread.ts';
 
 export const THP_LINE = 'MemoryTHP=madvise';
 const FIRST = 260;

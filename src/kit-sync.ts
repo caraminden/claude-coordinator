@@ -12,7 +12,6 @@
  * A merge that gives back the scheme's own file is nothing to do; a conflict makes no branch and goes to that scheme's
  * Taskmaster. This file holds the git side; KitSync (below) runs the rounds.
  */
-import { execFile } from 'node:child_process';
 import { access, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
@@ -26,6 +25,7 @@ import { repoSlug } from './repo-slug.ts';
 import type { CardQuestion } from './ci-armed.ts';
 import { type CiLog, type CiRed, excerpt, failures, type KitCi, plain, RED, sameRed } from './kit-sync-ci.ts';
 import { within } from './within.ts';
+import { execFile } from './program-thread.ts';
 
 /** The templates schemes copy, and where a scheme keeps its copy. */
 export const KIT_FILES: readonly { template: string; path: string }[] = [

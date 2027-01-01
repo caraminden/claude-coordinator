@@ -3,7 +3,6 @@
 // (kit/skills/contraption-ui/new-app) in apps/<name>/, registers the app to deploy from that folder of the
 // scheme's repo, switches it on for the scheme's members, and sends the minion its brief: ship it, then build
 // the idea. The decision record: docs/adr/ (the new-app one).
-import { execFile } from 'node:child_process';
 import { readdir, readFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
@@ -20,6 +19,7 @@ import { SCHEME_CALLER } from './mandate-items.ts';
 import { repoSlug } from './prlinks.ts';
 import { addAppTurnsCheck } from './standard-audits.ts';
 import { COMMAND_MS } from './exec.ts';
+import { execFile } from './program-thread.ts';
 
 const run = promisify(execFile);
 /** Where new apps' ports come from: above the first apps' (7341-7349), below the 8000s that dev copies use. */

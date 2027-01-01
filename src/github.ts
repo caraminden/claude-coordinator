@@ -1,6 +1,5 @@
 // Wakes a ticket when something happens on its GitHub pull request: CI finishes, someone reviews or
 // comments, or the PR is merged or closed. Polls with one GraphQL call per ticket through the gh CLI.
-import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { Store, Ticket } from './db.ts';
 import { asData } from './quote.ts';
@@ -8,6 +7,7 @@ import { asEnv, type GithubEnv } from './scheme-repo.ts';
 import { ciState, ciVerdict } from './ci-verdict.ts';
 import { every, type Job } from './every.ts';
 import { thrown } from './thrown.ts';
+import { execFile } from './program-thread.ts';
 
 const run = promisify(execFile);
 

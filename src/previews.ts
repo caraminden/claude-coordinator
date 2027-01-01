@@ -6,7 +6,7 @@
 //
 // What keeps a preview from acting on the copy is set here, by the live server's code, so it holds
 // even if the branch's own preview mode is wrong: no claude to run, no push subscriptions, no secrets.
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, rmSync } from 'node:fs';
 import { access, mkdir, readdir, rm } from 'node:fs/promises';
@@ -24,6 +24,7 @@ import { forward } from './proxy.ts';
 import { projectDir } from './workspace.ts';
 import { every } from './every.ts';
 import { thrown } from './thrown.ts';
+import { execFile } from './program-thread.ts';
 
 /** The setting that says a minion offers a preview (its view shows the Open preview button). */
 export const previewKey = (ticketId: number) => `preview:${ticketId}`;

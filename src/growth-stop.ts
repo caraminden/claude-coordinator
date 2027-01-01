@@ -19,12 +19,12 @@
 // turn of 6 processes measured 91% with the rest of its slice idle, 78% beside one busy core, 66% beside two (#3199). So a hold
 // on an otherwise idle Citadel can still get there, as the same turn unheld did. Containers' turns share one container cgroup per
 // person, so they aren't held here.
-import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { hostDir, hostText } from './host-signals.ts';
 import { citadelSliceDir } from './memory-storms.ts';
 import type { EaseLevel, SliceRoom, Slowed } from './memory-ease.ts';
 import { thrown } from './thrown.ts';
+import { execFile } from './program-thread.ts';
 
 const MB = 1024 ** 2;
 export const STOP = {

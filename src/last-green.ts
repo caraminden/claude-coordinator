@@ -3,9 +3,9 @@
 // every scheme's runs every 5 minutes and hands them here. It only ever moves forward. A Releases card's "Roll back to
 // last green" deploys it and pins the target there (Cara, 2026-11-18: "Hold until the fix"): auto-deploy leaves a
 // pinned target alone until main has a newer green commit than the one that was rolled back, or a person deploys it.
-import { execFile } from 'node:child_process';
 import type { Store } from './db.ts';
 import { ciState, ciVerdict } from './ci-verdict.ts';
+import { execFile } from './program-thread.ts';
 
 /** A workflow run as GitHub lists it: as much of src/ci-health.ts's Run as this reads. */
 export interface GreenRun {

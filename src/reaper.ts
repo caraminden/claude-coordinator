@@ -16,12 +16,12 @@
 //
 // It reads /proc with async calls, off the server's thread (src/runner.ts's wrapperInProc is the synchronous one).
 import { SHIM } from './turn-run.mjs';
-import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readdir, readFile, readlink, stat } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { execFile } from './program-thread.ts';
 
 /** One process of this account, as /proc tells it. */
 export interface Proc {

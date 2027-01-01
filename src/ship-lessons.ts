@@ -8,13 +8,13 @@
 // catches and logs.
 import { untilSaved } from './http.ts';
 import type { DatabaseSync } from 'node:sqlite';
-import { execFile } from 'node:child_process';
 import type { Store } from './db.ts';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { addShipLessons } from './standard-audits.ts';
 import { projectSharedDir } from './workspace.ts';
 import { thrown } from './thrown.ts';
+import { execFile } from './program-thread.ts';
 
 /** At most this many lines a ship, and characters a line. */
 export const MAX_LINES = 3;

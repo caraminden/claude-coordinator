@@ -2,7 +2,6 @@
 // A PR belongs to the minion whose branch is its head branch, or failing that minion N of a
 // "ticket/N-…" head (a minion that pushed from a second branch). One gh call lists a repo's PRs,
 // and one its issues, so a "#N" that is no minion can still link the PR or issue on GitHub.
-import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { Project, Ticket } from './db.ts';
 
@@ -12,6 +11,7 @@ const run = promisify(execFile);
 const TTL_MS = 5 * 60_000;
 
 import { repoSlug } from './repo-slug.ts';
+import { execFile } from './program-thread.ts';
 
 export { repoSlug };
 

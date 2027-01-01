@@ -2,9 +2,9 @@
 // restarts the server once its pings stop. They come from a timer on the event loop, so a hung loop stops them, where a
 // crash already restarted it (Restart=always) and a hang didn't. Node can't send to systemd's datagram socket itself,
 // so each ping is a `systemd-notify WATCHDOG=1`, which the unit's NotifyAccess=all accepts from a child.
-import { execFile } from 'node:child_process';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { execFile } from './program-thread.ts';
 
 /** The mark ExecStopPost leaves in DATA_DIR when the watchdog stopped the server, read and removed at the next boot. */
 export const MARK = 'watchdog-restart.json';

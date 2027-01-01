@@ -8,12 +8,13 @@
 // trusted. The server writes an empty `stop` there, and reads only the exit code (a number), how it ended (one of three
 // words) and the age of `beat`, which tools/citadel-job-run.sh touches each second. What the server knows of a job (whose
 // it is, where it runs, its limit) is its own, in settings, so a restart loses none and wakes each minion once.
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fallbacks } from './fallbacks.ts';
 import { thpProps } from './unit-thp.ts';
+import { execFile } from './program-thread.ts';
 
 export interface MinionJob {
   id: string;

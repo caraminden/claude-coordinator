@@ -1,10 +1,10 @@
 // F9 (friends' PCs): setup proves itself with a real job. Switching a PC's CI on starts .github/workflows/machine-proof.yml
 // in the public claude-coordinator repo (GitHub's own runners cost nothing there) for the PC and its runner agent's OS, and
 // reads how it ended. The workflow's `proof-pc-<id>` label keeps the job to that PC (src/runner-pool.ts needsOf, place).
-import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { asEnv, type GithubEnv } from './scheme-repo.ts';
 import { thrown } from './thrown.ts';
+import { execFile } from './program-thread.ts';
 
 const run = promisify(execFile);
 

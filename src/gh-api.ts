@@ -1,5 +1,5 @@
 // GitHub through the gh CLI, and reads through a helper per login that stays up (src/gh-helper.ts, #1542).
-import { type ChildProcess, execFile, spawn } from 'node:child_process';
+import { type ChildProcess, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { connect, type Socket } from 'node:net';
@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { asEnv, type GithubEnv } from './scheme-repo.ts';
 import { thrown } from './thrown.ts';
+import { execFile } from './program-thread.ts';
 
 const run = promisify(execFile);
 
@@ -298,12 +299,9 @@ export async function ghPost(path: string, as: GithubEnv, fields: Record<string,
  */
 export async function ghSend(method: 'POST' | 'DELETE', path: string, as: GithubEnv, body?: object): Promise<{ status: number; body: unknown }> {
   ghTally.add(path, 0);
-  const p = run('gh', ['api', '-i', '-X', method, path, ...(body ? ['--input', '-'] : [])], { env: asEnv(as), timeout: 30_000, maxBuffer: 1 << 22 });
-  p.child.stdin?.on('error', () => {}); // it died first: its exit says why
-  p.child.stdin?.end(body ? JSON.stringify(body) : '');
   let out: string;
   try {
-    out = (await p).stdout;
+    out = (await run('gh', ['api', '-i', '-X', method, path, ...(body ? ['--input', '-'] : [])], { env: asEnv(as), timeout: 30_000, maxBuffer: 1 << 22, input: body ? JSON.stringify(body) : '' })).stdout;
   } catch (err) {
     const { stdout } = thrown(err);
     out = typeof stdout === 'string' ? stdout : '';

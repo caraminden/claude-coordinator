@@ -4,11 +4,11 @@
  * the red proves nothing about today's main (Theory of Crafting's tests fetch Citadel's live UI kit on each run).
  * KitSync (src/kit-sync.ts) decides what follows.
  */
-import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { scrubSecrets } from './flake-evidence.ts';
 import { ghGet, ghPost, ghSend } from './gh-api.ts';
 import type { GithubEnv } from './scheme-repo.ts';
+import { execFile } from './program-thread.ts';
 
 const exec = promisify(execFile);
 

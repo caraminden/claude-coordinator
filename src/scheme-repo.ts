@@ -1,6 +1,5 @@
 // Where a new scheme's code comes from (#173): a fresh repo that also goes to GitHub, a clone of a
 // folder on this machine, a clone of a URL, or none. The server does all of it; tests stub `gh`.
-import { execFile } from 'node:child_process';
 import { realpath, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, sep } from 'node:path';
@@ -9,6 +8,7 @@ import { APP_NAME } from './appname.ts';
 import type { Store } from './db.ts';
 import { repoSlug } from './prlinks.ts';
 import { thrown } from './thrown.ts';
+import { execFile } from './program-thread.ts';
 
 const run = promisify(execFile);
 const TIMEOUT_MS = 10 * 60 * 1000;

@@ -1,7 +1,6 @@
 // A Taskmaster's shell commands run without asking, each in a box the kernel keeps (tools/command-box, #2834, ADR 0059).
 // Here: what the box lets a command read and write, and the hook's answer. The rules it replaces matched a command's text,
 // so they had to card every loop and script; the box holds whatever the text says, so only what leaves the machine asks.
-import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -12,6 +11,7 @@ import { askRules, onlyCaution } from './scratch.ts';
 import type { ReadPlaces } from './taskmaster-reads.ts';
 import { under } from './tripwire-base.ts';
 import { lex } from './tripwire.ts';
+import { execFile } from './program-thread.ts';
 
 /** <turn>/box.json, as tools/command-box reads it. A folder not named here can't be read or written at all. */
 export interface CommandBox {

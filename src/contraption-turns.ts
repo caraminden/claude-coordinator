@@ -16,7 +16,7 @@
 // transcript is the person's own Claude session, in their folder.
 // The other is a turn the app sends with `keep: true` (#836): src/replay-keep.ts keeps the session's first few turns
 // in the app's home scheme's shared folder for replay tests, unless the person opted out.
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync, rmSync } from 'node:fs';
 import { appendFile, copyFile, cp, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
@@ -45,6 +45,7 @@ import { keepTurn, keptDir, keptFile, dropKeptSession, optOutKey, sha256, cap, w
 import { claudeConfigDir, projectSlug, transcriptPath, validSessionId } from './sessions.ts';
 import { isSafeguardEcho, safeguardAppLine, SafeguardReader, type SafeguardHit } from './safeguards.ts';
 import { thrown } from './thrown.ts';
+import { execFile } from './program-thread.ts';
 
 /** A path's real path, or null when it isn't there. */
 const realOrNull = (path: string) => realpath(path).catch(() => null);

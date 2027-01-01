@@ -2,12 +2,12 @@
 // <app>-release.pass, both mode 600, as src/apk-build.ts signs with. The password is random and only ever written to
 // that file: keytool reads it from there (never argv), and nothing returns or logs it. A key that exists is never
 // replaced: a new key means every phone has to uninstall the app to take its next update.
-import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { access, chmod, link, mkdir, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ANDROID_JDK } from './claude-link.ts';
 import { CONTRAPTION_NAME } from './contraptions.ts';
+import { execFile } from './program-thread.ts';
 
 /** Runs keytool with these arguments, rejecting on a non-zero exit. */
 export type Keytool = (args: string[]) => Promise<void>;

@@ -1,7 +1,6 @@
 // An approved host tool (#1147): installed now, then its line in deploy/host-tools.json shipped by the server itself
 // (Josh, 2026-11-19, "The server ships it"), through a small chore minion in the Citadel scheme whose branch holds that
 // one commit and whose land is handed off like any minion's: a clean land dismisses it, a failed one wakes it to fix.
-import { execFile } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pickFor } from '../public/model-table.js';
@@ -14,6 +13,7 @@ import { installCommand, installTool, MANIFEST, manifestText, readManifest, tool
 import type { App } from './http.ts';
 import { thrown } from './thrown.ts';
 import { COMMAND_MS } from './exec.ts';
+import { execFile } from './program-thread.ts';
 
 const git = (args: string[], cwd: string) => new Promise<void>((done, fail) => execFile('git', args, { cwd, timeout: COMMAND_MS }, (err, _o, stderr) => (err ? fail(new Error(`git ${args[0]}: ${stderr || err.message}`)) : done())));
 

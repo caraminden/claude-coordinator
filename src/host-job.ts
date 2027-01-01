@@ -4,13 +4,14 @@
 // own (its pid, output and exit code), so whichever server runs next reads how it went. Without units
 // (tests, a dev copy) or when systemd-run fails, it runs as the server's child, which a restart would cut
 // off: only those count as running(), which feeds the runner's interruptible().
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { fallbacks } from './fallbacks.ts';
 import { thpProps } from './unit-thp.ts';
 import { thrown } from './thrown.ts';
+import { execFile } from './program-thread.ts';
 
 /** Ships, kit-sync ships and checks, fast-verify and rollbacks (#1280): beside the turns, not crowding their MemoryHigh. */
 export const BUILD_SLICE = 'citadel-builds.slice';

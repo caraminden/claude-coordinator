@@ -10,7 +10,6 @@
 //
 // One incident per window: a trigger while one is open widens it, and it is written only once QUIET_MS pass with no
 // trigger, so a two-hour storm makes one timeline, not thirty.
-import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -23,6 +22,7 @@ import { PLANNED } from './sd-watchdog.ts';
 import { BOX_RESTARTED } from './status-page.ts';
 import { thrown } from './thrown.ts';
 import type { GhJobsBody, GhRun, GhRunsBody } from './gh-bodies.ts';
+import { execFile } from './program-thread.ts';
 
 const run = promisify(execFile);
 const MIN = 60_000;

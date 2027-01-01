@@ -1,8 +1,8 @@
 // What a flake sighting keeps (#1438): the failing test's name and the first lines of its error, read from the failed CI run's log
 // on the server (the retro log's flake line has only the file), and a class of failure counted per file on the Test health tab.
-import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { asEnv, type GithubEnv } from './scheme-repo.ts';
+import { execFile } from './program-thread.ts';
 
 const run = promisify(execFile);
 export const MESSAGE_MAX = 600;

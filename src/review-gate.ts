@@ -4,13 +4,13 @@
 // Every scheme that ships with hand_off_land or the land tool; a pull-request ship never passes here.
 // Since #2999 (Cara, 2026-12-27, "we should use new agents with different context to judge a minions work") what was
 // written after that review needs a new reader too, once it is more than LATE_LINES: docs/adr/0067.
-import { execFile } from 'node:child_process';
 import { LATE_LINES_SINCE } from './db-keys.ts';
 import type { Store } from './db.ts';
 import { gitOut } from './git.ts';
 import { defaultBranch } from './release-targets.ts';
 import { readOff } from './off-thread-reads.ts';
 import { offSkills } from './skills.ts';
+import { execFile } from './program-thread.ts';
 
 /** More lines than this changed since the last review need a new reader: a starting value, from the "about 50" of the option Cara said yes to (docs/adr/0067). */
 const LATE_LINES = 50;

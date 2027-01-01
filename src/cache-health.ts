@@ -3,7 +3,7 @@
 // is read asynchronously (a file read or a child process), never on the server's thread. Rates are per second since the last
 // reading, so the first reading after a start has none.
 import { hostText, SELF_CGROUP, CGROUP_ROOT } from './host-signals.ts';
-import { execFile } from 'node:child_process';
+import { execFile } from './program-thread.ts';
 
 /** Counters that only go up, from /proc/vmstat and the server's own cgroup, in pages (thp in faults, pgpgin in KiB). */
 export interface CacheCounters {

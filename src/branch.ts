@@ -1,8 +1,8 @@
 // Where a ticket's work stands: its GitHub pull request, if it has one, and whether its branch is merged.
-import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { execFile } from './program-thread.ts';
 
 const run = promisify(execFile);
 

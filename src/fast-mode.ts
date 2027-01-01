@@ -13,13 +13,13 @@
 // marks its red there), and a red is pinned on [the quick train's base, each of its ships' tops]: a red on the base was
 // main's before it (the Taskmaster's), and a file that passes alone everywhere blames nobody. The file holds nothing while
 // the gap train is off, so nothing runs and nothing is written.
-import { execFile } from 'node:child_process';
 import { access, mkdir, readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { moveAsideLater, type HostJobs } from './host-job.ts';
 import { thrown } from './thrown.ts';
 import { COMMAND_MS } from './exec.ts';
+import { execFile } from './program-thread.ts';
 
 const run = promisify(execFile);
 

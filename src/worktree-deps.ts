@@ -9,12 +9,13 @@
  * A repo with no lockfile is a no-op; Citadel's own tracks package-lock.json (dev-only fast-check, ADR 0029), so its
  * new minions run `npm ci` before the first turn.
  */
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { access } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { turnEnv } from './turn-launch.ts';
 import { thrown } from './thrown.ts';
+import { execFile } from './program-thread.ts';
 
 const run = promisify(execFile);
 let running = 0;

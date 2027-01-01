@@ -3,7 +3,7 @@
 // for a restart) and LiveTurn (this server's). What a line means is src/turn-events.ts; what an end means stays in
 // runner.ts (finish). Moved out of runner.ts (#3210): it takes what it needs from the Runner as `TurnFollowDeps`.
 
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { close, closeSync, fstat, open, openSync, read, readSync, writeFileSync, type Stats } from 'node:fs';
 import { access, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
@@ -26,6 +26,7 @@ import { readExit, type TurnFiles } from './turn-files.ts';
 import { alive, TASKMASTER_SLICE, TURN_SLICE } from './turn-launch.ts';
 import type { Retries } from './turn-outcome.ts';
 import { argInProc } from './wrapper-alive.ts';
+import { execFile } from './program-thread.ts';
 
 /** Whether `path` is there, asked off the server's thread (#1808). */
 const exists = (path: string) =>

@@ -3,7 +3,6 @@
 // (tools/land.sh pushes land/<branch> and waits for tests.yml there). Stops once the run ends. "Usual" is the median
 // of the workflow's last five green runs. Cost: one jobs call per run per poll, conditional on its ETag, read as the
 // login the PR watcher uses (the box's own for a landing, as land.sh's), never from a turn.
-import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { ghGet, type GhGet, type Job } from './ci-health.ts';
 import { median, type TestCounts } from './waits.ts';
@@ -16,6 +15,7 @@ import { LoginPauses, rateLimited } from './gh-api.ts';
 import type { GhRun, GhRunsBody } from './gh-bodies.ts';
 import { shipJobs, workedUsuals, type PoolWhy, type ShipCi } from './ship-jobs.ts';
 import type { KnownRef } from './pool-backup.ts';
+import { execFile } from './program-thread.ts';
 
 export const POLL_MS = 20_000;
 /** Past this many runs in flight, each is looked at every SLOW_MS instead. */

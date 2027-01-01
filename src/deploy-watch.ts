@@ -11,10 +11,10 @@
 // - the share of turns that failed, from the turns table and error events.
 // The windows before and after are the same length: the check's offset, cut short where the next deploy went live, so
 // a later deploy's trouble is never blamed on this one (that deploy's own checks cover it).
-import { execFile } from 'node:child_process';
 import type { Project, Store } from './db.ts';
 import { pacific } from './pacific.ts';
 import { thrown } from './thrown.ts';
+import { execFile } from './program-thread.ts';
 
 /** Settings key: the commit last seen live, and the deploys still being watched. */
 export const WATCH_KEY = 'deploy-watch';

@@ -16,7 +16,6 @@
 // The CLI then reviews `<PR#>` from a folder whose remote is the scheme's repo. A batch preps one such PR
 // per area ahead of time, and each runs only when its person presses Start. Once the findings are posted, a
 // row is discarded or nobody starts it within EXPIRE_DAYS, its PR is closed and both branches deleted.
-import { execFile } from 'node:child_process';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -26,6 +25,7 @@ import { HostJobs, type JobState } from './host-job.ts';
 import { asEnv, errorText } from './scheme-repo.ts';
 import { TURN_SLICE } from './turn-launch.ts';
 import { thrown } from './thrown.ts';
+import { execFile } from './program-thread.ts';
 
 const run = promisify(execFile);
 

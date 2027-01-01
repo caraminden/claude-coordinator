@@ -4,7 +4,6 @@
 // first-install zip on open routes (src/routes/desktop.ts), so the launcher on a PC needs no login. The launcher installs
 // whatever build feed.json names when it isn't the one it runs and never failed there: a roll back is the feed naming an
 // older build. Numbers are Citadel's own, one past the newest it has published.
-import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -12,6 +11,7 @@ import { basename, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import type { LauncherBuild } from './desktop-launcher.ts';
 import { projectDir } from './workspace.ts';
+import { execFile } from './program-thread.ts';
 
 const run = promisify(execFile);
 

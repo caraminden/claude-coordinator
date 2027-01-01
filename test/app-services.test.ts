@@ -927,8 +927,10 @@ test('a deploy says so when its manifest link sends no login and the manifest ne
     const [refused, ...rest] = await todo();
     assert.match(refused, /manifest\.webmanifest answered 401 to a request with no login/);
     assert.deepEqual(rest, []);
-    // On its open paths it never gets an identity, so the attribute would change nothing.
-    assert.deepEqual(await todo({ open_paths: '["/manifest.webmanifest"]' }), []);
+    // On its open paths it never gets an identity, logged in or not: it fails whatever the link says.
+    const listed = await todo({ open_paths: '["/manifest.webmanifest"]' });
+    assert.equal(listed.length, 1, listed.join('\n'));
+    assert.match(listed[0], /manifest\.webmanifest answered 401\.$/);
     refuses = false;
     assert.deepEqual(await todo(), []);
     // A manifest served from a route: Citadel itself asks for the login (staticOpen), though the app doesn't.

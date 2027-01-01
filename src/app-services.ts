@@ -1186,14 +1186,16 @@ export class AppServices {
       if (!header) return { problems: [] as string[], icon: null, statics: [] as string[] };
       try {
         const get = (path: string, headers: Record<string, string>) => fetch(`http://127.0.0.1:${row.port}${path}`, { headers, signal: AbortSignal.timeout(ms) });
-        // With no login, as the proxy answers it (src/apps.ts): an open path never carries an identity, logged in or not,
-        // and one that isn't a static file is refused before it reaches the app.
+        // Both as the proxy answers (src/apps.ts): an open path never carries an identity, logged in or not, and with no
+        // login, one that isn't a static file is refused before it reaches the app.
+        const restOf = (path: string) => path.split('?')[0].slice(`/apps/${row.name}`.length);
+        const listed = (path: string) => isOpenPath(JSON.parse(row.open_paths) as string[], restOf(path));
         const anonymous = (path: string) => {
-          const rest = path.split('?')[0].slice(`/apps/${row.name}`.length);
-          if (isOpenPath(JSON.parse(row.open_paths) as string[], rest)) return null;
+          if (listed(path)) return null; // read that way already
+          const rest = restOf(path);
           return staticOpen({ icon: row.icon, static_paths: JSON.stringify([rest]) }, 'GET', rest) ? get(path, {}) : Promise.resolve(new Response('Not logged in', { status: 401 }));
         };
-        return await installCheck(row.name, (path) => get(path, { 'x-citadel-identity': header, accept: 'text/html' }), anonymous);
+        return await installCheck(row.name, (path) => get(path, { ...(listed(path) ? {} : { 'x-citadel-identity': header }), accept: 'text/html' }), anonymous);
       } catch (err) {
         return { problems: [] as string[], icon: null, statics: [] as string[], unchecked: thrown(err).message ?? String(err) };
       }

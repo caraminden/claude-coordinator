@@ -18,7 +18,8 @@ the maskable one without the rounded corners, its mark inside the middle 80%).
 - **Link it relatively**: `<link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">`.
   `/manifest.webmanifest` is Citadel's. Without `crossorigin="use-credentials"` the browser
   asks for it with no login, which fails when your app refuses a request with no identity, or when the manifest isn't a
-  `.webmanifest` or `.json` file (Citadel refuses it then).
+  `.webmanifest` or `.json` file (Citadel refuses it then). A manifest on your
+  open paths never gets an identity, whatever the link says: serve it without asking for one.
 - **Icons: a 192 and a 512 px PNG** with purpose `any` (a maskable 512 too, ideally), served by your app.
   An SVG alone gets no Install on Android, only "Add to home screen". Also `name` and
   `display: "standalone"`.

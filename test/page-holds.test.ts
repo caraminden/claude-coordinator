@@ -50,12 +50,18 @@ test('holds Chrome reports no longtask entry for are measured, and the page wait
   assert.ok(total >= 3090, text);
 });
 
+test('the old page going away is not a hold of the new one', { skip, timeout: 120_000 }, async () => {
+  const { text, longest } = await measure("addEventListener('pagehide', () => holdTheTab(600));", 1);
+  assert.ok(longest < 300, text);
+});
+
 test("holds are the page's own long tasks, and a trace that can't show them is an error, not 0 ms", () => {
   const at = { pid: 1, tid: 1 };
   const mark = { ...at, name: 'page-holds', ts: 1_001_000 };
   const task = (ts: number, dur: number, who = at) => ({ ...who, name: 'RunTask', ts, dur });
   const events = [mark, task(900_000, 80_000), task(1_002_000, 600_000), task(1_700_000, 40_000), task(1_002_000, 90_000, { pid: 1, tid: 2 })];
   assert.deepEqual(holdsIn(events, 1_000_000), [[2, 600]]);
+  assert.deepEqual(holdsIn([mark, task(1_000_500, 200_500)], 1_000_000), [[1, 200]], 'its part of the task that took the old page down');
   assert.deepEqual(holdsIn([mark], 1_000_000), [], 'a page with no holds');
   assert.throws(() => holdsIn(events.slice(1), 1_000_000), /measured nothing/);
   assert.throws(() => holdsIn(events, 1_000_000, true), /measured nothing/);

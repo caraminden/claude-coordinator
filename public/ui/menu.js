@@ -9,7 +9,8 @@
 //
 // openMenu() draws one menu at a time: a header naming what was clicked (a hued kind chip and its name), then
 // items. It opens at the cursor and flips at the window's edges; arrows, Home and End move, Enter picks, Escape
-// closes and puts focus back; scroll, resize, a press elsewhere or the window losing focus close it.
+// closes and puts focus back; a scroll that moves what was clicked, a resize, a press elsewhere or the window losing
+// focus closes it.
 // mountMenus() wires the page's right-click and Shift+F10 / the Menu key to a function that says what menu a
 // thing gets. Text boxes keep the browser's own menu (spelling, paste), and so does Shift+right-click.
 //
@@ -276,7 +277,7 @@ export function openMenu(spec, x, y) {
   const onPress = (e) => {
     if (!menu.contains(/** @type {Node} */ (e.target)) && e.target !== scrim) close(false);
   };
-  // A scroll that moves what the menu is about (or the page) closes it; a redraw's scroll elsewhere (a list
+  // A scroll that moves what the menu is about closes it; a redraw's scroll elsewhere (a list
   // rebuilt by a live update) doesn't, or menus would vanish in a busy scheme. A wheel always does.
   // What was clicked and all it sits in, each with where it was: a live update may redraw the clicked one away.
   /** @type {Map<Element, DOMRect>} */

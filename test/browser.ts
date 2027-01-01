@@ -210,9 +210,16 @@ export function serveUi(page: string): Promise<App> {
   });
 }
 
-/** Right-click `selector` as a mouse does, and wait for Citadel's own menu. */
+/** Right-click `selector` as a mouse does, and wait for Citadel's own menu. A page still drawing can move it between the look and the click: one that landed on something else is closed and aimed again. */
 export async function rightClick(page: Page, selector: string) {
-  const { x, y } = await page.centre(selector);
-  for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x, y, button: 'right', clickCount: 1 });
+  await until(`a right-click to land on ${selector}`, async () => {
+    await page.eval(`window.hitIt = null; addEventListener('contextmenu', (e) => { window.hitIt = !!e.target.closest?.(${JSON.stringify(selector)}); }, { capture: true, once: true })`);
+    const { x, y } = await page.centre(selector);
+    for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x, y, button: 'right', clickCount: 1 });
+    await waitFor(page, 'the right-click', 'window.hitIt !== null');
+    if (await page.eval('window.hitIt')) return true;
+    await page.eval('document.querySelector(".cui-menu")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))');
+    return false;
+  });
   await waitFor(page, 'the menu', '!!document.querySelector(".cui-menu")');
 }

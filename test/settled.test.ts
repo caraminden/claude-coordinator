@@ -8,7 +8,7 @@ import { writeOffThread, type Writer } from '../src/db-writer.ts';
 import { Store } from '../src/db.ts';
 import { Runner } from '../src/runner.ts';
 import { busyNow, track } from '../src/settled.ts';
-import { procsUnder, settled, stopTurns, testPins, until } from './helpers.ts';
+import { bootServer, procsUnder, settled, stopProcs, stopTurns, testPins, until } from './helpers.ts';
 testPins();
 
 // #1437: a test waits until the work it started is finished, not for its first sign. settled() only resolves once the
@@ -52,6 +52,24 @@ test('settled() names what is still busy when it runs out of time, and counts tr
   finish();
   await job;
   await settled(1000);
+});
+
+// #3248: 32 test files stop their server with stopProcs alone, which killed it with its compiler still running.
+test('stopProcs asks a booted server what it is still doing before it stops it, and names it', async () => {
+  const script = join(root, 'busy-server.mjs');
+  writeFileSync(
+    script,
+    `import { createServer } from 'node:http';
+const s = createServer((req, res) => {
+  res.setHeader('set-cookie', 'session=x');
+  res.end(JSON.stringify({ busy: req.url.startsWith('/api/test/settled') ? ['running cc'] : [] }));
+}).listen(0, '127.0.0.1', () => console.log('listening on http://127.0.0.1:' + s.address().port));
+`,
+  );
+  const srv = await bootServer({ root: join(root, 'busy'), script });
+  await assert.rejects(stopProcs([srv.proc]), /still busy when the test stopped it: running cc/);
+  assert.equal(srv.proc.signalCode, 'SIGTERM', 'stopped all the same');
+  await stopProcs([srv.proc]); // already gone: nothing to ask
 });
 
 // #1998: a launch awaits its file calls (#1808), so it has no process for stopTurns to find yet. Not counted as busy, it

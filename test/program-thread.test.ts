@@ -9,6 +9,7 @@ import { after, before, test } from 'node:test';
 import { promisify } from 'node:util';
 import { execResult } from '../src/exec.ts';
 import { execFile, startProgramThread, stopProgramThread } from '../src/program-thread.ts';
+import { busyNow } from '../src/settled.ts';
 
 const run = promisify(execFile);
 const dir = mkdtempSync(join(tmpdir(), 'program-thread-'));
@@ -75,6 +76,15 @@ test("a program gets the server's environment as it is when it starts, or the on
   assert.equal((await run('sh', ['-c', 'echo "$PROGRAM_THREAD_TEST"'])).stdout, '\n');
   assert.equal((await run('/bin/sh', ['-c', 'echo "$A"'], { env: { A: 'mine' }, cwd: '/' })).stdout, 'mine\n');
   assert.equal((await run('cat', [], { input: 'typed in' })).stdout, 'typed in');
+});
+
+test('a running program counts as busy until it ends, so a test server is not stopped with it still running (#3248)', async () => {
+  const cat = run('cat', [], { input: 'x' });
+  assert.deepEqual(busyNow(), ['running cat']);
+  await cat;
+  assert.deepEqual(busyNow(), []);
+  await assert.rejects(run('/no/such/bin', []));
+  assert.deepEqual(busyNow(), [], 'one that could not start is over too');
 });
 
 test('a program thread that stops fails what it was running, and the next program starts another', async () => {

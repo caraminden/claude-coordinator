@@ -1,23 +1,34 @@
 // Minion links in chat (a.thread-ref) coloured by their minion's state (#1743). The links are plain HTML from threadrefs.js, so this
 // paints them in the DOM from the scheme's list already on screen (no fetch per link): a data-ref-state attribute (the CSS draws the
 // colour and a glyph from it, in thread.css) and the state in words in the hover title.
-import { view } from './base.js';
+import { h, threadLabel, view } from './base.js';
+import { threadNumberHref } from './threadrefs.js';
 import { REF_WORDS, refBucket, refTitle } from './threadstate.js';
 import { pendingRelease, releasesLoaded } from './releases.js';
 /** @import { Ticket } from './types.js' */
 
 const TARGET = 'a.thread-ref[href], a[data-pr-url][href]';
+/** A bare "#N" drawn when the page knew no minion N (prRefHtml in threadrefs.js): plain text, or a PR or issue's link. */
+const UNKNOWN = '[data-minion]';
+const WATCHED = `${TARGET}, ${UNKNOWN}`;
 const THREAD_HREF = /^#\/p\/(\d+)\/t\/(\d+)$/;
 
 /**
- * Paint every minion link under `root` (the whole page by default) from the open scheme's minions.
+ * Paint every minion link under `root` (the whole page by default) from the open scheme's minions, first linking the "#N"s
+ * whose minion the page has learned of since it drew them (#3243).
  * @param {ParentNode} [root]
  */
 export function paintRefs(root = document) {
   if (view?.kind !== 'project' || !view.tickets) return;
-  const links = [.../** @type {NodeListOf<HTMLAnchorElement>} */ (root.querySelectorAll(TARGET))];
-  if (!links.length) return;
+  const unknown = /** @type {NodeListOf<HTMLElement>} */ (root.querySelectorAll(UNKNOWN));
+  if (!unknown.length && !root.querySelector(TARGET)) return;
   const byNumber = new Map([...view.tickets.values()].map((t) => [t.number, t]));
+  for (const el of unknown) {
+    const [p, n] = /** @type {string} */ (el.dataset.minion).split('/').map(Number);
+    const t = p === view.projectId ? byNumber.get(n) : null;
+    if (t) el.replaceWith(h('a', { class: 'thread-ref', href: threadNumberHref(p, n), title: threadLabel(t) }, ...el.childNodes));
+  }
+  const links = [.../** @type {NodeListOf<HTMLAnchorElement>} */ (root.querySelectorAll(TARGET))];
   for (const a of links) {
     const m = THREAD_HREF.exec(/** @type {string} */ (a.getAttribute('href')));
     if (!m) continue;
@@ -55,7 +66,7 @@ export function watchRefs() {
       muts.some((m) =>
         [...m.addedNodes].some((n) => {
           const el = /** @type {Element} */ (n);
-          return n.nodeType === 1 && (el.matches?.(TARGET) || el.querySelector?.(TARGET));
+          return n.nodeType === 1 && (el.matches?.(WATCHED) || el.querySelector?.(WATCHED));
         }),
       )
     )

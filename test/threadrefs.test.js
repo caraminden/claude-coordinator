@@ -248,6 +248,9 @@ const knownRepos = new Map([['o/r', { ...delveRepos.get('o/r'), pulls: [115, 146
 const ghPr = (n, text) => `<a href="https://github.com/o/r/pull/${n}" target="_blank" rel="noopener" title="No minion owns this PR: opens o/r PR #${n} on GitHub">${text}</a>`;
 const issue = (n, text) => `<a href="https://github.com/o/r/issues/${n}" target="_blank" rel="noopener" title="o/r issue #${n} on GitHub">${text}</a>`;
 
+/** A bare "#N"'s markup: marked so minion N's link can take its place once the page knows it. */
+const bare = (html, n) => html.replace('>', ` data-minion="1/${n}">`);
+
 test("a bare #N with no minion of that number links its repo's PR or issue, or stays plain", () => {
   const minions = new Map([
     [5, 'Five'],
@@ -262,13 +265,13 @@ test("a bare #N with no minion of that number links its repo's PR or issue, or s
       (p, n) => prNumberRoute(repos, p, n),
     );
   assert.equal(lnk('#5'), '<a class="thread-ref" href="#/p/1/t/5" title="Five">#5</a>', 'a minion stays a minion');
-  assert.equal(lnk('#186'), toOwner('#186'), 'a PR a minion owns goes to it');
-  assert.equal(lnk('#115.'), `${ghPr(115, '#115')}.`, 'a PR nobody owns goes to GitHub');
-  assert.equal(lnk('#120'), issue(120, '#120'), 'an issue goes to GitHub');
+  assert.equal(lnk('#186'), bare(toOwner('#186'), 186), 'a PR a minion owns goes to it');
+  assert.equal(lnk('#115.'), `${bare(ghPr(115, '#115'), 115)}.`, 'a PR nobody owns goes to GitHub');
+  assert.equal(lnk('#120'), bare(issue(120, '#120'), 120), 'an issue goes to GitHub');
   // Neither a minion nor (yet) in the repo: plain text, never a dead link, in a span linkPrRefs links if a fresher list has it.
-  assert.equal(lnk('#999 and #7'), `${pending(999)} and ${pending(7)}`);
-  assert.equal(lnk('#999', null), pending(999), 'PRs not loaded yet');
-  assert.equal(lnk('#999', new Map()), pending(999), 'a scheme with no GitHub repo');
+  assert.equal(lnk('#999 and #7'), `${bare(pending(999), 999)} and ${bare(pending(7), 7)}`);
+  assert.equal(lnk('#999', null), bare(pending(999), 999), 'PRs not loaded yet');
+  assert.equal(lnk('#999', new Map()), bare(pending(999), 999), 'a scheme with no GitHub repo');
 });
 
 // #272, Cara 2026-11-01: "I guess a link is ok on that situation, but I would definitely want an explanation".

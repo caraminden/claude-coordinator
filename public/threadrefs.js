@@ -87,7 +87,7 @@ export function linkThreadRefs(html, projectId, titleOf = () => null, schemes = 
       if (sm) return linkList(sm, ref.slice(0, ref.length - sm.length), threadLink(p));
       if (tm) return linkList(tm, '', threadLink(p)) + ref.slice(tm.length);
       if (!prRoute || p !== projectId || titleOf(Number(n))) return threadLink(p)(Number(n), ref);
-      return prRefHtml(p, Number(n), ref, prRoute(p, Number(n)));
+      return prRefHtml(p, Number(n), ref, prRoute(p, Number(n)), true);
     });
   });
 }
@@ -96,10 +96,17 @@ export function linkThreadRefs(html, projectId, titleOf = () => null, schemes = 
 /** @param {string} list @param {string} lead @param {(n: number, text: string) => string} link */
 const linkList = (list, lead, link) => list.replace(/^\D*\d{1,6}|#\d{1,6}/g, (m, at) => link(Number(/** @type {RegExpExecArray} */ (/\d+$/.exec(m))[0]), at ? m : lead + m));
 
-/** A PR mention as a link to `to` (from prNumberRoute), or a plain-looking span linkPrRefs can link later. */
-/** @param {number} projectId @param {number} number @param {string} text @param {PrTarget | null} to */
-const prRefHtml = (projectId, number, text, to) =>
-  to?.hash ? `<a class="thread-ref" href="${escapeAttr(to.hash)}" title="${escapeAttr(to.title)}">${text}</a>` : to?.url ? `<a href="${escapeAttr(to.url)}" target="_blank" rel="noopener" title="${escapeAttr(to.title)}">${text}</a>` : `<span class="pr-ref" data-project="${projectId}" data-pr="${number}">${text}</span>`;
+/**
+ * A PR mention as a link to `to` (from prNumberRoute), or a plain-looking span linkPrRefs can link later. A `bare` "#N" also
+ * carries data-minion, so paintRefs (refstate.js) makes it the minion's link if minion N turns up; a "PR #N" never does.
+ */
+/** @param {number} projectId @param {number} number @param {string} text @param {PrTarget | null} to @param {boolean} [bare] */
+const prRefHtml = (projectId, number, text, to, bare = false) => {
+  const minion = bare ? ` data-minion="${projectId}/${number}"` : '';
+  if (to?.hash) return `<a class="thread-ref" href="${escapeAttr(to.hash)}" title="${escapeAttr(to.title)}"${minion}>${text}</a>`;
+  if (to?.url) return `<a href="${escapeAttr(to.url)}" target="_blank" rel="noopener" title="${escapeAttr(to.title)}"${minion}>${text}</a>`;
+  return `<span class="pr-ref" data-project="${projectId}" data-pr="${number}"${minion}>${text}</span>`;
+};
 
 /** @param {unknown} s */
 const escapeAttr = (s) => String(s).replace(/[&<>"']/g, (c) => /** @type {Record<string, string>} */ ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);

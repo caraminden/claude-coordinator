@@ -8,6 +8,7 @@ import { account, ago, openView, todayPacific, api, costText, dismissedWhen, h, 
 import { app, crumbs, openHash, reloadNow, stopChat, stoppingIds, usage } from './core.js';
 import { propFilter, renderPropFilter } from './properties.js';
 import { matchesPicks, picksText } from './propfilter.js';
+import { schedulePaintRefs } from './refstate.js';
 /** @import { Picks } from './propfilter.js' */
 import { cabalSplit, threadMatches, threadSections } from './threadgroups.js';
 import { plotHue } from './plot-colour.js';
@@ -263,6 +264,7 @@ export function scheduleSidebar() {
 const picksNow = () => (propFilter.projectId === openView().projectId ? propFilter.picks : new Map());
 
 export function renderSidebar() {
+  schedulePaintRefs(); // the list may hold minions the chat's "#N"s were waiting for, such as a page of dismissed ones
   const el = document.getElementById('threads');
   if (!el || heldWhilePressed(renderSidebar)) return;
   steady(el, () => drawSidebar(el));

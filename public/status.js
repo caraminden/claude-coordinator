@@ -719,7 +719,7 @@ function slowTile(slow) {
     );
   };
   const about =
-    'Pages note any wait over 2 s and whether the server, the network or the tab took it. Server busy: the server said to try again, and the page asked until it got through. Busy outside our scripts: the browser restyling the page, or an extension. Unexplained: most likely the computer or the browser itself';
+    'Pages note any wait over 2 s and whether the server, the network or the tab took it. Server busy: the server said to try again, and the page asked until it got through or gave up. Busy outside our scripts: the browser restyling the page, or an extension. Unexplained: most likely the computer or the browser itself';
   // What held the tab goes with the three longest only: the chart sent with Investigate is cut at 2,000 characters.
   const longest = [...slow.rows.slice(0, 10)].sort((a, b) => b.total_ms - a.total_ms).slice(0, 3);
   return tile(

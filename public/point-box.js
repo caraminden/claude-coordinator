@@ -101,6 +101,7 @@ function post(point) {
       return api(`api/tickets/${to.chatId}/messages`, { method: 'POST', body: { text: said, images, sendId, ...(again ? { again: true } : {}) }, ms: SEND_MS });
     },
   })
+    .then(() => void setTimeout(remind, 4000)) // after its own toast
     .catch(() => wait({ ...point, sendId, sent }))
     .finally(() => setSending(sending - 1));
 }

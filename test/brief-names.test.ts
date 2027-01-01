@@ -101,9 +101,11 @@ test("a brief that calls an open minion's work shipped, with nothing of it on ma
 });
 
 test("a card, create_ticket and a person's Start give the shipped warning, in any scheme (#3222)", async () => {
-  const s = await bootServer();
+  // A scheme from a folder must be under HOME, which the temp root isn't on a CI runner.
+  const s = await bootServer({ env: { HOME: repo } });
   try {
     const { data: p } = await s.call('/api/projects', { name: 'Boxes', source: 'folder', folder: repo });
+    assert.ok(p.id, JSON.stringify(p));
     const tm = (await s.call(`/api/projects/${p.id}`)).data.coordinator;
     const { data: sibling } = await s.call(`/api/projects/${p.id}/tickets`, { title: 'Latch', message: 'Add a latch.', model: 'claude-sonnet-5-5', effort: 'medium' });
     const handoffs = join(s.data, 'projects', String(p.id), 'shared', 'project', 'handoffs');

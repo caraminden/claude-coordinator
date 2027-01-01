@@ -17,4 +17,4 @@ Before writing a helper of these kinds, use its home. `test/one-home.test.ts` fi
 | Refusing a request | `throw new HttpError(400, '…')`, `src/http.ts`, with no alias that only fills in the status |
 | A setting from the environment, in `server.ts` | a named, typed, defaulted entry in `src/config.ts`, and a row in README's table when people set it; `process.env` whole only for what a child process inherits, or for a module that reads its own settings (`serviceOptions`) |
 | Answering with JSON, or a whole file | `json` and `sendFile`, `src/http.ts` (`src/routes/files.ts` for ranges) |
-| Running a program (git, gh) from code the server runs | `execFile` from `src/program-thread.ts`; Node's own only to write to, stop or read a child as it runs |
+| Running a program (git, gh) from code the server runs | `execFile` from `src/program-thread.ts`; Node's own only to stop, steer or read a child as it runs |

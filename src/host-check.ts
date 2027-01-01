@@ -3,10 +3,10 @@
 // A container can't see the live database or reach the host's systemd user bus, so the host_check tool asks the server.
 // judge_replay (#2074) runs the minion's own tools/judge-replay.ts --record in its worktree, on the host, over the live
 // database: the replay opens it read-only (tools/judge-replays/store.ts), and only the record reaches the worktree.
-import { execFile } from 'node:child_process';
 import { access } from 'node:fs/promises';
 import { join } from 'node:path';
 import { HttpError } from './http.ts';
+import { execFile } from './program-thread.ts';
 
 export interface HostCheckOptions {
   /** The database file to query. */
@@ -34,7 +34,7 @@ export interface CheckEnd {
 
 const run = (bin: string, args: string[], input: string | null = null, timeout = 30_000, where: { cwd?: string; env?: Record<string, string> } = {}, end: CheckEnd = {}) =>
   new Promise<string>((ok) => {
-    const child = execFile(bin, args, { timeout, killSignal: 'SIGKILL', maxBuffer: 8 * 1024 * 1024, ...where }, (err, out, errText) => {
+    execFile(bin, args, { timeout, killSignal: 'SIGKILL', maxBuffer: 8 * 1024 * 1024, ...where, input: input ?? undefined }, (err, out, errText) => {
       const text = `${out}${errText ? `${out ? '\n' : ''}${errText}` : ''}`.trimEnd();
       if (err) end.failed = true;
       // 124: coreutils timeout stopped it (judge_replay). A signal from anyone else (a restart) must not read as a whole report.
@@ -42,8 +42,6 @@ const run = (bin: string, args: string[], input: string | null = null, timeout =
       const all = [text, why].filter(Boolean).join('\n') || '(no output)';
       ok(all.length > MAX_OUTPUT ? `… (earlier output cut)\n${all.slice(-MAX_OUTPUT)}` : all);
     });
-    child.stdin?.on('error', () => {}); // it died first: its exit says why
-    if (input !== null) child.stdin?.end(input);
   });
 
 /** Run one check from a tool call's arguments; a bad argument is a 400 that says what to send. */

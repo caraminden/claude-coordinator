@@ -2,11 +2,11 @@
 // critic harsher on padding"), a one-shot Claude call on their own login (sender pays) reads the set and proposes new
 // bodies, and the page shows each as before and after with Apply and Dismiss. Nothing is saved here: Apply is the
 // page's ordinary save, so it is a version History can undo.
-import { execFile } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { AUTH_VARS, podmanEnv, resolveClaudeLater, type TurnPlace } from './claude-link.ts';
 import { hideSecrets } from './secrets.ts';
 import { BUILT_INS, isAgentFile, isKit, onFailText, whenText, type OnFail, type ReviewEntry } from './review-set.ts';
+import { execFile } from './program-thread.ts';
 
 /** How it works with the others (Q7, phase 3), which the agent may set on a scheme's own entries besides the body. */
 export interface Settings {
@@ -148,14 +148,12 @@ export async function runOneShot(place: TurnPlace, prompt: string, o: OneShot): 
   const hide = (text: string) => (key ? hideSecrets(text, new Map([['ANTHROPIC_API_KEY', key]])) : text);
   try {
     const out = await new Promise<string>((done, fail) => {
-      const child = execFile(argv[0], argv.slice(1), { cwd: place.host ? o.cwd : undefined, env, timeout: o.timeoutMs ?? TIMEOUT_MS, maxBuffer: 4 << 20 }, (err, stdout, stderr) => {
+      execFile(argv[0], argv.slice(1), { cwd: place.host ? o.cwd : undefined, env, timeout: o.timeoutMs ?? TIMEOUT_MS, maxBuffer: 4 << 20, input: prompt }, (err, stdout, stderr) => {
         // err.message is the whole command line: people read this, so say what happened instead.
         const why = () => (err!.killed ? `it ran past ${Math.round((o.timeoutMs ?? TIMEOUT_MS) / 1000)} s` : stderr.trim().split('\n').pop() || `Claude stopped with no answer (exit ${err!.code ?? err!.signal})`);
         if (err && !stdout) fail(new Error(`The agent didn't answer: ${hide(why()).slice(0, 300)}`));
         else done(stdout);
       });
-      child.stdin?.on('error', () => {}); // it exited without reading it all: its exit says why
-      child.stdin?.end(prompt);
     });
     let r: Record<string, unknown>;
     try {

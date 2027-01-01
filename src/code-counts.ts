@@ -3,13 +3,13 @@
 // process of its own, one scheme at a time and never 3-6 AM (the nightly work). Kept as <data dir>/code-counts/<scheme id>.json:
 // made from git, so a lost file costs one recount. The page read opens that file and never git. A failed count keeps the last
 // good numbers beside its error, and waits for the next day.
-import { execFile } from 'node:child_process';
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Store } from './db.ts';
 import { pacificDay, ZONE } from './pacific.ts';
 import { thrown } from './thrown.ts';
 import { turnEnv } from './turn-launch.ts';
+import { execFile } from './program-thread.ts';
 
 /** The window a change counts in. */
 export const DAYS = 14;
@@ -75,7 +75,7 @@ export function countApart(repo: string, bugs: number[]): Promise<Counted> {
   const env = Object.fromEntries(Object.entries(turnEnv(process.env)).filter(([k]) => !/^(CLAUDE_|ANTHROPIC_)/.test(k)));
   const tool = join(import.meta.dirname, '..', 'tools', 'code-counts.ts');
   return new Promise((resolve, reject) => {
-    const child = execFile('nice', ['-n', '19', 'ionice', '-c', '3', process.execPath, tool, repo, String(DAYS)], { env, timeout: RUN_MS, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile('nice', ['-n', '19', 'ionice', '-c', '3', process.execPath, tool, repo, String(DAYS)], { env, timeout: RUN_MS, maxBuffer: 64 * 1024 * 1024, input: JSON.stringify(bugs) }, (err, stdout, stderr) => {
       if (err) return reject(new Error(stderr.trim().split('\n').at(-1) || err.message));
       try {
         resolve(JSON.parse(stdout) as Counted);
@@ -83,8 +83,6 @@ export function countApart(repo: string, bugs: number[]): Promise<Counted> {
         reject(e);
       }
     });
-    child.stdin?.on('error', () => {}); // it died first: its exit says why
-    child.stdin?.end(JSON.stringify(bugs));
   });
 }
 

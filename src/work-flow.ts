@@ -8,7 +8,6 @@
 // Chats are read and git is run by tools/work-flow.ts, a low-priority process: cold chat reads have held the server for
 // seconds (#1251, #1974). What a chat said is kept per minion in <data dir>/work-flow/<scheme id>.json and read again only
 // when the minion has changed since, so a lost file costs one re-read.
-import { execFile } from 'node:child_process';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -17,6 +16,7 @@ import type { FlowRow } from './db/flow.ts';
 import { pacificDay, pacificDayStart } from './pacific.ts';
 import { safeguardFact, type SafeguardOutcome } from './safeguards.ts';
 import { turnEnv } from './turn-launch.ts';
+import { execFile } from './program-thread.ts';
 
 export type Kind = 'feature' | 'bug' | 'chore' | 'research' | 'other';
 /** shipped: refusals were recorded, and there were fewer than two. untold: on main from before they were, or live with a ship it ran itself. other: on main with no ship or release of its own. */
@@ -170,7 +170,7 @@ export function readApart(ask: FlowAsk): Promise<FlowAnswer> {
   const env = Object.fromEntries(Object.entries(turnEnv(process.env)).filter(([k]) => !/^(CLAUDE_|ANTHROPIC_)/.test(k)));
   const tool = join(import.meta.dirname, '..', 'tools', 'work-flow.ts');
   return new Promise((resolve, reject) => {
-    const child = execFile('nice', ['-n', '19', 'ionice', '-c', '3', process.execPath, tool], { env, timeout: 120_000, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile('nice', ['-n', '19', 'ionice', '-c', '3', process.execPath, tool], { env, timeout: 120_000, maxBuffer: 64 * 1024 * 1024, input: JSON.stringify(ask) }, (err, stdout, stderr) => {
       if (err) return reject(new Error(stderr.trim().split('\n').at(-1) || err.message));
       try {
         resolve(JSON.parse(stdout) as FlowAnswer);
@@ -178,8 +178,6 @@ export function readApart(ask: FlowAsk): Promise<FlowAnswer> {
         reject(e);
       }
     });
-    child.stdin?.on('error', () => {}); // it died first: its exit says why
-    child.stdin?.end(JSON.stringify(ask));
   });
 }
 

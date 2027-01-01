@@ -1,11 +1,11 @@
 // The names check on a new minion's brief (#2790; Cara, 2026-12-21: "adds a warning, never a refusal, when a brief names a
 // repo file, function or tool that is not there"). Beside briefWarning (src/brief-lint.ts): it only ever warns.
-import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { NEXT_PART } from './brief-lint.ts';
 import type { Store } from './db.ts';
 import { subjectTicket } from './deploy-watch.ts';
 import { gitOut } from './git.ts';
+import { execFile } from './program-thread.ts';
 
 /** A sentence that says the named thing is made by this work, or is already known to be gone. */
 const MADE = /\b(writes?|writing|written|creates?|creating|created|new|exists|builds?|generates?|doesn['’]t exist|does not exist|no such|isn['’]t there)\b|\b(?:add(?:s|ed|ing)?|renamed?(?: it)? to|removed?|deleted?)\s+(?:an?\s+|the\s+)?(?:[\w-]+:\s+)?`/i;
@@ -46,7 +46,7 @@ function toolNames(env: Record<string, string>): Promise<Set<string>> {
   let list = lists.get(key);
   if (list) return list;
   list = new Promise<Set<string>>((done, fail) => {
-    const child = execFile(process.execPath, [join(import.meta.dirname, 'mcp.ts')], { env: { PATH: process.env.PATH, ...ALL, ...env }, timeout: 30_000, maxBuffer: 4 * 1024 * 1024 }, (err, out) => {
+    execFile(process.execPath, [join(import.meta.dirname, 'mcp.ts')], { env: { PATH: process.env.PATH, ...ALL, ...env }, timeout: 30_000, maxBuffer: 4 * 1024 * 1024, input: `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })}\n` }, (err, out) => {
       try {
         if (err) throw err;
         const res = JSON.parse(out) as { result: { tools: { name: string }[] } };
@@ -56,8 +56,6 @@ function toolNames(env: Record<string, string>): Promise<Set<string>> {
         fail(e);
       }
     });
-    child.stdin?.on('error', () => {}); // it died first: its exit says why
-    child.stdin?.end(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })}\n`);
   });
   lists.set(key, list);
   return list;

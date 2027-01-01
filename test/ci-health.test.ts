@@ -50,6 +50,7 @@ import { fake } from './typed.ts';
 import { Contraptions } from '../src/contraptions.ts';
 import { quietUntil, type AlertPart } from '../src/alert-wakes.ts';
 import { Store } from '../src/db.ts';
+import type { GhRunnersMode } from '../src/db-rows.ts';
 import { machineRoutes } from '../src/routes/machines.ts';
 import { Readable } from 'node:stream';
 import { fellBackWhy } from '../src/ci-land-gate.ts';
@@ -266,6 +267,8 @@ function world({ delve = false } = {}) {
     files: new Map<string, string>(),
     // The repo's CI_RUNNER variable (the kit's switch onto GitHub's runners); null: unset (404).
     ciRunner: null as string | null,
+    // Whether GitHub says the repo is private; null and it doesn't say.
+    private: null as boolean | null,
     scheduled: [] as Run[],
     dispatched: [] as Run[],
     // A check run's annotations by job id; Peek's billing one for the rest.
@@ -304,7 +307,7 @@ function world({ delve = false } = {}) {
     else if (path.endsWith('/actions/runs?event=workflow_dispatch&per_page=50')) body = { workflow_runs: path.startsWith('repos/caraminden/peek-auras/') ? gh.dispatched : [] };
     else if (path.endsWith('/actions/runs?per_page=50')) body = { workflow_runs: gh.runs };
     else if (gh.files.has(/\/contents\/\.github\/workflows\/([^?]+)/.exec(path)?.[1] ?? '')) body = { content: Buffer.from(gh.files.get(/workflows\/([^?]+)/.exec(path)![1])!).toString('base64') };
-    else if (/^repos\/caraminden\/[^/]+$/.test(path)) body = { default_branch: 'main' };
+    else if (/^repos\/caraminden\/[^/]+$/.test(path)) body = { default_branch: 'main', ...(gh.private != null && { private: gh.private }) };
     else if (/\/runs\/\d+\/jobs/.test(path)) body = { jobs: gh.jobs.get(Number(/runs\/(\d+)\//.exec(path)![1])) ?? [] };
     // One run read on its own, and a workflow's runs by status (#2582: is a pending run's concurrency group free?).
     else if (/\/actions\/runs\/\d+$/.test(path)) {
@@ -1899,7 +1902,7 @@ test("a re-run that's cancelled wakes the fix minion; with CI_RUNNER=github none
   assert.deepEqual(gone, [held.id]);
 });
 
-test("a red whose jobs ran on GitHub's own runners isn't re-run by Citadel: the alarm says to re-run it by hand, at once (#1074, #1662)", async () => {
+test("a red whose jobs ran on GitHub's own runners isn't re-run by Citadel when the repo isn't known to be public: the alarm says to re-run it by hand, at once (#1074, #1662)", async () => {
   const w = outsideWorld();
   w.quietDelve();
   const posts: string[] = [];
@@ -1915,6 +1918,44 @@ test("a red whose jobs ran on GitHub's own runners isn't re-run by Citadel: the 
   assert.match(said(w, health, 'ci.open')!, /need re-running by hand/);
   assert.ok(!w.quiet.includes('ci.open'), 'an alarm: a re-run on GitHub costs Actions minutes, so only a person can start it');
 });
+
+// #3250: GitHub's standard runners are free on a public repo, so Citadel starts the re-run there itself.
+const HOSTED: [string, { private?: boolean; labels?: string[][]; gh?: GhRunnersMode; ciRunner?: string; skipped?: boolean }, boolean][] = [
+  ['a public repo on standard runners', { private: false, labels: [['ubuntu-latest'], ['ubuntu-24.04-arm'], ['windows-2025'], ['macos-15-intel'], ['self-hosted', 'x']] }, true],
+  ['a public repo switched onto GitHub, its own job skipped', { private: false, labels: [['ubuntu-latest'], ['self-hosted', 'x']], skipped: true, ciRunner: 'github' }, true],
+  ['a private repo', { private: true }, false],
+  ["a repo whose visibility GitHub doesn't say", {}, false],
+  ['larger runners on a public repo', { private: false, labels: [['ubuntu-latest'], ['ubuntu-latest-8-cores']] }, false],
+  ['a larger macOS runner on a public repo', { private: false, labels: [['macos-latest-xlarge']] }, false],
+  ['a job that names no runner', { private: false, labels: [[]] }, false],
+  ['a red with no jobs to read', { private: false, labels: [] }, false],
+  ["a job moved onto GitHub's runners since, which could be larger ones", { private: false, labels: [['self-hosted']], ciRunner: 'github' }, false],
+  ['gh_runners ok, on a private repo', { private: true, gh: 'ok' }, true],
+  ['gh_runners never, on a public repo', { private: false, gh: 'never' }, false],
+  ['gh_runners never, on its own runners', { private: false, labels: [['self-hosted']], gh: 'never' }, true],
+];
+for (const [what, o, starts] of HOSTED)
+  test(`a shipped fix's re-run on GitHub's runners: ${what} ${starts ? 'is started by Citadel' : 'waits for a person'} (#3250)`, async () => {
+    const w = redWorld();
+    if (o.gh) w.store.db.prepare('UPDATE projects SET gh_runners = ? WHERE id = ?').run(o.gh, w.peek.id);
+    w.gh.private = o.private ?? null;
+    w.gh.ciRunner = o.ciRunner ?? null;
+    const jobs = (o.labels ?? [['ubuntu-latest']]).map((labels, i) => job({ id: 91010 + i, run_id: 9101, name: `test ${i}`, conclusion: i && o.skipped ? 'skipped' : 'failure', labels }));
+    w.gh.jobs.set(9101, jobs);
+    w.gh.mainRuns = [w.run(9101, 30 * MIN, 'failure', { head_sha: 'bad0101fff' })];
+    await w.red.tick(NOW);
+    const fix = w.fixer();
+    w.tips.ship = 'tip1';
+    w.gh.mainHead = 'fix0101fff';
+    await w.red.tick(NOW + 5 * MIN);
+    assert.equal(w.posts.filter((p) => p.endsWith('/workflows/7/dispatches')).length, starts ? 1 : 0);
+    assert.deepEqual(w.held.at(-1), [fix.id, starts ? 'waiting on the desktop.yml re-run on main (fix0101)' : 'waiting on a person to re-run desktop.yml on main']);
+    const red = w.problem(w.red)!;
+    assert.equal(!!red.quiet, starts, 'it rings only when a person has to start it');
+    if (starts) assert.doesNotMatch(JSON.stringify(red), /by hand|Actions minutes/);
+    else if (o.gh === 'never') assert.match(red.why, /set to stay off GitHub's own runners/);
+    else assert.match(red.why, /may cost Actions minutes/);
+  });
 
 /** #1954: a world whose red (run 9101 of workflow 7) re-runs, dismisses and dispatches into lists the test reads. */
 function redWorld() {

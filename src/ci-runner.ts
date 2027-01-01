@@ -461,3 +461,10 @@ export class RunnerJobs {
     return { ...job.view };
   }
 }
+
+/**
+ * Whether a job's labels name one of GitHub's standard hosted runners, free on a public repo. Larger runners, billed on any
+ * repo, have names of their own (ubuntu-latest-8-cores, macos-latest-xlarge), so a name this doesn't know counts as one.
+ * https://docs.github.com/en/actions/reference/runners/github-hosted-runners
+ */
+export const standardHosted = (labels: string[]): boolean => labels.length === 1 && /^(ubuntu-(latest|slim|\d\d\.04(-arm)?)|windows-(latest|20\d\d(-vs20\d\d)?|11(-vs20\d\d)?-arm)|macos-(latest|\d\d(-intel)?))$/i.test(labels[0]);

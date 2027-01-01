@@ -51,6 +51,7 @@ export interface GhBody {
   jobs?: Job[];
   artifacts?: { id: number; name: string; expired: boolean; expires_at?: string | null }[];
   default_branch?: string;
+  private?: boolean;
   commit?: { sha?: string };
   value?: unknown;
   total_count?: number;

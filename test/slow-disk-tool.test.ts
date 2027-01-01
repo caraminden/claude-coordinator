@@ -43,7 +43,7 @@ let n = 0;
 function run(flags: string[], env: NodeJS.ProcessEnv = {}) {
   const log = join(dir, `log${n++}`);
   const out = execFileSync(tool, [...flags, '--log', log, slow, '--', process.execPath, probe, slow, fast], { encoding: 'utf8', env: { ...process.env, TMPDIR: dir, ...env } });
-  const lines = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [];
+  const lines = existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : [];
   const calls = lines.map((l) => l.match(/^\d+ pid=\d+ tid=\d+( main)? (\w+) took=\d+ (.*)$/)!);
   assert.ok(calls.every(Boolean), lines.join('\n'));
   return { ...(JSON.parse(out) as { took: Record<string, number>; preload: string }), calls: calls.map((m) => ({ main: !!m[1], call: m[2], path: m[3] })) };

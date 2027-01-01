@@ -66,7 +66,7 @@ test('right-clicking a message opens its menu, Point pair first; Point at this n
   await waitFor(page, 'the menu', menuOpen);
   assert.equal(await page.eval('document.querySelector(".cui-menu .cui-menu-kind").textContent'), 'Message');
   const labels = await page.eval<string[]>(items);
-  assert.deepEqual(labels.slice(0, 3), ['📍Point at thisAlt+Shift+P', '✎Point and draw…', '⏱️That was wrong']);
+  assert.deepEqual(labels.slice(0, 4), [`📍Point at this · #${minions.get('Menu message')!.number}Alt+Shift+P`, "↪…for P's Taskmaster", '✎Point and draw…', '⏱️That was wrong']);
   assert.ok(
     labels.some((l) => l.includes('Reply with a quote')),
     `its own actions follow: ${labels}`,
@@ -90,7 +90,7 @@ test('Point and draw… opens the crop in the drawing tools', { skip }, async ()
   const page = await open('Menu draw');
   await rightClick(page, '#log .msg.user');
   await waitFor(page, 'the menu', menuOpen);
-  await page.eval('document.querySelectorAll(".cui-menu .cui-menu-point")[1].click()');
+  await page.eval('[...document.querySelectorAll(".cui-menu .cui-menu-point")].find((b) => /Point and draw/.test(b.textContent)).click()');
   await waitFor(page, 'the drawing tools', '!!document.querySelector(".cui-lb canvas")');
 });
 
@@ -161,8 +161,9 @@ test('a long press on a link opens the menu as a sheet; its tap does nothing; th
   assert.equal(await page.eval('document.querySelector(".cui-menu .cui-menu-kind").textContent'), 'Link');
   const rows = (await page.eval('[...document.querySelectorAll(".cui-menu .cui-menu-item")].map((b) => [b.textContent, Math.round(b.getBoundingClientRect().height)])')) as [string, number][];
   assert.match(rows[0][0], /Point at this/);
-  assert.match(rows[1][0], /Point and draw/);
-  assert.match(rows[2][0], /That was wrong/);
+  assert.match(rows[1][0], /for P's Taskmaster/); // #3242
+  assert.match(rows[2][0], /Point and draw/);
+  assert.match(rows[3][0], /That was wrong/);
   assert.ok(
     rows.every(([, h]) => h >= 44),
     `every row is 44 px or taller: ${JSON.stringify(rows)}`,

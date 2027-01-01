@@ -15,7 +15,7 @@ export function schemeHue(name) {
 }
 
 /** A scheme's name (or an app's, in its scheme's hue) as a square tag. @param {string} scheme @param {string} [label] */
-export const schemeTag = (scheme, label = scheme) => h('span', { class: 'scheme-tag', 'data-cat': schemeHue(scheme), title: label }, label);
+export const schemeTag = (scheme, label = scheme) => h('span', { class: 'scheme-tag', 'data-scheme': scheme, 'data-cat': schemeHue(scheme), title: label }, label);
 
 /** A status as a toned chip: tone is ok, warn, danger, info, violet or neutral (Citadel UI's cui-chip). @param {string} tone @param {Child} text */
 export const toneChip = (tone, text) => h('span', { class: 'cui-chip state-chip', 'data-tone': tone }, text);

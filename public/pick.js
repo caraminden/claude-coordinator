@@ -11,7 +11,9 @@ import { toast } from './ui/status.js';
 import { minuteNote } from './last-minute-note.js';
 import { PICKABLE, cropBox, cropPart, describePart } from './pick-crop.js';
 import { pointAt } from './composer.js';
+import { openPointBox } from './point-box.js';
 import { FRAME } from './rail.js';
+import { HOME_SCHEME } from './schemes.js';
 
 export { PICKABLE };
 
@@ -29,14 +31,61 @@ let active = null;
 
 /** The chat a pick goes to, now: this chat, or the scheme's Taskmaster from a page with no chat. Null (and a toast) with neither. */
 function target() {
+  const to = defaultTarget();
+  if (!to) toast('Open a scheme first: what you point at goes to one of its chats', { tone: 'warn' });
+  return to;
+}
+
+function defaultTarget() {
   const chatId = view?.main === 'chat' ? view.id : view?.coordinator?.id;
-  if (!chatId) {
-    toast('Open a scheme first: what you point at goes to one of its chats', { tone: 'warn' });
-    return null;
-  }
+  if (!chatId) return null;
   const v = /** @type {View} */ (view); // chatId is set only when view is
   const coordinator = chatId === v.coordinator?.id ? v.coordinator : null;
   return { chatId, coordinator, ticket: coordinator ?? v.ticket };
+}
+
+/** @typedef {{ key: string, label: string, named?: boolean, to?: import('./point-box.js').PointTo }} PointChoice */
+
+/** A Taskmaster in a menu row, by its scheme: on a scheme's menu a bare "the Taskmaster" would read as that scheme's. @param {number} projectId */
+const named = (projectId) => `${taskmasterName(projectId).replace(/ Taskmaster$/, '')}'s Taskmaster`;
+
+/**
+ * Where a point can go (#3242), each chat once: first where "Point at this" itself goes (no `to`), then this scheme's
+ * Taskmaster and the Citadel scheme's. Someone who can't open Citadel has no Citadel in their list, so no such choice.
+ * @returns {PointChoice[]}
+ */
+export function pointChoices() {
+  const here = defaultTarget();
+  if (!here) return [];
+  const own = view?.coordinator;
+  const citadel = view?.projects?.find((p) => p.id === HOME_SCHEME);
+  const others = [
+    { key: 'taskmaster', chatId: own?.id, projectId: own?.project_id },
+    { key: 'citadel', chatId: citadel?.coordinator_id, projectId: citadel?.id },
+  ];
+  const seen = new Set([here.chatId]);
+  /** @type {PointChoice[]} */
+  const list = [here.coordinator && view?.main !== 'chat' ? { key: 'here', named: true, label: named(here.coordinator.project_id) } : { key: 'here', label: here.coordinator ? 'Taskmaster' : `#${here.ticket?.number ?? here.chatId}` }];
+  for (const { key, chatId, projectId } of others) {
+    if (!chatId || projectId == null || seen.has(chatId)) continue;
+    seen.add(chatId);
+    list.push({ key, label: named(projectId), to: { chatId, projectId, name: taskmasterName(projectId) } });
+  }
+  return list;
+}
+
+/**
+ * A note for another scheme's chat says which scheme it is about: "#12's chat" there would read as its own #12.
+ * @param {{ label: string, text: string }} note @param {import('./point-box.js').PointTo} to
+ */
+const placed = (note, to) => (to.projectId === view?.projectId || !view?.project ? note : { ...note, text: `${note.text}\nIn scheme: ${view.project.name}` });
+
+/** Point at `el` for a chat you aren't in: its box opens here, over the page. @param {Element} el @param {import('./point-box.js').PointTo} to */
+export async function pointElsewhere(el, to) {
+  const note = placed(describe(el), to);
+  const cropping = capture ? captureBox(cropBox(el)) : cropPart(el);
+  if (capture) await cropping; // a screenshot, taken before the box covers it
+  openPointBox(to, note, cropping);
 }
 
 /**
@@ -214,7 +263,7 @@ export function pageName() {
 }
 
 /**
- * A framed app's menu (app-menu.js): `point` { note: { label, text }, draw, minute?: { at, title, moments }, crop?: Blob, rect? }, with the app's own crop or,
+ * A framed app's menu (app-menu.js): `point` { note: { label, text }, to?: a pointChoices() key, draw, minute?: { at, title, moments }, crop?: Blob, rect? }, with the app's own crop or,
  * in the desktop app, the part's place in the frame to screenshot; `inspect` { x, y } opens DevTools there (desktop app).
  * The chip goes to the chat under the frame (or the Taskmaster), which then shows.
  * @param {Record<string, number> | null | undefined} r
@@ -226,6 +275,8 @@ addEventListener('message', async (e) => {
   if (!frame || d?.protocol !== FRAME) return;
   const at = frame.getBoundingClientRect();
   if (d.type === 'inspect' && Number.isFinite(d.x) && Number.isFinite(d.y)) desktopBridge?.inspect?.(at.left + d.x, at.top + d.y);
+  // The app's menu asks where a point can go, as the pointer comes in (#3242).
+  if (d.type === 'points') frame.contentWindow?.postMessage({ protocol: FRAME, type: 'points', points: pointChoices().map(({ key, label }) => ({ key, label })) }, '*');
   if (d.type !== 'point' || typeof d.note?.label !== 'string' || typeof d.note?.text !== 'string') return;
   const to = target();
   if (!to) return;
@@ -234,6 +285,8 @@ addEventListener('message', async (e) => {
   const minute = d.minute ? minuteNote({ at: Math.abs(Date.now() - picked) < 60_000 ? picked : undefined, app: { title: String(d.minute.title).slice(0, 60), moments: d.minute.moments } }) : null;
   const r = frameRect(d.rect);
   const crop = d.crop instanceof Blob && d.crop.type === 'image/png' ? d.crop : capture && r ? await captureBox({ left: at.left + r.left, top: at.top + r.top, width: r.width, height: r.height }) : null;
+  const elsewhere = pointChoices().find((c) => c.key === d.to)?.to;
+  if (elsewhere) return openPointBox(elsewhere, placed(note, elsewhere), Promise.resolve(crop));
   pointAt(to.chatId, null, note);
   if (minute) pointAt(to.chatId, null, minute);
   if (to.ticket) location.hash = threadHref(to.ticket);

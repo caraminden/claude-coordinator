@@ -1,15 +1,18 @@
 // Citadel's own right-click menu on its pages (#1663; Cara picked take B on #1661, 2026-11-22: "B · Citadel's own menu").
-// Right-click (or Shift+F10 / the Menu key) on a minion row, a message, a card, a file, a code block, a release, a link
+// Right-click (or Shift+F10 / the Menu key) on a minion row, a scheme (#3242), a message, a card, a file, a code block, a release, a link
 // or empty space: a menu headed by what it is, "Point at this", "Point and draw…" and "That was wrong" (#3143: with the page's last minute) first (they took the 🎯 button's
 // place on a mouse), then that thing's own actions. Every action is one a button already does. Text boxes and
 // Shift+right-click keep the browser's menu. The menu itself is Citadel UI's (ui/menu.js), which apps get too.
-import { dismissedWhen, jumpHref, taskmasterName, threadHref, view } from './base.js';
+import { account, dismissedWhen, jumpHref, pacificIso, taskmasterName, threadHref, view } from './base.js';
 import { drawAll } from './bubbles.js';
 import { stopChat } from './core.js';
 import { renderSidebar } from './sidebar.js';
 import { jobOf } from './threadstate.js';
 import { renderTicketHead, setStatus, unpark } from './thread-head.js';
-import { PICKABLE, describe, pageName, pointAtElement } from './pick.js';
+import { PICKABLE, describe, pageName, pointAtElement, pointChoices, pointElsewhere } from './pick.js';
+import { isHidden, setHidden } from './hidden.js';
+import { pausedScheme, setPaused } from './scheme-pause.js';
+import { schemeSwitchHash } from './scheme-switch.js';
 import { openRunsOn } from './runs-on.js';
 import { readSelection, selectionActions } from './selectact.js';
 import { mountMenus } from './ui/menu.js';
@@ -22,6 +25,7 @@ import { toast } from './ui/status.js';
 // Each kind's chip colour, from the spec's table ("What each thing offers").
 /** @type {Record<string, Pick<MenuSpec, 'kind' | 'hue' | 'tone'>>} */
 const KIND = {
+  scheme: { kind: 'Scheme', hue: 'var(--accent)' },
   minion: { kind: 'Minion', hue: 'var(--running)' },
   message: { kind: 'Message', hue: 'var(--cat-1)' },
   selection: { kind: 'Selected text', hue: 'var(--cat-1)' },
@@ -70,12 +74,71 @@ const newTab = (href) => (desktop && new URL(href, location.href).origin === loc
  * @param {string} [label]
  * @returns {(MenuItem | '-')[]}
  */
-const pointItems = (el, label = 'Point at this') => [
-  { label, icon: '📍', keys: 'Alt+Shift+P', point: true, run: () => pointAtElement(el) },
-  { label: 'Point and draw…', icon: '✎', point: true, run: () => pointAtElement(el, { draw: true }) },
-  { label: 'That was wrong', icon: '⏱️', point: true, run: () => pointAtElement(el, { wrong: true }) },
-  '-',
-];
+const pointItems = (el, label = 'Point at this') => {
+  const [here, ...others] = pointChoices();
+  // A scheme's name needs the shortcut's room, or the row can't say where it goes.
+  return [
+    { label: here ? `${label} · ${here.label}` : label, icon: '📍', keys: here?.named ? undefined : 'Alt+Shift+P', point: true, run: () => pointAtElement(el) },
+    ...others.flatMap((c) => (c.to ? [{ label: `…for ${c.label}`, icon: '↪', point: true, run: () => pointElsewhere(el, /** @type {NonNullable<typeof c.to>} */ (c.to)) }] : [])),
+    { label: 'Point and draw…', icon: '✎', point: true, run: () => pointAtElement(el, { draw: true }) },
+    { label: 'That was wrong', icon: '⏱️', point: true, run: () => pointAtElement(el, { wrong: true }) },
+    '-',
+  ];
+};
+
+/**
+ * The scheme a click is on, wherever one is drawn as a scheme: a row of the shelf or Home, the name or icon in a page's head, its tag.
+ * @param {Element} target
+ */
+function schemeOf(target) {
+  const el = target.closest('.scheme-row, .home-scheme, .scheme-crumb, .scheme-tag[data-scheme], [data-project-name], [data-scheme-icon]');
+  if (!el) return null;
+  /** @param {string} at */
+  const read = (at) => el.getAttribute(at) ?? el.querySelector(`[${at}]`)?.getAttribute(at);
+  const id = Number(read('data-project-name') ?? read('data-scheme-icon'));
+  const name = read('data-scheme');
+  const p = view?.projects?.find((x) => (id ? x.id === id : x.name === name));
+  return p ? { el, p } : null;
+}
+
+/**
+ * @param {Element} el
+ * @param {import('./types.js').SchemeListed} p
+ * @returns {MenuSpec}
+ */
+function schemeMenu(el, p) {
+  const taskmaster = `#/p/${p.id}`;
+  const link = /** @type {HTMLAnchorElement | null} */ (el.matches('a') ? el : el.querySelector('a[href]'));
+  const hide = () => {
+    const on = !p.hidden;
+    setHidden(p, on);
+    toast(on ? `${p.name} hidden from your lists` : `${p.name} is back in your lists`, { undo: { run: () => setHidden(p, !on), live: () => isHidden(p.id) === on } });
+  };
+  const pause = () => {
+    const was = pausedScheme(p.id);
+    const end = was?.until && was.until > Date.now() + 86_400_000 ? pacificIso(was.until) : undefined;
+    setPaused(p, !was);
+    toast(was ? `${p.name} resumed for everyone` : `${p.name} paused for everyone`, { undo: { run: () => setPaused(p, !!was, end, { stay: true }), live: () => !!pausedScheme(p.id) === !was } });
+  };
+  const paused = !!pausedScheme(p.id);
+  return {
+    ...KIND.scheme,
+    name: p.name,
+    foot: FOOT,
+    items: [
+      ...pointItems(el),
+      // A shelf row keeps the page you're on (Settings stays Settings), so it can differ from the Taskmaster's chat.
+      link && el.matches('.scheme-row') && schemeSwitchHash(location.hash, p.id, !!account?.admin) !== taskmaster && { label: `Open ${p.name}`, icon: '→', keys: 'Enter', run: () => link.click() },
+      { label: 'Open its Taskmaster', icon: '💬', run: () => (location.hash = taskmaster) },
+      { label: 'Its settings', icon: '⚙', run: () => (location.hash = `${taskmaster}/settings`) },
+      newTab(taskmaster),
+      { label: 'Copy link', icon: '🔗', run: () => copy(abs(taskmaster), 'Link') },
+      '-',
+      needsServer({ label: p.hidden ? 'Unhide for me' : 'Hide for me', icon: p.hidden ? '◉' : '◌', run: hide }),
+      needsServer({ label: paused ? 'Resume for everyone' : 'Pause for everyone', icon: paused ? '▶' : '⏸', run: pause }),
+    ],
+  };
+}
 
 /**
  * The menu for what was right-clicked, as ui/menu.js's spec; null leaves the browser's own.
@@ -99,6 +162,8 @@ export function menuFor(target) {
 
   const file = /** @type {HTMLAnchorElement | null} */ (target.closest('a.file-card, a.file-preview, a.file-chip[href]'));
   if (file) return fileMenu(file);
+  const scheme = schemeOf(target);
+  if (scheme) return schemeMenu(scheme.el, scheme.p);
   const row = /** @type {HTMLAnchorElement | null} */ (target.closest('a.thread-row[data-id]'));
   if (row) {
     const id = Number(row.dataset.id);
@@ -337,7 +402,7 @@ function withInspect(spec, target, e) {
 
 // A phone's long press (#1664) opens the sheet on the things Cara listed (rows, cards, files, code blocks, releases,
 // links), not on message text, which keeps the phone's own selection, or on bare page and part menus.
-const LONG_PRESS = new Set(['Minion', 'Card', 'File', 'Code block', 'Release', 'Link']);
+const LONG_PRESS = new Set(['Scheme', 'Minion', 'Card', 'File', 'Code block', 'Release', 'Link']);
 mountMenus({
   menuFor: desktop ? (target, e) => withInspect(menuFor(target), target, /** @type {MouseEvent | null} */ (e)) : menuFor,
   longPress: (t, spec) => LONG_PRESS.has(/** @type {string} */ (spec.kind)) && !t.closest('[data-reorder]'),

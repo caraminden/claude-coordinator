@@ -706,7 +706,8 @@ background: var(--citadel-warn-tint);</code></pre></div>
       <div class="mk-show doc-col">
         <div class="cui-menu doc-menu-static" role="menu" aria-label="Minion actions">
           <div class="cui-menu-head"><span class="cui-chip cui-menu-kind" data-tone="info">Minion</span><span class="cui-menu-name">#1663 Right-click menu</span></div>
-          <button type="button" class="cui-menu-item cui-menu-point" role="menuitem"><span class="cui-menu-icon" aria-hidden="true">📍</span><span class="cui-menu-label">Point at this</span><span class="cui-menu-keys">Alt+Shift+P</span></button>
+          <button type="button" class="cui-menu-item cui-menu-point" role="menuitem"><span class="cui-menu-icon" aria-hidden="true">📍</span><span class="cui-menu-label">Point at this · #1663</span><span class="cui-menu-keys">Alt+Shift+P</span></button>
+          <button type="button" class="cui-menu-item cui-menu-point" role="menuitem"><span class="cui-menu-icon" aria-hidden="true">↪</span><span class="cui-menu-label">…for Citadel's Taskmaster</span></button>
           <button type="button" class="cui-menu-item cui-menu-point" role="menuitem"><span class="cui-menu-icon" aria-hidden="true">✎</span><span class="cui-menu-label">Point and draw…</span></button>
           <button type="button" class="cui-menu-item cui-menu-point" role="menuitem"><span class="cui-menu-icon" aria-hidden="true">⏱️</span><span class="cui-menu-label">That was wrong</span></button>
           <hr class="cui-menu-sep">
@@ -718,7 +719,7 @@ background: var(--citadel-warn-tint);</code></pre></div>
         </div>
       </div>
       <div class="mk-about">
-        <p>Citadel's own right-click menu (Cara, 2026-11-22, on #1661: "B · Citadel's own menu"). Right-click anything on Citadel's pages: the header says what you clicked, the Point pair comes first in the accent, then that thing's own actions; a red item asks first, and a greyed one says why it can't run.</p>
+        <p>Citadel's own right-click menu (Cara, 2026-11-22, on #1661: "B · Citadel's own menu"). Right-click anything on Citadel's pages: the header says what you clicked, the Point rows come first in the accent and name the chat each goes to, then that thing's own actions; a red item asks first, and a greyed one says why it can't run.</p>
         <p>Opens at the cursor in the top layer and flips at the window's edges. Arrows, Home and End move, Enter picks, Escape closes and puts focus back; a scroll, a resize, a press elsewhere or the window losing focus closes it. Text boxes and Shift+right-click keep the browser's own menu.</p>
         <p class="mk-lives">Lives in: <code>/apps/_citadel/ui/menu.js</code> (<code>openMenu</code>, <code>mountMenus</code>) · <code>.cui-menu</code> in <code>ui/base.css</code> · Citadel's menus in <code>public/context-menu.js</code></p>
       </div>
@@ -1190,7 +1191,7 @@ row.innerHTML =
 .cui-scope .cui-tip-skel { display: flex; flex-direction: column; gap: 6px; width: 240px; max-width: 100%; padding: 2px 0; }
 .cui-scope .cui-tip-skel > .cui-skeleton { height: 0.8em; padding: 0; }
 /* Right-click menu (ui/menu.js): drawn in place rather than in the top layer. */
-.cui-scope .cui-menu { box-sizing: border-box; width: 268px; max-width: 100%; padding: 5px; font: var(--citadel-size-small)/1.3 var(--citadel-font); color: var(--citadel-text); background: var(--citadel-surface); border: 1px solid var(--citadel-border); border-radius: 11px; box-shadow: 0 10px 30px rgb(0 0 0 / 0.18), 0 2px 6px rgb(0 0 0 / 0.08); }
+.cui-scope .cui-menu { box-sizing: border-box; width: 300px; max-width: 100%; padding: 5px; font: var(--citadel-size-small)/1.3 var(--citadel-font); color: var(--citadel-text); background: var(--citadel-surface); border: 1px solid var(--citadel-border); border-radius: 11px; box-shadow: 0 10px 30px rgb(0 0 0 / 0.18), 0 2px 6px rgb(0 0 0 / 0.08); }
 .cui-scope .cui-menu-head { display: flex; align-items: center; gap: var(--citadel-space-2); min-width: 0; padding: 4px 6px 7px; margin-bottom: 4px; border-bottom: 1px solid var(--citadel-border); }
 .cui-scope .cui-menu-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--citadel-muted); font-size: var(--citadel-size-meta); }
 .cui-scope .cui-menu-item { display: flex; align-items: center; gap: var(--citadel-space-2); box-sizing: border-box; width: 100%; min-height: 30px; padding: 0 8px; margin: 0; border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }

@@ -228,8 +228,8 @@ test("in a framed app it carries the app's page and Citadel's, without what was 
   await waitFor(page, "the app's failed request", '!!window.told.answered');
   await at(16, 18, 'right');
   await waitFor(page, "the app's menu", '!!window.told.menu');
-  // The menu is in the app's own page, on another origin: its third item, by keyboard.
-  for (const k of ['ArrowDown', 'ArrowDown', 'Enter']) await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code: k, windowsVirtualKeyCode: k === 'Enter' ? 13 : 40, ...(k === 'Enter' ? { text: '\r' } : {}) });
+  // The menu is in the app's own page, on another origin: its fourth item, by keyboard (the Taskmaster's row comes second, #3242).
+  for (const k of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter']) await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code: k, windowsVirtualKeyCode: k === 'Enter' ? 13 : 40, ...(k === 'Enter' ? { text: '\r' } : {}) });
   await waitFor(page, 'the chip', chip);
   const text = await record(page);
   assert.match(text, /\[Peek\] pressed button "Load auras"/);
@@ -237,4 +237,12 @@ test("in a framed app it carries the app's page and Citadel's, without what was 
   assert.match(text, /\[Peek\] typed in field/);
   assert.match(text, /s {2}live updates \(\/c\/api\/stream\) connected/, "Citadel's own page is in it too");
   assert.doesNotMatch(text, /giraffe|hunter2/);
+  // Its second row sends to another chat (#3242): the box opens over the page, and the open chat gets nothing more.
+  const before = await page.eval('document.querySelectorAll(".composer .point-chip").length');
+  await page.eval('delete window.told.menu');
+  await at(16, 18, 'right');
+  await waitFor(page, "the app's menu again", '!!window.told.menu');
+  for (const k of ['ArrowDown', 'Enter']) await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code: k, windowsVirtualKeyCode: k === 'Enter' ? 13 : 40, ...(k === 'Enter' ? { text: '\r' } : {}) });
+  await waitFor(page, 'the box, with what was pointed at', '/button "Load auras"/.test(document.querySelector(".point-dialog .point-chip")?.title ?? "")');
+  assert.equal(await page.eval('document.querySelectorAll(".composer .point-chip").length'), before);
 });

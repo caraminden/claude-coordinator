@@ -39,7 +39,7 @@ let root = new URL(inContraption ? '../../c/' : './', import.meta.url);
  * { installed }, rail { open }, bar (its .cui-topbar, frames.js), key and blur (Alt+`, appswitch.js). Citadel →
  * contraption: state { hasRail, narrow, own, apps, domain, title, desktop }, strip { vars }, deployed { auto } (a new version is
  * live: reload, or with `auto` answer held while unsent text would be lost; it answers reloading before it does, #1690). Its right-click menu (app-menu.js) to
- * Citadel: point { note, draw, minute, crop | rect }, inspect { x, y } (pick.js). A contraption's installed window → Citadel's page in its
+ * Citadel: points {} (answered points { points }: where a point can go), point { note, to, draw, minute, crop | rect }, inspect { x, y } (pick.js). A contraption's installed window → Citadel's page in its
  * layer: layer { app }, go { app }, away (it's put away); and back: layer-close. Nothing secret goes in one, so the target is '*'.
  */
 export const FRAME = 'citadel-frame-1';
@@ -57,6 +57,8 @@ const post = (win, type, data = {}) => win?.postMessage({ protocol: FRAME, type,
 const framedIn = typeof window === 'object' && window.parent !== window ? window.parent : null;
 
 // Inside Citadel's frame (frames.js): Citadel's rail is the rail, and this page's switcher opens it. Its state comes from Citadel.
+/** Where a point from this app can go (pick.js pointChoices), as Citadel's page last said. @type {{ key: string, label: string }[]} */
+let hostPoints = [];
 /** @type {HostState} */
 let hostState = { hasRail: false, own: [], apps: {}, domain: null, title: null, desktop: false };
 const host =
@@ -844,6 +846,8 @@ if (typeof document !== 'undefined') {
           putAway(false, location.hash === was); // elsewhere, the route says so once the new view is up
         }
       }
+    } else if (host && isMessage(e, framedIn) && d.type === 'points') {
+      hostPoints = Array.isArray(d.points) ? d.points.filter((/** @type {Record<string, unknown> | null} */ x) => typeof x?.key === 'string' && typeof x.label === 'string') : [];
     } else if (host && isMessage(e, framedIn) && d.type === 'state') {
       // A framed contraption: Citadel's rail and window, as Citadel says.
       hostState = {
@@ -1103,6 +1107,7 @@ if (typeof document !== 'undefined' && inContraption) {
     framed: !!host,
     title: () => hostState.title ?? titles.get(showing()) ?? (document.title || 'this app'),
     desktop: () => !!host && hostState.desktop,
+    points: () => hostPoints,
     post: (/** @type {string} */ type, /** @type {Record<string, unknown>} */ data) => post(framedIn, type, data),
   });
 }

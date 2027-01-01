@@ -309,3 +309,6 @@ button.live-new:hover { background: color-mix(in srgb, var(--done) 8%, var(--pan
   @keyframes live-rise { from { opacity: 0; transform: translateY(8px); } }
   @keyframes live-bump { 0% { background: color-mix(in srgb, var(--done) 26%, var(--panel)); } }
 }
+
+/* Pointing at something for a chat you aren't in (#3242, point-box.js). */
+.point-dialog { width: min(32rem, calc(100vw - 2rem)); }

@@ -30,10 +30,10 @@ const endOf = (day) => Date.parse(`${day}T16:00:00Z`);
 
 /**
  * Pause a scheme (`until` a day, if one is picked), move a pause's end (`until` a day, or null for none), or resume it: it
- * shows at once everywhere here; a resume then opens on its catch-up.
- * @param {Pick<SchemeListed, 'id' | 'name'>} p @param {boolean} on @param {string | null} [until]
+ * shows at once everywhere here; a resume then opens on its catch-up, unless `stay` (an Undo of a pause, which held nothing yet).
+ * @param {Pick<SchemeListed, 'id' | 'name'>} p @param {boolean} on @param {string | null} [until] @param {{ stay?: boolean }} [opts]
  */
-function setPaused(p, on, until) {
+export function setPaused(p, on, until, { stay = false } = {}) {
   const before = pausedScheme(p.id);
   /** @param {SchemeListed['paused']} to */
   const show = (to) => {
@@ -50,7 +50,7 @@ function setPaused(p, on, until) {
   }).then(
     (/** @type {{ event: number | null }} */ { event }) => {
       refreshSchemes();
-      if (event) location.hash = `#/p/${p.id}?e=${event}`;
+      if (event && !stay) location.hash = `#/p/${p.id}?e=${event}`;
     },
     () => {},
   ); // a failure already said so in its toast

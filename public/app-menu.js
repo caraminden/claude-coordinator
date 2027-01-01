@@ -14,7 +14,7 @@ import { PICKABLE, cropBox, cropPart, describePart } from './pick-crop.js';
 
 /** @typedef {MenuItem | '-' | null | undefined | false} MenuEntry */
 /** @typedef {{ selector: string; items: (el: Element, event: Event) => MenuEntry[]; kind?: string; name?: (el: Element) => string }} Added */
-/** @typedef {{ framed: boolean; title: () => string; desktop: () => boolean; post: (type: string, data: Record<string, unknown>) => void }} AppMenuContext */
+/** @typedef {{ framed: boolean; title: () => string; desktop: () => boolean; points: () => { key: string, label: string }[]; post: (type: string, data: Record<string, unknown>) => void }} AppMenuContext */
 
 /** @type {Added[]} */
 const added = []; // { selector, items, kind, name }, in the order added
@@ -72,7 +72,7 @@ function ownMatch(t) {
 
 /**
  * The menu for `target` in an app, as ui/menu.js's spec; null leaves the browser's own. `ctx`: { framed, title(),
- * desktop(), post(type, data) }, from rail.js: whether Citadel frames the page, the app's name, whether that's the
+ * desktop(), points(), post(type, data) }, from rail.js: whether Citadel frames the page, the app's name, whether that's the
  * desktop app, and a message up to Citadel's page.
  * @param {Element} target
  * @param {MouseEvent | null} e
@@ -84,13 +84,22 @@ export function appMenuFor(target, e, ctx) {
   const title = ctx.title();
   const desktop = ctx.desktop();
   const foot = desktop || matchMedia('(pointer: coarse)').matches ? undefined : "Shift+right-click: the browser's own menu";
+  const [here, ...others] = ctx.points(); // where a point can go (pick.js pointChoices), as Citadel last said
   /**
    * @param {HTMLElement} el
    * @param {string} [label]
    * @returns {MenuEntry[]}
    */
   const point = (el, label = 'Point at this') =>
-    ctx.framed ? [{ label, icon: '📍', point: true, run: () => pointAt(el, ctx) }, { label: 'Point and draw…', icon: '✎', point: true, run: () => pointAt(el, ctx, { draw: true }) }, { label: 'That was wrong', icon: '⏱️', point: true, run: () => pointAt(el, ctx, { wrong: true }) }, '-'] : [];
+    ctx.framed
+      ? [
+          { label: here ? `${label} · ${here.label}` : label, icon: '📍', point: true, run: () => pointAt(el, ctx) },
+          ...others.map((c) => ({ label: `…for ${c.label}`, icon: '↪', point: true, run: () => pointAt(el, ctx, { to: c.key }) })),
+          { label: 'Point and draw…', icon: '✎', point: true, run: () => pointAt(el, ctx, { draw: true }) },
+          { label: 'That was wrong', icon: '⏱️', point: true, run: () => pointAt(el, ctx, { wrong: true }) },
+          '-',
+        ]
+      : [];
   const [x, y] = e?.clientX || e?.clientY ? [e.clientX, e.clientY] : centre(target);
   const inspect = { label: 'Inspect', icon: '⌕', keys: 'Ctrl+Shift+I', run: () => ctx.post('inspect', { x, y }) };
   const reload = { label: `Reload ${title}`, icon: '↻', keys: 'Ctrl+R', run: () => location.reload() };
@@ -148,13 +157,13 @@ const centre = (el) => {
  * the frame, which Citadel's page screenshots (exact, where the copied crop can miss a picture or a canvas).
  * @param {HTMLElement} el
  * @param {AppMenuContext} ctx
- * @param {{ draw?: boolean, wrong?: boolean }} [opts] `wrong` ("That was wrong", #3143) sends this page's last minute too
+ * @param {{ draw?: boolean, wrong?: boolean, to?: string }} [opts] `to`: another chat's key from ctx.points() (#3242); `wrong` ("That was wrong", #3143) sends this page's last minute too
  */
-async function pointAt(el, ctx, { draw = false, wrong = false } = {}) {
+async function pointAt(el, ctx, { draw = false, wrong = false, to = undefined } = {}) {
   const minute = wrong ? { at: Date.now(), title: ctx.title(), moments: lastMinute() } : undefined;
   const note = describePart(el, ctx.title(), `${location.pathname}${location.search}${location.hash}`);
-  if (ctx.desktop()) return ctx.post('point', { note, draw, minute, rect: cropBox(el) });
-  ctx.post('point', { note, draw, minute, crop: await cropPart(el) });
+  if (ctx.desktop()) return ctx.post('point', { note, to, draw, minute, rect: cropBox(el) });
+  ctx.post('point', { note, to, draw, minute, crop: await cropPart(el) });
 }
 
 /**
@@ -180,8 +189,15 @@ export function mountAppMenu(ctx) {
   noCallout.replaceSync('a[href] { -webkit-touch-callout: none; }');
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, noCallout];
   const off = mountMenus({ menuFor: (t, e) => appMenuFor(t, /** @type {MouseEvent | null} */ (e), ctx), longPress: (t) => pressable(t) });
+  // Citadel's open chat can change behind the app, so ask where a point can go as the pointer or focus comes in, before a menu can open.
+  const ask = () => ctx.framed && ctx.post('points', {});
+  ask();
+  document.documentElement.addEventListener('pointerenter', ask);
+  addEventListener('focus', ask);
   return () => {
     off();
+    document.documentElement.removeEventListener('pointerenter', ask);
+    removeEventListener('focus', ask);
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter((x) => x !== noCallout);
   };
 }

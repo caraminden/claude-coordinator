@@ -19,6 +19,9 @@ const remove = window.citadel.menu.add('.item[data-id]', (el, event) => [
 ], { kind: 'Item', name: (el) => el.querySelector('.title').textContent });  // the header chip and name, both optional
 ```
 
+Point at this names the chat it goes to (#3242), and a "…for <scheme>'s Taskmaster" row under it sends to another one:
+this scheme's or Citadel's. Those rows come from Citadel, so an app in its own window has none.
+
 That was wrong (#3143) is Point at this plus the last minute of your page and Citadel's: which controls were pressed,
 page changes, requests with their status and time, dropped live updates, uncaught errors and freezes. It needs nothing
 from you: rail.js records it in the page's memory (it wraps `fetch`, `XMLHttpRequest`, `EventSource` and `WebSocket`),

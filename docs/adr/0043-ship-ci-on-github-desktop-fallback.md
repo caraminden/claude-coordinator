@@ -116,6 +116,7 @@ distro lacked (runs 46190337041 and 46193469115) and #2198 measured the shards f
   series keep going at one point a day from the nightly alone. A red GitHub dispatch on main is one Citadel's red-main
   watch leaves for a person to re-run (its jobs aren't self-hosted, the kit's "may cost minutes" rule), where a red
   desktop dispatch it re-ran itself.
+  (Changed 2027-01-01, #3250: Citadel re-runs it itself now, as GitHub's standard runners are free on a public repo.)
 - **The 20-job cap.** A dispatch runs its `times` job, then 19 shards at once (no burn-in off a ship's branch), so
   19 of the account's 20 slots for about 5 to 6 min. A ship pushed meanwhile needs 20 and can't start every shard within `LAND_CI_GH_START` (60 s) and goes to the desktop, as land.sh's fallback already does; at the
   1 to 3 main dispatches a day of Nov 19 to 28, that is a ship or two a week, slower but not stuck.

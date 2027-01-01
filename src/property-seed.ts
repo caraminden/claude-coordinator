@@ -70,7 +70,8 @@ export const GLOBAL_SEED: SeedKey[] = [
   {
     key: 'closedAs',
     label: 'Closed as',
-    description: "Why a minion closed, in one word, said as it closes (close_self and close_ticket take it) or set later on the Releases page's Flow tab. It goes when the minion runs again. One closed without it, or before 2026-11-25, has none: never guess it.",
+    description:
+      "Why a minion closed, in one word, said as it closes (close_self and close_ticket take it) set later on the Releases page's Flow tab, or saved by the server when it closes a complete minion a member has seen. It goes when the minion runs again. One closed without it, or before 2026-11-25, has none: never guess it.",
     multi: false,
     value_kind: 'enum',
     values: [

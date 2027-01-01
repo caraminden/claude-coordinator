@@ -52,21 +52,31 @@ export function judged(root: string, ticketId: number) {
   store.db.close();
 }
 
+const exited = (p: ChildProcess) => p.exitCode !== null || p.signalCode !== null;
+/** What a bootServer server is still doing, asked before it is stopped. */
+const stillBusy = new WeakMap<ChildProcess, () => Promise<string[]>>();
+
 /**
  * Stop servers a test started and wait until they have exited: a server still finishing its requests
  * can write into its folder while the test deletes it (ENOTEMPTY on a disk-backed TMPDIR, #218).
+ * One from bootServer finishes its background work first: killed mid-way it leaves a half-written folder, and
+ * the programs it was running (#3248). Work that never ends fails the test, once everything is stopped.
  */
 export async function stopProcs(procs: ChildProcess[]) {
-  await Promise.all(
-    procs.map((p) =>
-      p.exitCode !== null || p.signalCode !== null
-        ? undefined
-        : new Promise((r) => {
-            p.once('exit', r);
-            p.kill();
-          }),
-    ),
+  const left = await Promise.all(
+    procs.map(async (p) => {
+      if (exited(p)) return [];
+      const ask = stillBusy.get(p);
+      const busy = ask ? await ask().catch((e) => [`the settled check failed: ${e?.message ?? e}`]) : [];
+      if (exited(p)) return [];
+      await new Promise((r) => {
+        p.once('exit', r);
+        p.kill();
+      });
+      return busy;
+    }),
   );
+  if (left.flat().length) throw new Error(`The server was still busy when the test stopped it: ${left.flat().join(', ')}`);
 }
 
 export type TempRoot = {
@@ -540,15 +550,12 @@ export async function bootServer(opts: { env?: NodeJS.ProcessEnv; root?: string;
     if (left.length) throw new Error(`The server was still busy after ${ms} ms: ${left.join(', ')}`);
   };
   const stop = async ({ keepTurns = false } = {}) => {
-    // A server killed mid-write leaves its folder half-written; drain first (no maxRetries on the delete standing in for it).
-    let left: string[] = [];
-    if (base && proc.exitCode === null && proc.signalCode === null) {
-      left = await busy().catch((e) => (proc.exitCode === null && proc.signalCode === null ? [`the settled check failed: ${e?.message ?? e}`] : []));
+    try {
+      await stopProcs([proc]);
+    } finally {
+      if (!keepTurns) await stopTurns(data);
+      if (!opts.root) rmSync(root, { recursive: true, force: true });
     }
-    await stopProcs([proc]);
-    if (!keepTurns) await stopTurns(data);
-    if (!opts.root) rmSync(root, { recursive: true, force: true });
-    if (left.length) throw new Error(`The server was still busy when the test stopped it: ${left.join(', ')}`);
   };
   if (opts.stdout) proc.stdout!.pipe(process.stdout);
   if (opts.log) proc.stdout!.pipe(createWriteStream(opts.log, { flags: 'a' }));
@@ -560,6 +567,7 @@ export async function bootServer(opts: { env?: NodeJS.ProcessEnv; root?: string;
     throw err;
   });
   base = `http://127.0.0.1:${port}`;
+  stillBusy.set(proc, busy);
   const login = await fetch(`${base}/api/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

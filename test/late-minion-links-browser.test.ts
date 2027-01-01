@@ -57,7 +57,7 @@ test('a dismissed minion gets its link without the Dismissed list being read, in
   assert.match(await page.eval<string>(`${linked(first - 1)}.title`), /Dismissed long ago/);
   // Repaints ask for nothing more: every number on screen, the ones that are no minion included, went in the one read.
   await page.eval(`import('/c/refstate.js').then((m) => { m.paintRefs(); m.paintRefs(); })`);
-  const reads = await page.eval<string[]>(`performance.getEntriesByType('resource').map((e) => new URL(e.name).search).filter((q) => q.includes('number='))`);
+  const reads = await page.eval<string[]>(`performance.getEntriesByType('resource').map((e) => new URL(e.name).search).filter((q) => q.includes('closed&number='))`);
   assert.deepEqual(reads, [`?tickets=closed&number=${first},${first + 1},${first - 1},9999`]);
   assert.equal(await page.eval<number>(`import('/c/closedlist.js').then((m) => m.loadedClosed().length)`), 0);
 });

@@ -23,15 +23,16 @@ export function paintRefs(root = document) {
   if (view?.kind !== 'project' || !view.tickets) return;
   const unknown = /** @type {NodeListOf<HTMLElement>} */ (root.querySelectorAll(UNKNOWN));
   if (!unknown.length && !root.querySelector(TARGET)) return;
-  const byNumber = new Map(linkedClosed(view.projectId));
-  for (const t of view.tickets.values()) byNumber.set(/** @type {number} */ (t.number), t);
+  const listed = new Map([...view.tickets.values()].map((t) => [t.number, t]));
+  const byNumber = new Map([...linkedClosed(view.projectId), ...listed]);
   /** @type {number[]} */
   const ask = [];
   for (const el of unknown) {
     const [p, n] = /** @type {string} */ (el.dataset.bareRef).split('/').map(Number);
     const t = p === view.projectId ? byNumber.get(n) : null;
     if (t) el.replaceWith(h('a', { class: 'thread-ref', href: threadNumberHref(p, n), title: threadLabel(t) }, ...el.childNodes));
-    else if (p === view.projectId) ask.push(n);
+    // Asked for though an earlier list's read found it: its change may have gone live since.
+    if (p === view.projectId && !listed.has(n)) ask.push(n);
   }
   // One dismissed before the page loaded isn't in the list (#3244).
   if (ask.length) void fetchLinkedClosed(ask).then((answered) => answered && schedulePaintRefs());

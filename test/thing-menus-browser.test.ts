@@ -185,6 +185,18 @@ test('a schedule runs now from its row, and its page lists the run with who star
   });
 });
 
+test('Run now pressed twice says it is already starting, and says when it goes over an unanswered card', { skip }, async () => {
+  const { data: s } = await srv.call(`/api/projects/${scheme}/schedules`, { name: 'Flag sweep', cron: '0 3 * * *', brief: 'Look.' });
+  const button = `[...document.querySelectorAll('.schedule-actions button')].find((b) => b.textContent === 'Run now')`;
+  const page = await open(`#/p/${scheme}/schedules/${s.id}`, '.schedule-actions button');
+  await page.eval(`(async () => { const m = await import(performance.getEntriesByType('resource').find((r) => /\\/schedules\\.js/.test(r.name)).name); m.scheduleById(${s.id}).waits = { schedule: ${s.id}, on: '#7', text: 'Waiting', starting: false }; })()`);
+  await page.eval(`${button}.click(), ${button}.click()`);
+  await waitFor(page, 'the second press told why not', `document.body.textContent.includes('"Flag sweep" is already starting')`);
+  await waitFor(page, 'the card it goes over', `document.body.textContent.includes('takes in the unanswered card on #7')`);
+  const now = (await srv.call(`/api/projects/${scheme}/schedules`)).data.schedules.find((x: { id: number }) => x.id === s.id);
+  assert.equal(now.runs.length, 1);
+});
+
 test('a computer pauses for a time picked in its menu, and resumes', { skip }, async () => {
   const page = await open(`#/p/${scheme}/machines`, '.mrow-head');
   const paused = async () => (await srv.call('/api/machines')).data.find((m: { name: string }) => m.name === 'den-pc').paused?.length;

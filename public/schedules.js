@@ -662,6 +662,7 @@ export function pause(s) {
 export function runNow(s) {
   if (starting.has(s.id)) return void toast(`"${s.name}" is already starting`);
   const was = { last_status: s.last_status, last_number: s.last_number, runs: s.runs };
+  const over = s.waits?.on;
   optimistic({
     key: `schedule:${s.id}`,
     apply: () => {
@@ -677,7 +678,10 @@ export function runNow(s) {
       draw();
     },
     label: `run "${s.name}" now`,
-  });
+  }).then(
+    () => over && toast(`Started "${s.name}". Its run takes in the unanswered card on ${over}`),
+    () => {}, // optimistic already told them
+  );
 }
 
 /** Delete: gone from the list at once and back to the overview; a refusal puts it back. Only its own scheme's list changes. */

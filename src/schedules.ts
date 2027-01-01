@@ -1105,7 +1105,7 @@ export class ScheduledRuns {
     let t: ScheduleTemplate | undefined;
     if (s.template) {
       t = (this.d.templates ?? loadTemplates)().get(s.template);
-      if (!t) throw new Error(`its template kit/schedules/${s.template}.md is gone from the kit`);
+      if (!t) throw new HttpError(409, `its template kit/schedules/${s.template}.md is gone from the kit`);
       s = { ...s, brief: renderTemplate(t, s.notes, { ...templateVars(store, this.d.dataDir, s.project_id), ...(memoryDir ? { memoryDir } : {}) }) };
       store.schedules.setBrief(s.id, s.brief);
     }
@@ -1139,12 +1139,12 @@ export class ScheduledRuns {
       for (const t of new Set(waited.map((e) => e.ticket_id))) runner.broadcastTicket?.(t); // their chats stop saying it waits
       store.usage.used('schedule', s.name);
       const why = triggered ? `, early: ${s.trigger_kind === 'ships' ? ships : minions} ${s.trigger_kind} since its last run` : '';
-      runner.emit(id, 'note', { text: hand ? `${hand.name} ran the schedule "${s.name}" now; its usual times stay.` : `Started by the schedule "${s.name}" (${describeCron(s.cron)}${why}).` });
+      runner.emit(id, 'note', { text: `Started by the schedule "${s.name}" (${hand ? `${hand.name} pressed Run now; its usual times stay` : `${describeCron(s.cron)}${why}`}).` });
       const message = (s.type === 'bug' ? bugLine(project) : '') + runBrief(s, pacific(now), runWindow(s, last?.number ?? null, minions, ships, triggered), oldCardsBrief(store, old, number, project.small_bugs), project.small_bugs, hand?.name);
       const opts = { brief: true, schedule: s.name };
       const send = () => runner.send(id, by, message, [], opts);
-      // The minion exists either way; while the box is starved its brief waits (up to 10 minutes) as a sealed row.
-      if (this.d.held) await this.d.held.start({ ticket: id, from: by, message, opts, schedule: s.id }, send);
+      // The minion exists either way; while the box is starved its brief waits (up to 10 minutes) as a sealed row, but a person's press never waits for that.
+      if (this.d.held && !hand) await this.d.held.start({ ticket: id, from: by, message, opts, schedule: s.id }, send);
       else send();
       console.log(`Schedule ${s.id} "${s.name}" started #${number}`);
     } catch (err) {

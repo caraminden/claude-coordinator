@@ -14,7 +14,7 @@ after(() => scratch.teardown());
 
 const NOW = Date.UTC(2027, 0, 1, 12);
 
-function setup() {
+function setup(held?: ScheduledRunDeps['held']) {
   const store = new Store(':memory:');
   const cara = store.createUser({ name: 'Cara', login: 'cara' });
   const josh = store.createUser({ name: 'Josh', login: 'josh' });
@@ -33,7 +33,7 @@ function setup() {
       return { id: t.id, number: t.number! };
     },
     runner: fake<ScheduledRunDeps['runner']>({
-      emit: fake<Runner['emit']>(() => {}),
+      emit: (id, kind, data) => store.addEvent(id, kind, data),
       send: fake<Runner['send']>((id: number, _from: string, text: string) => {
         sends.push({ id, text });
         store.updateTicket(id, { status: 'running' });
@@ -46,6 +46,7 @@ function setup() {
     broadcast: () => {},
     by: 'Citadel',
     dataDir: '/data',
+    held,
   };
   const runs = new ScheduledRuns(d);
   const schedule = (extra: object = {}) => store.schedules.create({ project_id: project.id, name: 'Clip triage', cron: '0 3 * * *', brief: 'Look at the flags.', type: 'chore', created_by: 'Cara', ...extra } as Parameters<typeof store.schedules.create>[0], NOW);
@@ -72,8 +73,12 @@ test("Run now starts a run on the presser's login, says who in the history, and 
 
   // Its usual slot still comes, and that run is its maker's again.
   w.store.updateTicket(t.id, { status: 'idle' });
-  w.store.db.prepare('UPDATE schedules SET min_minions = NULL WHERE id = ?').run(s.id);
+  // The activity gate counts from any run, a pressed one too: with nothing new since, the slot has nothing to look at.
   await w.runs.runDue(s.next_run_at!);
+  assert.equal(w.sends.length, 1);
+  assert.match(w.store.schedules.get(s.id)!.last_skip!, /needs 50/);
+  w.store.db.prepare('UPDATE schedules SET min_minions = NULL WHERE id = ?').run(s.id);
+  await w.runs.runDue(w.store.schedules.get(s.id)!.next_run_at!);
   assert.equal(w.sends.length, 2);
   assert.equal(w.store.getTicket(w.sends[1].id)!.person_id, w.store.findUser('name', 'Cara')!.id);
   assert.equal(w.store.schedules.runs(s.id)[0].started_by, null);
@@ -116,9 +121,25 @@ test('a refused or failed press leaves the schedule as it was', async () => {
   await assert.rejects(w.runs.runNow(s.id, w.josh, NOW), /no worktree/, 'and it can be pressed again');
   const tidy = w.schedule({ name: 'Memory curator', template: 'memory-curator' });
   await assert.rejects(w.runs.runNow(tidy.id, w.josh, NOW), /no memory notes/);
+  const gone = w.schedule({ name: 'Old audit', template: 'not-in-the-kit' });
+  await assert.rejects(w.runs.runNow(gone.id, w.josh, NOW), { status: 409, message: /is gone from the kit/ });
   pauseScheme(w.store, fake<Runner>({ emit: fake<Runner['emit']>(() => {}), broadcastTicket: () => {} }), w.project.id, 'Cara', NOW);
   await assert.rejects(w.runs.runNow(s.id, w.josh, NOW), /scheme is paused/);
   assert.equal(w.sends.length, 0);
+});
+
+test('on a starved box a press starts at once while a slot waits; its minion is still known as a run once the schedule is gone', async () => {
+  let waits = 0;
+  const w = setup({ start: async () => ++waits < 0 });
+  const s = w.schedule();
+  await w.runs.runNow(s.id, w.josh, NOW);
+  assert.deepEqual([w.sends.length, waits], [1, 0]);
+  const run = w.sends[0].id;
+  w.store.updateTicket(run, { status: 'idle' });
+  await w.runs.runDue(s.next_run_at!);
+  assert.deepEqual([w.sends.length, waits], [1, 1]);
+  w.store.schedules.remove(s.id);
+  assert.equal(w.store.schedules.isRun(run), true);
 });
 
 test('over HTTP: the run is in the history with who started it, and a second press is told why not', async () => {

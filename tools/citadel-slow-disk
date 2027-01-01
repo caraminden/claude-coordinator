@@ -1,0 +1,212 @@
+#!/usr/bin/env bash
+# citadel-slow-disk (#3236): a slow disk for one command and its children, to bring back freezes and flaky tests.
+# One file, C source and all, so the copy on a turn's PATH runs in any scheme's repo. From #3075, #3089, #3123 and #3131.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+usage: citadel-slow-disk [--read MS] [--sync MS] [--rename MS] [--warm S] [--log FILE] [--switch FILE] DIR -- command...
+Runs command (and what it starts) with calls on files under DIR made slow. Nothing else on the box is touched.
+  --read MS      each read (read, pread, readv, preadv) takes MS longer
+  --sync MS      each fsync and fdatasync takes MS longer
+  --rename MS    each rename into or out of DIR takes MS longer
+  --warm S       only a cold read is slow: a 4 KB page read in the last S seconds is free (default 0: every read)
+  --log FILE     one line per delayed call: epoch ms, pid, thread ("main" when it is the main one), call, ms taken, path
+  --switch FILE  delay only while FILE exists: let a server boot at full speed, then `touch FILE`
+At least one of --read, --sync and --rename. Delay one kind at a time, and compare with the delay off.
+Not slowed: statically linked programs (they ignore this kind of library), setuid programs, mmap reads,
+stdio's own reads (C fread and fgets; so much of a C tool's input), io_uring, open and stat.
+EOF
+}
+die() { echo "citadel-slow-disk: $1" >&2; exit 2; }
+
+read_ms=0 sync_ms=0 rename_ms=0 warm_s=0 log= switch=
+while [ $# -gt 0 ]; do
+  case $1 in
+    -h|--help) usage; exit 0 ;;
+    --read|--sync|--rename|--warm)
+      [[ ${2-} =~ ^[0-9]+$ ]] || die "$1 takes a whole number"
+      case $1 in --read) read_ms=$2 ;; --sync) sync_ms=$2 ;; --rename) rename_ms=$2 ;; --warm) warm_s=$2 ;; esac
+      shift 2 ;;
+    --log) [ -n "${2-}" ] || die "--log takes a file"; log=$(realpath -m -- "$2"); shift 2 ;;
+    --switch) [ -n "${2-}" ] || die "--switch takes a file"; switch=$(realpath -m -- "$2"); shift 2 ;;
+    -*) die "unknown option $1 (--help)" ;;
+    *) break ;;
+  esac
+done
+[ $# -ge 3 ] && [ "$2" = -- ] || die "want DIR -- command... (--help)"
+[ -d "$1" ] || die "$1 is not a folder"
+dir=$(realpath -- "$1"); shift 2
+[ $((10#$read_ms + 10#$sync_ms + 10#$rename_ms)) -gt 0 ] || die "nothing to slow: give --read, --sync or --rename"
+
+source_c() {
+  cat <<'EOF'
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <errno.h>
+#include <limits.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/uio.h>
+#include <time.h>
+#include <unistd.h>
+
+#define SLOTS (1u << 20)
+static _Atomic unsigned warm[SLOTS]; /* second a page was last read, by hash of (path, page) */
+
+static long num(const char *name) { const char *v = getenv(name); return v ? atol(v) : 0; }
+static long long ms_now(clockid_t c) { struct timespec t; clock_gettime(c, &t); return t.tv_sec * 1000LL + t.tv_nsec / 1000000; }
+
+static int under(const char *p) {
+  const char *dir = getenv("SLOW_DISK_DIR");
+  if (!dir) return 0;
+  size_t n = strlen(dir);
+  if (n == 1) return p[0] == '/';
+  return !strncmp(p, dir, n) && (p[n] == '/' || !p[n]);
+}
+static int on(void) { const char *s = getenv("SLOW_DISK_SWITCH"); return !s || !*s || access(s, F_OK) == 0; }
+
+static int fd_path(int fd, char *out) {
+  char link[64];
+  snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+  ssize_t n = readlink(link, out, PATH_MAX - 1);
+  if (n <= 0) return 0;
+  out[n] = 0;
+  return 1;
+}
+
+/* A rename's end as an absolute path with its folder resolved; the last name need not exist yet. */
+static int full_path(int dirfd, const char *p, char *out) {
+  char joined[PATH_MAX * 2], base[PATH_MAX], real[PATH_MAX];
+  if (!p || !*p) return 0;
+  if (*p == '/') snprintf(joined, sizeof joined, "%s", p);
+  else {
+    if (dirfd == AT_FDCWD) { if (!getcwd(base, sizeof base)) return 0; }
+    else if (!fd_path(dirfd, base)) return 0;
+    snprintf(joined, sizeof joined, "%s/%s", base, p);
+  }
+  size_t len = strlen(joined);
+  while (len > 1 && joined[len - 1] == '/') joined[--len] = 0;
+  char *slash = strrchr(joined, '/');
+  *slash = 0;
+  if (!realpath(*joined ? joined : "/", real)) return 0;
+  return snprintf(out, PATH_MAX, "%s/%s", strcmp(real, "/") ? real : "", slash + 1) < PATH_MAX;
+}
+
+static void delay(const char *call, long ms, const char *path) {
+  long long start = ms_now(CLOCK_MONOTONIC);
+  struct timespec t = {ms / 1000, (ms % 1000) * 1000000};
+  while (nanosleep(&t, &t) && errno == EINTR) {}
+  const char *log = getenv("SLOW_DISK_LOG");
+  if (!log || !*log) return;
+  char line[PATH_MAX + 128];
+  long tid = syscall(SYS_gettid);
+  int n = snprintf(line, sizeof line, "%lld pid=%d tid=%ld%s %s took=%lld %s\n", ms_now(CLOCK_REALTIME), (int)getpid(), tid,
+                   tid == getpid() ? " main" : "", call, ms_now(CLOCK_MONOTONIC) - start, path);
+  int fd = open(log, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+  if (fd < 0) return;
+  if (write(fd, line, n < (int)sizeof line ? n : (int)sizeof line - 1) < 0) {}
+  close(fd);
+}
+
+/* Whether any page of this read is cold; marks them all read. */
+static int cold(const char *path, off_t off, size_t len, long warm_s) {
+  if (!warm_s || off < 0) return 1;
+  unsigned long long h = 1469598103934665603ull;
+  for (const char *c = path; *c; c++) h = (h ^ (unsigned char)*c) * 1099511628211ull;
+  unsigned now = (unsigned)(ms_now(CLOCK_MONOTONIC) / 1000) + 1;
+  int any = 0;
+  for (unsigned long long p = off / 4096; p <= (off + (len ? len - 1 : 0)) / 4096; p++) {
+    unsigned long long k = (h ^ (p * 0xC2B2AE3D27D4EB4Full)) * 0x9E3779B97F4A7C15ull;
+    unsigned was = atomic_exchange(&warm[(k >> 32) & (SLOTS - 1)], now);
+    if (!was || now - was > (unsigned)warm_s) any = 1;
+  }
+  return any;
+}
+
+static void on_read(const char *call, int fd, off_t off, size_t len) {
+  int saved = errno;
+  long ms = num("SLOW_DISK_READ");
+  char path[PATH_MAX];
+  struct stat st;
+  if (ms && fd_path(fd, path) && under(path) && on() && !fstat(fd, &st) && S_ISREG(st.st_mode)) {
+    if (off == -1) off = lseek(fd, 0, SEEK_CUR);
+    if (cold(path, off, len, num("SLOW_DISK_WARM"))) delay(call, ms, path);
+  }
+  errno = saved;
+}
+static void on_sync(const char *call, int fd) {
+  int saved = errno;
+  long ms = num("SLOW_DISK_SYNC");
+  char path[PATH_MAX];
+  if (ms && fd_path(fd, path) && under(path) && on()) delay(call, ms, path);
+  errno = saved;
+}
+static void on_rename(const char *call, int afd, const char *a, int bfd, const char *b) {
+  int saved = errno;
+  long ms = num("SLOW_DISK_RENAME");
+  char from[PATH_MAX], to[PATH_MAX];
+  if (ms) {
+    int in_from = full_path(afd, a, from) && under(from), in_to = full_path(bfd, b, to) && under(to);
+    if ((in_from || in_to) && on()) delay(call, ms, in_to ? to : from);
+  }
+  errno = saved;
+}
+
+static size_t total(const struct iovec *v, int n) { size_t t = 0; for (int i = 0; i < n; i++) t += v[i].iov_len; return t; }
+
+#define REAL(ret, name, ...) static ret (*real)(__VA_ARGS__); if (!real) real = (ret (*)(__VA_ARGS__))dlsym(RTLD_NEXT, #name)
+#define READ(name, params, types, args, off, len) \
+  ssize_t name params { REAL(ssize_t, name, types); on_read(#name, fd, off, len); return real args; }
+#define T(...) __VA_ARGS__
+READ(read, (int fd, void *b, size_t n), T(int, void *, size_t), (fd, b, n), -1, n)
+READ(__read_chk, (int fd, void *b, size_t n, size_t s), T(int, void *, size_t, size_t), (fd, b, n, s), -1, n)
+READ(pread, (int fd, void *b, size_t n, off_t o), T(int, void *, size_t, off_t), (fd, b, n, o), o, n)
+READ(pread64, (int fd, void *b, size_t n, off64_t o), T(int, void *, size_t, off64_t), (fd, b, n, o), o, n)
+READ(__pread_chk, (int fd, void *b, size_t n, off_t o, size_t s), T(int, void *, size_t, off_t, size_t), (fd, b, n, o, s), o, n)
+READ(__pread64_chk, (int fd, void *b, size_t n, off64_t o, size_t s), T(int, void *, size_t, off64_t, size_t), (fd, b, n, o, s), o, n)
+READ(readv, (int fd, const struct iovec *v, int c), T(int, const struct iovec *, int), (fd, v, c), -1, total(v, c))
+READ(preadv, (int fd, const struct iovec *v, int c, off_t o), T(int, const struct iovec *, int, off_t), (fd, v, c, o), o, total(v, c))
+READ(preadv64, (int fd, const struct iovec *v, int c, off64_t o), T(int, const struct iovec *, int, off64_t), (fd, v, c, o), o, total(v, c))
+READ(preadv2, (int fd, const struct iovec *v, int c, off_t o, int f), T(int, const struct iovec *, int, off_t, int), (fd, v, c, o, f), o, total(v, c))
+READ(preadv64v2, (int fd, const struct iovec *v, int c, off64_t o, int f), T(int, const struct iovec *, int, off64_t, int), (fd, v, c, o, f), o, total(v, c))
+
+int fsync(int fd) { REAL(int, fsync, int); on_sync("fsync", fd); return real(fd); }
+int fdatasync(int fd) { REAL(int, fdatasync, int); on_sync("fdatasync", fd); return real(fd); }
+int rename(const char *a, const char *b) {
+  REAL(int, rename, const char *, const char *);
+  on_rename("rename", AT_FDCWD, a, AT_FDCWD, b);
+  return real(a, b);
+}
+int renameat(int x, const char *a, int y, const char *b) {
+  REAL(int, renameat, int, const char *, int, const char *);
+  on_rename("renameat", x, a, y, b);
+  return real(x, a, y, b);
+}
+int renameat2(int x, const char *a, int y, const char *b, unsigned f) {
+  REAL(int, renameat2, int, const char *, int, const char *, unsigned);
+  on_rename("renameat2", x, a, y, b);
+  return real(x, a, y, b, f);
+}
+EOF
+}
+
+# Built once per version of the source, into this turn's temp folder.
+out=${TMPDIR:-/tmp}/citadel-slow-disk
+mkdir -p "$out"
+lib=$out/$(source_c | sha256sum | cut -c1-16).so
+if [ ! -f "$lib" ]; then
+  part=$(mktemp "$out/build.XXXXXX")
+  source_c | cc -x c -shared -fPIC -O2 -o "$part" - -ldl || { rm -f "$part"; die "cc could not build the library"; }
+  mv "$part" "$lib"
+fi
+
+export SLOW_DISK_DIR=$dir SLOW_DISK_READ=$read_ms SLOW_DISK_SYNC=$sync_ms SLOW_DISK_RENAME=$rename_ms SLOW_DISK_WARM=$warm_s SLOW_DISK_LOG=$log SLOW_DISK_SWITCH=$switch
+# Added to what a turn already loads (the kill guard), never instead of it. Node's io_uring would go round it.
+export LD_PRELOAD="$lib${LD_PRELOAD:+:$LD_PRELOAD}" UV_USE_IO_URING=0
+exec "$@"

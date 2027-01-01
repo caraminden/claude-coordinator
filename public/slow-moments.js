@@ -297,8 +297,9 @@
         .map((m) => {
           const total = m.end - m.start,
             tabMs = Math.min(total, tabTime(m.start, m.end)),
-            refused = m.refused.length ? Math.min(total - tabMs, refusedTime(m.refused)) : null,
-            server = m.server == null ? null : Math.min(m.server, total - tabMs - (refused ?? 0));
+            server = m.server == null ? null : Math.min(m.server, total - tabMs),
+            // After the server's: in a page opening, a read refused beside one the server was slow on didn't hold it up.
+            refused = m.refused.length ? Math.min(total - tabMs - (server ?? 0), refusedTime(m.refused)) : null;
           return { kind: m.kind, what: m.what, page: m.page, at: Math.round(performance.timeOrigin + m.start), tab: tab, total, server, refused, held: heldBy(m.start, m.end, tabMs), tab_ms: tabMs, network: Math.max(0, total - tabMs - (refused ?? 0) - (server ?? 0)) };
         });
       if (rows.length) localStorage.setItem(KEY, JSON.stringify([...kept(), ...rows].slice(-KEEP)));
@@ -381,7 +382,8 @@
       try {
         const end = performance.now(),
           what = `${method || 'GET'} ${String(path).split('?')[0].slice(0, 140)}`,
-          server = serverMs(res?.headers.get('server-timing'));
+          // Given up on while still refused: that last refusal's own time is in the busy time already.
+          server = askedAgain != null && res?.status === 503 ? null : serverMs(res?.headers.get('server-timing'));
         requests.push([start, end, server, what, askedAgain]);
         trim(requests, end);
         noteMoment('request', what, start, end, server, askedAgain);

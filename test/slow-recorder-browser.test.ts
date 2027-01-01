@@ -183,6 +183,29 @@ test('a page opening counts only the stretches a read was refused, one at the sa
   assert.ok(m.refused! + m.tab_ms >= 499 && m.refused! <= 501, JSON.stringify(m));
 });
 
+test('a page opening held by a read the server was slow on says so, though another was refused for part of it', { skip }, async () => {
+  const page = await open();
+  await page.eval(`(async () => {
+    document.body.classList.add('navigating');
+    await new Promise((r) => setTimeout(r, 2000)); // timing-ok: the opening is this long, not a guess at when something is done
+    const now = performance.now();
+    citadelSlow.request('GET', '/api/slow', now - 2000, new Response('{}', { headers: { 'server-timing': 'app;dur=1900' } }));
+    citadelSlow.request('GET', '/api/a', now - 2000, null, now - 800);
+    document.body.classList.remove('navigating');
+  })()`);
+  const m = await until('the opening was reported', () => rows('open')[0]);
+  assert.ok(m.server! + m.tab_ms >= 1900, JSON.stringify(m));
+  assert.ok(m.refused! <= m.total - 1900, JSON.stringify(m));
+});
+
+test('a read given up on while still refused is all busy time, its last refusal no server time of its own', { skip }, async () => {
+  const page = await open();
+  await page.eval(`(() => { const now = performance.now(); citadelSlow.request('GET', '/api/x', now - ${SLOW + 200}, new Response('{}', { status: 503, headers: { 'server-timing': 'app;dur=400' } }), now); })()`);
+  const m = await until('the request was reported', () => rows('request')[0]);
+  assert.equal(m.server, null);
+  assert.ok(m.refused! + m.tab_ms >= SLOW + 199, JSON.stringify(m));
+});
+
 test('a read never refused has no busy time', { skip }, async () => {
   const page = await open();
   await page.eval(SLOW_FETCH);

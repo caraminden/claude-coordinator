@@ -702,6 +702,8 @@ const slowCause = (m) =>
 /** A request's path, free to wrap after each slash but the leading one, rather than mid-word. */
 /** @param {string} text */
 const pathText = (text) => text.split(/(?<=\w\/)/).flatMap((part, i) => (i ? [h('wbr'), part] : [part]));
+/** A number and its "s" kept on one line. @param {string} text */
+const whole = (text) => text.replace(/(\d) s\b/g, '$1\u00a0s');
 /** Slow moments (#1752): every load, click or freeze over 2 s on people's pages in the last day, and where its time went. */
 /** @param {StatusCitadel['slow']} slow */
 function slowTile(slow) {
@@ -711,13 +713,13 @@ function slowTile(slow) {
     return hueRow(
       { hue, lead: s1(m.total_ms) },
       h('div', {}, ...pathText(slowDoing(m))),
-      h('div', { class: 'st-slow-split' }, toneChip(tone, cause), ' ', slowSplit(m)),
-      ...slowHeld(m).map((part) => h('div', { class: 'st-slow-held' }, ...pathText(part.replace(/(\d) s\b/g, '$1\u00a0s')))),
+      h('div', { class: 'st-slow-split' }, toneChip(tone, cause), ' ', whole(slowSplit(m))),
+      ...slowHeld(m).map((part) => h('div', { class: 'st-slow-held' }, ...pathText(whole(part)))),
       h('div', { class: 'muted' }, `${pacificClock(m.at)} · ${m.person} · ${m.device}`),
     );
   };
   const about =
-    'Pages note any wait over 2 s and whether the server, the network or the tab took it. Too busy to answer: the server said to try again, and the page asked until it got through. Busy outside our scripts: the browser restyling the page, or an extension. Unexplained: most likely the computer or the browser itself';
+    'Pages note any wait over 2 s and whether the server, the network or the tab took it. Server busy: the server said to try again, and the page asked until it got through. Busy outside our scripts: the browser restyling the page, or an extension. Unexplained: most likely the computer or the browser itself';
   // What held the tab goes with the three longest only: the chart sent with Investigate is cut at 2,000 characters.
   const longest = [...slow.rows.slice(0, 10)].sort((a, b) => b.total_ms - a.total_ms).slice(0, 3);
   return tile(

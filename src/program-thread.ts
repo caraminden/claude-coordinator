@@ -1,8 +1,9 @@
-// The one thread the server starts programs on (#3241). Node starts a program with vfork: the kernel holds the thread
-// that asked until the new program is loaded, and on a busy box that load waited 0.7 to 2.5 s for disk and memory with
-// the event loop held all the while ("D kernel_clone" in src/loop-lag.ts's lines). Only the asking thread is held, so
-// here that is a worker. In any process or thread that didn't call startProgramThread (tools, tests, a reader thread,
-// whose guards must go on refusing) execFile is Node's own.
+// Where the server runs execFile (#3241): a thread of its own, and one more for the watchdog's ping. Node starts a
+// program with vfork: the kernel holds the thread that asked until the new program is loaded, and on a busy box that
+// load waited 0.7 to 2.5 s for disk and memory with the event loop held all the while ("D kernel_clone" in src/loop-
+// lag.ts's lines). Only the asking thread is held, so here that is a worker. In any process or thread that didn't call
+// startProgramThread (tools, tests, a reader thread, whose guards must go on refusing) execFile is Node's own. Programs
+// read or written as they go (turns, sign-ins) still start on the event loop with Node's spawn.
 import childProcess, { type ExecFileException } from 'node:child_process';
 import { promisify } from 'node:util';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
@@ -17,6 +18,8 @@ export interface RunOptions {
   encoding?: 'utf8';
   /** Written to the program's stdin, which then ends. */
   input?: string;
+  /** 'ping' has a thread to itself: systemd's watchdog ping (src/sd-watchdog.ts), which must not wait behind other starts. */
+  lane?: 'ping';
 }
 type Done = (err: ExecFileException | null, stdout: string, stderr: string) => void;
 type Ask = { id: number; file: string; args: readonly string[]; opts: RunOptions };
@@ -25,24 +28,26 @@ type Answer = { id: number; error: { message: string; fields: Partial<ExecFileEx
 type Thread = { worker: Worker; waiting: Map<number, Done> };
 
 let on = false;
-let thread: Thread | null = null;
+const threads = new Map<RunOptions['lane'], Thread>();
 let nextId = 1;
 
 /** From here on this process's main thread starts its programs on the program thread. */
 export function startProgramThread() {
   if (!isMainThread) return;
   on = true;
-  thread ??= start();
+  for (const lane of [undefined, 'ping'] as const) threadFor(lane);
 }
 /** Back to starting them here, for a test's end. */
 export async function stopProgramThread() {
   on = false;
-  await thread?.worker.terminate();
+  await Promise.all([...threads.values()].map((t) => t.worker.terminate()));
 }
 
 const failure = (message: string, fields: Partial<ExecFileException> = {}): ExecFileException => Object.assign(new Error(message), { cmd: '', ...fields });
 
-function start(): Thread {
+function threadFor(lane: RunOptions['lane']): Thread {
+  const up = threads.get(lane);
+  if (up) return up;
   // It prints nothing. Its stdout piped into ours, the default, reads as a report still going out to tools/citadel-node.cjs.
   const worker = new Worker(new URL(import.meta.url), { workerData: { programs: true }, stdout: true });
   const t: Thread = { worker, waiting: new Map() };
@@ -55,15 +60,16 @@ function start(): Thread {
   worker.on('error', (err) => console.error('Program thread failed:', err));
   // What it was running fails, and the next ask starts another.
   worker.once('exit', (code) => {
-    if (thread === t) thread = null;
+    if (threads.get(lane) === t) threads.delete(lane);
     for (const done of t.waiting.values()) done(failure(`the program thread stopped (exit code ${code})`), '', '');
   });
   worker.unref();
+  threads.set(lane, t);
   return t;
 }
 
 /** Node's execFile on this thread, with `input`. */
-function begin(file: string, args: readonly string[], { input, ...opts }: RunOptions, done: Done) {
+function begin(file: string, args: readonly string[], { input, lane: _, ...opts }: RunOptions, done: Done) {
   const child = childProcess.execFile(file, args, opts, done);
   if (input === undefined) return;
   child.stdin?.on('error', () => {}); // it died first: its exit says why
@@ -75,10 +81,11 @@ function execFileHere(file: string, args: readonly string[], done: Done): void;
 function execFileHere(file: string, args: readonly string[], a: RunOptions | Done, b?: Done): void {
   const [opts, done] = typeof a === 'function' ? [{}, a] : [a, b!];
   if (!on || !isMainThread) return begin(file, args, opts, done);
-  const t = (thread ??= start());
+  const { lane, ...rest } = opts;
+  const t = threadFor(lane);
   const id = nextId++;
   // The thread's own process.env is a copy from when it started, so a program gets this thread's as it is now.
-  t.worker.postMessage({ id, file, args, opts: { ...opts, env: { ...(opts.env ?? process.env) } } } satisfies Ask);
+  t.worker.postMessage({ id, file, args, opts: { ...rest, env: { ...(opts.env ?? process.env) } } } satisfies Ask);
   t.waiting.set(id, done);
   t.worker.ref();
 }

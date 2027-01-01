@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, copyFileSync, globSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -21,19 +21,25 @@ after(async () => {
 // Holds a write lease on a program: the kernel makes anyone starting it wait until the lease is let go, here 1 s later.
 const LEASE = `
 import fcntl, os, signal, sys, time
-fd = os.open(sys.argv[1], os.O_RDWR)
+fd = os.open(sys.argv[1], os.O_RDONLY)
 signal.signal(signal.SIGIO, lambda *a: (time.sleep(1), os._exit(0)))
 fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_WRLCK)
 print("held", flush=True)
 signal.pause()
 `;
 
-test('a program that takes a second to load leaves the event loop answering', async () => {
+/** A program whose next start waits a second. */
+async function slowProgram(): Promise<string> {
   const bin = join(dir, 'slow');
   copyFileSync('/bin/true', bin);
   chmodSync(bin, 0o755);
   const lease = spawn('python3', ['-c', LEASE, bin], { stdio: ['ignore', 'pipe', 'inherit'] });
   await once(lease.stdout, 'data');
+  return bin;
+}
+
+test('a program that takes a second to load leaves the event loop answering', async () => {
+  const bin = await slowProgram();
   let ticks = 0;
   const timer = setInterval(() => ticks++, 20);
   const began = performance.now();
@@ -43,6 +49,14 @@ test('a program that takes a second to load leaves the event loop answering', as
   assert.deepEqual(r, { code: 0, out: '', err: '', fail: '' });
   assert.ok(took > 900, `the lease held the start (${took} ms)`);
   assert.ok(ticks >= 10, `the event loop ran while the program loaded (${ticks} ticks in ${took} ms)`);
+});
+
+test("the watchdog's ping doesn't wait behind a program slow to load", async () => {
+  const ended: string[] = [];
+  const slow = run(await slowProgram(), []).then(() => ended.push('slow program'));
+  await run('true', [], { lane: 'ping' }).then(() => ended.push('ping'));
+  await slow;
+  assert.deepEqual(ended, ['ping', 'slow program']);
 });
 
 test('errors carry what callers read: the exit code, the output, a timeout, a program that is not there', async () => {
@@ -69,35 +83,4 @@ test('a program thread that stops fails what it was running, and the next progra
   await failed;
   startProgramThread();
   assert.equal((await run('echo', ['again'])).stdout, 'again\n');
-});
-
-test('the server turns it on before its first watchdog ping', () => {
-  const server = readFileSync(join(import.meta.dirname, '..', 'server.ts'), 'utf8');
-  const at = server.indexOf('\nstartProgramThread();');
-  assert.ok(at > 0 && at < server.indexOf('startWatchdog();'));
-});
-
-// Modules the server runs that keep Node's own execFile, and why.
-const KEPT: Record<string, string> = {
-  'src/app-copy.ts': 'waits for its child to be gone',
-  'src/brief-names.ts': 'writes to its child',
-  'src/code-counts.ts': 'writes to its child',
-  'src/gh-helper.ts': 'its own process',
-  'src/handover.ts': 'the last thing an old server does',
-  'src/host-check.ts': 'writes to its child',
-  'src/land.ts': 'a pipeline file, run once a ship',
-  'src/mcp-scheme.ts': "a turn's process",
-  'src/program-thread.ts': 'the thread itself',
-  'src/realtime.ts': 'run at a start and a setting change',
-  'src/review-describe.ts': 'writes to its child',
-  'src/watchdog.ts': 'its own process',
-  'src/work-flow.ts': 'writes to its child',
-};
-test("server code takes execFile from src/program-thread.ts, not Node's, which holds the event loop", () => {
-  const root = join(import.meta.dirname, '..');
-  const own = ['server.ts', ...globSync('src/**/*.ts', { cwd: root })].filter((f) => /^import [^;]*\bexecFile\b[^;]*'node:child_process'/m.test(readFileSync(join(root, f), 'utf8')));
-  assert.deepEqual(
-    own.filter((f) => !KEPT[f]),
-    [],
-  );
 });

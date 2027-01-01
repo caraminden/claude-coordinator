@@ -19,7 +19,7 @@ export function pingEvery(env: Env, pid: number): number | null {
 }
 
 function systemdNotify(socket: string, done: (err: Error | null) => void) {
-  execFile('systemd-notify', ['WATCHDOG=1'], { env: { ...process.env, NOTIFY_SOCKET: socket }, timeout: 10_000 }, (err) => done(err));
+  execFile('systemd-notify', ['WATCHDOG=1'], { env: { ...process.env, NOTIFY_SOCKET: socket }, timeout: 10_000, lane: 'ping' }, (err) => done(err));
 }
 
 /**

@@ -12,6 +12,8 @@ interface Family {
   copy: RegExp;
   /** The only files it is about; every file when left out. */
   only?: string[];
+  /** Files it isn't about: run as their own programs, not by the server. */
+  skip?: RegExp;
   /** Copies the pattern must find (the old code's shapes), so a pattern that stops matching goes red. */
   planted: string[];
   /** Files that keep copies: how many, and why. */
@@ -70,6 +72,28 @@ const FAMILIES: Record<string, Family> = {
     planted: ["const HOST = process.env.HOST ?? '127.0.0.1';", "process.env['HOST']", 'const { HOST } = process.env;'],
     kept: {},
   },
+  'program start': {
+    use: "execFile from src/program-thread.ts: Node's own holds the event loop until the program is loaded (#3241)",
+    copy: /^import [^;]*\bexecFile\b[^;]*'node:child_process'/gm,
+    skip: /^tools\//,
+    planted: ["import { execFile } from 'node:child_process';", "import { type ChildProcess, execFile, spawn } from 'node:child_process';"],
+    kept: {
+      'src/app-copy.ts': { copies: 1, why: 'waits for its child to be gone' },
+      'src/brief-names.ts': { copies: 1, why: 'writes to its child' },
+      'src/cloud-turn.mjs': { copies: 1, why: 'its own process' },
+      'src/code-counts.ts': { copies: 1, why: 'writes to its child' },
+      'src/gh-helper.ts': { copies: 1, why: 'its own process' },
+      'src/handover.ts': { copies: 1, why: 'the last thing an old server does' },
+      'src/host-check.ts': { copies: 1, why: 'writes to its child' },
+      'src/land.ts': { copies: 1, why: 'a pipeline file, run once a ship' },
+      'src/mcp-scheme.ts': { copies: 1, why: "a turn's process" },
+      'src/needs-probe.mjs': { copies: 1, why: 'its own process' },
+      'src/realtime.ts': { copies: 1, why: 'run at a start and a setting change' },
+      'src/review-describe.ts': { copies: 1, why: 'writes to its child' },
+      'src/watchdog.ts': { copies: 1, why: 'its own process' },
+      'src/work-flow.ts': { copies: 1, why: 'writes to its child' },
+    },
+  },
 };
 
 const root = join(import.meta.dirname, '..');
@@ -82,7 +106,7 @@ const linesOf = (text: string, copy: RegExp) => [...text.matchAll(copy)].map((m)
 for (const [name, family] of Object.entries(FAMILIES)) {
   test(`${name}: no copy outside its home`, () => {
     const extra: string[] = [];
-    for (const f of family.only ?? files) {
+    for (const f of (family.only ?? files).filter((x) => !family.skip?.test(x))) {
       const lines = linesOf(readFileSync(join(root, f), 'utf8'), family.copy);
       const kept = family.kept[f]?.copies ?? 0;
       if (lines.length > kept) extra.push(`${f}:${lines.join(',')}${kept ? ` (${kept} kept: ${family.kept[f].why})` : ''}`);
@@ -95,3 +119,9 @@ for (const [name, family] of Object.entries(FAMILIES)) {
     for (const p of family.planted) assert.equal(linesOf(p, family.copy).length, 1, p);
   });
 }
+
+test('the server starts programs on their own thread from before its first watchdog ping', () => {
+  const server = readFileSync(join(root, 'server.ts'), 'utf8');
+  const at = server.indexOf('\nstartProgramThread();');
+  assert.ok(at > 0 && at < server.indexOf('startWatchdog();'));
+});

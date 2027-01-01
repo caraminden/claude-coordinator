@@ -18,9 +18,10 @@ build-tools 36. KSP, if the project uses it, 2.3.6 or newer.
 3. Drop the `org.jetbrains.kotlin.android` plugin: Kotlin is built in. Keep `kotlin.compose` or
    `ksp` where used. With no other Kotlin plugin declared, AGP then picks the Kotlin Gradle
    plugin version itself: 2.2.10 on AGP 9.0 to 9.5, 2.5.0 from 9.6. To pin one (2.2.10 or
-   higher), add `classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:<version>")` to the
-   `buildscript` dependencies of the top-level build file. A declared Kotlin plugin such as
-   `kotlin.compose`, at 2.2.10 or higher, sets the version to its own instead.
+   higher) with no Kotlin plugin declared, add
+   `classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:<version>")` to the `buildscript`
+   dependencies of the top-level build file. With one declared, such as `kotlin.compose`, set
+   the version there (2.2.10 or higher) and skip the `classpath` line.
 4. Move to the new DSL. `BaseExtension` becomes `CommonExtension`; code that reached into the old
    extension types needs rewriting.
 5. Set these in `gradle.properties` only while migrating, and delete them when it builds:

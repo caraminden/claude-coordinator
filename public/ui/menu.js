@@ -278,11 +278,24 @@ export function openMenu(spec, x, y) {
   };
   // A scroll that moves what the menu is about (or the page) closes it; a redraw's scroll elsewhere (a list
   // rebuilt by a live update) doesn't, or menus would vanish in a busy scheme. A wheel always does.
+  // What was clicked and all it sits in, each with where it was: a live update may redraw the clicked one away.
+  /** @type {Map<Element, DOMRect>} */
+  const around = new Map();
+  for (let n = /** @type {Element | null} */ (returnTo); n; n = n.parentElement) around.set(n, n.getBoundingClientRect());
+  /** The page scrolled: did it take the thing along? A side panel stays put while the page follows a reply (#3242). */
+  const moved = () => {
+    for (const [n, was] of around) {
+      if (!n.isConnected) continue;
+      const now = n.getBoundingClientRect();
+      return Math.abs(now.top - was.top) > 2 || Math.abs(now.left - was.left) > 2;
+    }
+    return true;
+  };
   /** @param {Event} e */
   const onScroll = (e) => {
     const s = e.target;
     if (s instanceof Node && menu.contains(s)) return;
-    if (!(s instanceof Element) || s === document.documentElement || !returnTo?.isConnected || s.contains(returnTo)) close(false);
+    if (s instanceof Element && s !== document.documentElement ? !around.size || around.has(s) : moved()) close(false);
   };
   /** @param {Event} e */
   const onWheel = (e) => {

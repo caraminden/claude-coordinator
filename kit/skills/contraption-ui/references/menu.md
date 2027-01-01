@@ -69,7 +69,7 @@ Use `tone` (ok, warn, danger, info, violet, neutral) or `hue` (any CSS colour) f
 What it does for you: opens at the cursor in the top layer (`popover="manual"`), flipped to the cursor's
 other side at the right and bottom edges and kept 8 px inside the window (a taller menu scrolls). Focus
 moves to the first item; arrows, Home and End move, Enter or a click picks, Escape or Tab closes and puts
-focus back where it was. A press elsewhere, a scroll, a resize, a hash change or the window losing focus
+focus back where it was. A press elsewhere, a scroll that moves what was clicked, a resize, a hash change or the window losing focus
 closes it; one menu is open at a time. `mountMenus` leaves text boxes (inputs, textareas, selects,
 contenteditable) and Shift+right-click to the browser, so spelling and Paste still work, and swallows the
 `contextmenu` event that follows a Shift+F10 it already handled.

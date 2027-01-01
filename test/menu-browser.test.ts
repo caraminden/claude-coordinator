@@ -136,6 +136,23 @@ test("a scroll of what it is about closes it; a redraw's scroll elsewhere doesn'
   await waitFor(page, 'the menu to close', `!${menuOpen}`);
 });
 
+test("the page following a reply leaves a side panel's menu open, and closes one on the chat it moves", { skip }, async () => {
+  const page = await open('Menu scroll');
+  // Room to scroll, as a long chat has; the real page scroll, and a frame for its event.
+  await page.eval('{ const d = document.createElement("div"); d.style.height = "3000px"; document.querySelector("#log").append(d); scrollTo(0, 0); }');
+  const scrolled = (by: number) => page.eval<boolean>(`(async () => { const was = scrollY; scrollBy(0, ${by}); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); if (scrollY === was) throw new Error('the page did not scroll'); return ${menuOpen}; })()`);
+  await rightClick(page, '#schemes-shelf .scheme-row');
+  await waitFor(page, 'the menu', menuOpen);
+  assert.equal(await scrolled(200), true, "the row didn't move");
+  await page.eval('{ const r = document.querySelector("#schemes-shelf .scheme-row"); r.replaceWith(r.cloneNode(true)); }');
+  assert.equal(await scrolled(200), true, 'nor did its panel, once a live update redrew the row');
+  await page.eval('document.querySelector(".cui-menu").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); scrollTo(0, 0)');
+  await waitFor(page, 'the menu to close', `!${menuOpen}`);
+  await rightClick(page, '#log .msg.user');
+  await waitFor(page, 'the menu', menuOpen);
+  assert.equal(await scrolled(200), false, 'the message moved from under its menu');
+});
+
 test('on a mouse device the composer has no 🎯 and a one-time tip says to right-click', { skip }, async () => {
   const page = await open('Menu mouse', { mouse: true });
   assert.equal(await page.eval('getComputedStyle(document.querySelector("[data-part=point-at]")).display'), 'none');

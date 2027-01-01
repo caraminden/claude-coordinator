@@ -313,7 +313,7 @@ button.live-new:hover { background: color-mix(in srgb, var(--done) 8%, var(--pan
 /* Renaming a minion (#3242, rename-minion.js). */
 .rename-minion { display: flex; gap: var(--space-2); }
 .rename-minion input { flex: 1; min-width: 0; }
-.rename-dialog { width: min(28rem, calc(100vw - 2rem)); }
+.rename-dialog { width: min(28rem, calc(100vw - 2rem)); padding-bottom: var(--citadel-space-3); } /* as far below the row as above it */
 
 /* Pointing at something for a chat you aren't in (#3242, point-box.js). */
 .point-dialog { width: min(32rem, calc(100vw - 2rem)); }

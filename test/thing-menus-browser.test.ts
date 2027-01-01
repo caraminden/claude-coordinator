@@ -222,6 +222,12 @@ test('Home, whose schemes are not open, shows each change on its own row', { ski
         await rightClick(page, `.home-panel ${row}`);
         return (await labels(page)).some((l) => l.startsWith(label));
       });
+    // The server never hears of it, so only the page's own redraw can clear the mark.
+    await page.eval('{ const real = window.fetch; window.fetch = (u, o) => (/\\/seen$/.test(String(u?.url ?? u)) ? new Promise(() => {}) : real(u, o)); }');
+    await waitFor(page, 'an unread row on Home', `document.querySelector('.home-panel ${row}').matches('.unread')`);
+    await offers('Mark read');
+    await pick(page, 'Mark read');
+    await waitFor(page, 'a read row on Home', `!document.querySelector('.home-panel ${row}').matches('.unread')`);
     await offers('Mark Urgent');
     await pick(page, 'Mark Urgent');
     await until('Urgent to be saved', async () => !!(await ticket(t.id)).urgent);

@@ -2,7 +2,7 @@
 // minion you saw closes once you leave it (#811, #1851).
 import { api, chatInSight, me, openView, threadLabel, view } from './base.js';
 import { showFrame } from './frames.js';
-import { refreshHomeSoon } from './home.js';
+import { redrawHome, refreshHomeSoon } from './home.js';
 import { onSeenItems, refreshInbox } from './inbox.js';
 import { reportPresence } from './presence.js';
 import { scheduleSidebar } from './sidebar.js';
@@ -72,6 +72,7 @@ export function markRead(t) {
   const show = (at) => {
     if (view) view.seen = { ...view.seen, [t.id]: /** @type {number} */ (at) };
     scheduleSidebar();
+    redrawHome();
   };
   optimistic({
     sets: `seen:${t.id}`,

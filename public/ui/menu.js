@@ -183,6 +183,7 @@ export function openMenu(spec, x, y) {
     };
     const name = it.label.replace(/…$/, '');
     const top = row({ label: name, icon: '‹' }, () => back?.());
+    top.classList.add('cui-menu-back');
     top.setAttribute('aria-label', `Back from ${name}`);
     rows.replaceChildren(top, el('hr', 'cui-menu-sep'));
     fill(/** @type {MenuSpec['items']} */ (it.items));

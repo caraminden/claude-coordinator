@@ -35,8 +35,6 @@ let latest;
 
 // ---------- marking one Urgent ----------
 
-const minionObjects = (/** @type {number} */ id) => ticketCopies(id);
-
 /**
  * Mark or unmark `row` ({ ticket, number, title }): it shows at once here, in its header and its row, and the request
  * runs behind; a refusal puts it back with a toast and a Retry.
@@ -48,15 +46,15 @@ const minionObjects = (/** @type {number} */ id) => ticketCopies(id);
 export function setUrgent(row, on, before, { undoing = false } = {}) {
   const id = /** @type {number} */ (row.ticket); // a hidden minion's row has no control
   const g = shown();
-  const wasOn = g ? g.urgent.some((r) => r.ticket === id) : [...minionObjects(id)].some((t) => t.urgent);
+  const wasOn = g ? g.urgent.some((r) => r.ticket === id) : [...ticketCopies(id)].some((t) => t.urgent);
   const back = wasOn && g ? nextUrgent(g, id) : undefined;
-  const was = new Map([...minionObjects(id)].map((t) => [t, t.urgent ?? null]));
+  const was = new Map([...ticketCopies(id)].map((t) => [t, t.urgent ?? null]));
   /** @type {Op} */
   const op = { row, on, before, by: me, dead: false };
   const name = `#${row.number}`;
   const others = [...was.values(), g?.urgent.find((r) => r.ticket === id)].some((u) => u?.kind && u.kind !== 'person'); // the server can't take its reason back from a press
   const show = (/** @type {Ticket['urgent'] | undefined} */ mark) => {
-    for (const t of minionObjects(id)) t.urgent = mark === undefined ? (was.get(t) ?? null) : mark;
+    for (const t of ticketCopies(id)) t.urgent = mark === undefined ? (was.get(t) ?? null) : mark;
     drawTicket(id);
     draw();
   };
@@ -70,7 +68,7 @@ export function setUrgent(row, on, before, { undoing = false } = {}) {
     apply: () => {
       op.dead = false;
       if (!ops.includes(op)) ops.push(op);
-      const marked = [...minionObjects(id)].find((t) => t.urgent)?.urgent;
+      const marked = [...ticketCopies(id)].find((t) => t.urgent)?.urgent;
       show(on ? (marked?.kind === 'person' ? marked : { kind: 'person', by: /** @type {string} */ (me), at: Date.now() }) : null);
     },
     send: () => api(`api/tickets/${id}/urgent`, { method: 'PUT', body: { on, ...(before === undefined ? {} : { before }) } }),
@@ -82,7 +80,7 @@ export function setUrgent(row, on, before, { undoing = false } = {}) {
     label: `${on ? (wasOn ? 'move' : 'mark') : 'unmark'} ${name} ${on && wasOn ? 'in Urgent' : 'Urgent'}`,
   })
     .then(async (/** @type {{ urgent: Ticket['urgent'] }} */ { urgent }) => {
-      if (!ops.some((o) => o !== op && !o.dead && o.row.ticket === id)) for (const t of minionObjects(id)) t.urgent = urgent; // a later press shows its own
+      if (!ops.some((o) => o !== op && !o.dead && o.row.ticket === id)) for (const t of ticketCopies(id)) t.urgent = urgent; // a later press shows its own
       await read();
       drop(op);
       draw();
@@ -145,11 +143,11 @@ export const heldSaid = (/** @type {{ by?: string | null, since?: number }} */ u
 export function setStartNow(row, on) {
   const id = /** @type {number} */ (row.ticket); // as setUrgent's
   const name = `#${row.number}`;
-  const was = new Map([...minionObjects(id)].map((t) => [t, t.start_now ?? null]));
+  const was = new Map([...ticketCopies(id)].map((t) => [t, t.start_now ?? null]));
   /** @type {StartOp} */
   const op = { row, on, by: me, at: Date.now(), dead: false };
   const show = (/** @type {Ticket['start_now'] | undefined} */ mark) => {
-    for (const t of minionObjects(id)) t.start_now = mark === undefined ? (was.get(t) ?? null) : mark;
+    for (const t of ticketCopies(id)) t.start_now = mark === undefined ? (was.get(t) ?? null) : mark;
     drawTicket(id);
     if (view?.id === id) renderTyping();
     draw();
@@ -178,7 +176,7 @@ export function setStartNow(row, on) {
         show(undefined);
         return askRelease(row, full);
       }
-      if (!starts.some((o) => o !== op && !o.dead && o.row.ticket === id)) for (const t of minionObjects(id)) t.start_now = /** @type {Ticket['start_now']} */ (start_now); // a later press shows its own
+      if (!starts.some((o) => o !== op && !o.dead && o.row.ticket === id)) for (const t of ticketCopies(id)) t.start_now = /** @type {Ticket['start_now']} */ (start_now); // a later press shows its own
       await read();
       done();
       draw();

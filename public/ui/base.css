@@ -334,7 +334,10 @@
   display: flex; align-items: center; gap: var(--citadel-space-2); box-sizing: border-box; width: 100%; min-height: 30px;
   padding: 0 8px; margin: 0; border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
 }
-:where(.cui-menu-item:is(:hover, :focus-visible):not([aria-disabled="true"])) { background: color-mix(in srgb, var(--citadel-accent) 9%, transparent); outline: none; }
+:where(.cui-menu-item:focus-visible:not([aria-disabled="true"])) { background: color-mix(in srgb, var(--citadel-accent) 9%, transparent); outline: none; }
+/* Only where a pointer hovers: after a tap, a touch screen would leave the tint on whatever row comes up under the finger. */
+@media (hover: hover) { :where(.cui-menu-item:hover:not([aria-disabled="true"])) { background: color-mix(in srgb, var(--citadel-accent) 9%, transparent); } }
+:where(.cui-menu-back) { color: var(--citadel-muted); font-weight: 600; }
 :where(.cui-menu-item:focus-visible) { box-shadow: inset 0 0 0 2px var(--citadel-focus); }
 :where(.cui-menu-icon) { flex: none; width: 18px; text-align: center; }
 :where(.cui-menu-label) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -50,7 +50,7 @@ const KIND = {
   part: { kind: 'Part', tone: 'neutral' },
   app: { kind: 'App', hue: 'var(--cat-4)' },
   schedule: { kind: 'Schedule', hue: 'var(--held)' },
-  machine: { kind: 'Computer', hue: 'var(--cat-3)' },
+  machine: { kind: 'Computer', hue: 'var(--cat-5)' },
   ci: { kind: 'CI run', hue: 'var(--cat-6)' },
   page: { kind: 'Page', tone: 'neutral' },
 };
@@ -276,7 +276,7 @@ function minionMenu(row, t) {
     items: [
       ...pointItems(row),
       view?.id !== t.id && { label: `Open ${ref}`, icon: '→', keys: 'Enter', run: () => (row instanceof HTMLAnchorElement ? row.click() : (location.hash = threadHref(t))) },
-      row.matches('.unread') && needsServer({ label: 'Mark read', icon: '◌', run: () => markRead(t) }),
+      row.matches('.unread') && needsServer({ label: 'Mark read', icon: '✓', run: () => markRead(t) }),
       !coord && pins && needsServer({ label: pins.includes(t.id) ? 'Unpin' : 'Pin to the top of my list', icon: '📌', run: () => togglePin(t) }),
       !coord && live && !!me && !mine && needsServer({ label: owner ? `Take over from ${owner}` : 'Assign to me', icon: '☺', run: () => takeOver(t, redraw) }),
       !coord && live && needsServer({ label: t.urgent ? `Take off Urgent (set by ${t.urgent.by})` : 'Mark Urgent', icon: '!', run: () => toggleUrgent(t) }),

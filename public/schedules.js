@@ -662,7 +662,6 @@ export function pause(s) {
 export function runNow(s) {
   if (starting.has(s.id)) return void toast(`"${s.name}" is already starting`);
   const was = { last_status: s.last_status, last_number: s.last_number, runs: s.runs };
-  const over = s.waits?.on;
   optimistic({
     key: `schedule:${s.id}`,
     apply: () => {
@@ -679,7 +678,7 @@ export function runNow(s) {
     },
     label: `run "${s.name}" now`,
   }).then(
-    () => over && toast(`Started "${s.name}". Its run takes in the unanswered card on ${over}`),
+    (r) => r.took.length && toast(`Started "${s.name}". Its run takes in the unanswered card${r.took.length > 1 ? 's' : ''} on ${r.took.map((/** @type {number} */ n) => `#${n}`).join(', ')}`),
     () => {}, // optimistic already told them
   );
 }

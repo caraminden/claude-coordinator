@@ -142,6 +142,25 @@ test('on a starved box a press starts at once while a slot waits; its minion is 
   assert.equal(w.store.schedules.isRun(run), true);
 });
 
+test('a press names the unanswered cards its brief takes in, and not a card with its own way out', async () => {
+  const w = setup();
+  const s = w.schedule();
+  const ask = { questions: [{ question: 'Fix it?', options: [{ label: 'Yes' }, { label: 'No' }] }] };
+  const first = await w.runs.runNow(s.id, w.josh, NOW);
+  assert.deepEqual(first.took, []);
+  w.store.addEvent(w.sends[0].id, 'question', { id: 'q1', ...ask });
+  w.store.updateTicket(w.sends[0].id, { status: 'idle' });
+  const second = await w.runs.runNow(s.id, w.josh, NOW + 1);
+  assert.deepEqual(second.took, [first.number]);
+  assert.match(w.sends[1].text, new RegExp(`#${first.number}\\b`));
+
+  const job = w.schedule({ name: 'Kit sync' });
+  await w.runs.runNow(job.id, w.josh, NOW);
+  w.store.addEvent(w.sends[2].id, 'question', { id: 'q2', ...ask, job: 'sync' });
+  w.store.updateTicket(w.sends[2].id, { status: 'idle' });
+  assert.deepEqual((await w.runs.runNow(job.id, w.josh, NOW + 1)).took, []);
+});
+
 test('over HTTP: the run is in the history with who started it, and a second press is told why not', async () => {
   const srv = await bootServer({ root: scratch.dir });
   scratch.track(srv.proc);

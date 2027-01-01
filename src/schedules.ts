@@ -974,8 +974,9 @@ export class ScheduledRuns {
   /**
    * A person's Run now (#3246): a run at once, paused or not, past the gates, over an unanswered card (its brief takes that in).
    * Its next time stays. It runs on the login of `hand`, who pressed, never its maker's (sender pays). Refuses with the reason.
+   * `took`: the earlier runs' minions whose unanswered card its brief takes in.
    */
-  async runNow(id: number, hand: User, now = Date.now()): Promise<{ number: number }> {
+  async runNow(id: number, hand: User, now = Date.now()): Promise<{ number: number; took: number[] }> {
     const { store } = this.d;
     const s = store.schedules.get(id);
     const project = s && store.getProject(s.project_id);
@@ -994,7 +995,7 @@ export class ScheduledRuns {
       }
       const made = await this.launch(s, project, last, store.schedules.minionsSince(s, this.d.by), memoryDir, now, { hand });
       if (!made) throw new HttpError(409, 'This scheme is paused: resume it first');
-      return { number: made.number };
+      return { number: made.number, took: made.took };
     } finally {
       this.starting.delete(id);
       this.d.broadcast({ type: 'schedules', projectId: s.project_id });
@@ -1035,7 +1036,7 @@ export class ScheduledRuns {
     // A kill after this slot's minion was made and before its ran mark (C3, #1406): finish that start, not a second one.
     const cut = triggered ? null : store.schedules.cutOff(s, by);
     if (cut?.status === 'closed') return store.schedules.ran(s.id, { ticketId: cut.id }, now);
-    if (cut) return this.begin(s, project, cut, last, { minions: store.schedules.minionsSince(s, by), ships: await store.schedules.shipsSince(s) }, now);
+    if (cut) return void (await this.begin(s, project, cut, last, { minions: store.schedules.minionsSince(s, by), ships: await store.schedules.shipsSince(s) }, now));
     // Two runs at once would step on each other (and double the cost), so a slot is skipped while the last run works (see working). Not state 'limited': a run that gave up keeps it for good.
     // A trigger just waits for the next hourly check, quietly: no slot of the calendar's was missed.
     // A Run anyway (#2842) stays due until that minion is free: its button sits in the chat people are likely talking in.
@@ -1099,7 +1100,7 @@ export class ScheduledRuns {
   }
 
   /** Make the run's minion and begin it; null when its scheme was paused meanwhile. */
-  private async launch(s: Schedule, project: Project, last: Ticket | null | undefined, minions: number, memoryDir: string | undefined, now: number, how: Start): Promise<{ id: number; number: number } | null> {
+  private async launch(s: Schedule, project: Project, last: Ticket | null | undefined, minions: number, memoryDir: string | undefined, now: number, how: Start): Promise<{ number: number; took: number[] } | null> {
     const { store, by } = this.d;
     // A standard audit reads its kit template now, brief, model and effort, so a template edit reaches every scheme's next run (#799, #2821).
     let t: ScheduleTemplate | undefined;
@@ -1113,8 +1114,8 @@ export class ScheduledRuns {
     const ships = await store.schedules.shipsSince(s);
     if (schemePause(store, s.project_id)) return null; // paused during that read (#2803): the slot is a missed one
     const made = await this.d.newMinion(project, runMinion(s, this.payer(s, how), t), by);
-    await this.begin(s, project, made, last, { minions, ships }, now, how);
-    return made;
+    const took = await this.begin(s, project, made, last, { minions, ships }, now, how);
+    return { number: made.number, took };
   }
 
   /** Whose a run is, its turns' login included: who pressed Run now, else who made the schedule, or the scheme's owner once they're gone. */
@@ -1123,7 +1124,7 @@ export class ScheduledRuns {
   }
 
   /** A run's minion exists: give it to its payer, mark the slot ran and send its brief. Safe to repeat up to the ran mark. */
-  private async begin(s: Schedule, project: Project, { id, number }: { id: number; number: number }, last: Ticket | null | undefined, { minions, ships }: { minions: number; ships: number }, now: number, how: Start = {}) {
+  private async begin(s: Schedule, project: Project, { id, number }: { id: number; number: number }, last: Ticket | null | undefined, { minions, ships }: { minions: number; ships: number }, now: number, how: Start = {}): Promise<number[]> {
     const { store, runner, by } = this.d;
     const { triggered, hand } = how;
     let marked = false;
@@ -1147,12 +1148,14 @@ export class ScheduledRuns {
       if (this.d.held && !hand) await this.d.held.start({ ticket: id, from: by, message, opts, schedule: s.id }, send);
       else send();
       console.log(`Schedule ${s.id} "${s.name}" started #${number}`);
+      return [...new Set(old.map((e) => store.getTicket(e.ticket_id)!.number!))];
     } catch (err) {
       // A trigger's or a press's minion exists, so it is the run: unmarked, the next hourly check or press would make another.
       if ((triggered || hand) && !marked) store.schedules.ran(s.id, { ticketId: id, triggered, startedBy: hand?.name }, now);
       if (hand) throw err; // the person who pressed hears it
       console.error(`Schedule ${s.id} "${s.name}" didn't start:`, err);
       store.schedules.ran(s.id, { error: thrown(err).message ?? String(err) }, now);
+      return [];
     }
   }
 

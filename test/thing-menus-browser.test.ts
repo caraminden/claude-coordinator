@@ -187,14 +187,18 @@ test('a schedule runs now from its row, and its page lists the run with who star
 
 test('Run now pressed twice says it is already starting, and says when it goes over an unanswered card', { skip }, async () => {
   const { data: s } = await srv.call(`/api/projects/${scheme}/schedules`, { name: 'Flag sweep', cron: '0 3 * * *', brief: 'Look.' });
+  const store = new Store(join(srv.root, 'data', 'coordinator.db'));
+  const run = store.createTicket({ project_id: scheme, title: 'Flag sweep', permission_mode: 'default', created_by: 'Citadel' });
+  store.schedules.ran(s.id, { ticketId: run.id });
+  store.addEvent(run.id, 'question', { id: 'q7', questions: [{ question: 'Fix it?', options: [{ label: 'Yes' }, { label: 'No' }] }] });
+  store.db.close();
   const button = `[...document.querySelectorAll('.schedule-actions button')].find((b) => b.textContent === 'Run now')`;
   const page = await open(`#/p/${scheme}/schedules/${s.id}`, '.schedule-actions button');
-  await page.eval(`(async () => { const m = await import(performance.getEntriesByType('resource').find((r) => /\\/schedules\\.js/.test(r.name)).name); m.scheduleById(${s.id}).waits = { schedule: ${s.id}, on: '#7', text: 'Waiting', starting: false }; })()`);
   await page.eval(`${button}.click(), ${button}.click()`);
   await waitFor(page, 'the second press told why not', `document.body.textContent.includes('"Flag sweep" is already starting')`);
-  await waitFor(page, 'the card it goes over', `document.body.textContent.includes('takes in the unanswered card on #7')`);
+  await waitFor(page, 'the card it goes over', `document.body.textContent.includes('takes in the unanswered card on #${run.number}')`);
   const now = (await srv.call(`/api/projects/${scheme}/schedules`)).data.schedules.find((x: { id: number }) => x.id === s.id);
-  assert.equal(now.runs.length, 1);
+  assert.equal(now.runs.length, 2, 'the seeded run and one more');
 });
 
 test('a computer pauses for a time picked in its menu, and resumes', { skip }, async () => {

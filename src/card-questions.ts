@@ -155,8 +155,8 @@ export async function setWarning(app: App, projectId: number, questions: { optio
       );
   const files = await Promise.all([...read].map(async ([path, text]) => ({ path, text: await text })));
   // A start chained `after` a sibling option starts after whatever that chain starts after.
-  const leader = (s?: CardStart): number | undefined => s && (s.start_after ?? leader(starts.find((x) => x.handoff === s.after)));
-  const claims = await Promise.all(starts.map(async (s) => ({ text: await read.get(s.handoff)!, after: leader(s), build: s.build })));
+  const leaders = (s?: CardStart): number[] => (!s ? [] : s.start_after != null ? [s.start_after] : leaders(starts.find((x) => x.handoff === s.after)));
+  const claims = await Promise.all(starts.map(async (s) => ({ text: await read.get(s.handoff)!, after: leaders(s), build: s.build })));
   const shipped = await shippedWarning(claims, { repo: app.store.getProject(projectId)?.repo_dir ?? null, open: openMinion(app.store, projectId), advice: (list) => `The card was still posted: add \`start_after\` ${list} to that start, or say in that section the work isn't on main yet.` });
   return [handoffSetWarning(files), shipped].filter(Boolean).join('\n') || null;
 }

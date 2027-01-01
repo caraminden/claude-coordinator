@@ -90,9 +90,12 @@ test("a brief that calls an open minion's work shipped, with nothing of it on ma
   assert.equal(await warned(part("#7 adds the latch. It hasn't shipped.")), null);
   for (const said of ['#7 has not reached main.', "#7 isn't in main yet.", '#7 is still being built.', "Nothing on main as of today. The same fix sits on #7's branch.", '#7 has it on its branch only.', 'So it waits for #7.']) assert.equal(await warned(part(said)), null, said);
   for (const said of ['#7 made land.sh wait for CI.', "#7 fixed the card that wasn't there.", '#7 added the start_after field.']) assert.equal(await warned(part(said)), '#7', said);
+  for (const said of ["#7 isn't on `main` yet.", 'Give it `start_after` #7.', "#7 hasn't already shipped the latch.", 'Nothing of #7 found.', 'Added by #7. It has not landed.']) assert.equal(await warned(part(said)), null, said);
+  for (const said of ['#7 added the latch. Nothing else found.', '#7 added the route. The page is not live.']) assert.equal(await warned(part(said)), '#7', said);
+  assert.equal(await warned('## Goal\nWarn when work is already shipped.\nSee #7 for the latch.'), null, 'the words in passing');
   assert.equal(await warned('**Already shipped on this:**\n\n- #7 added it.\n\nMore.'), '#7', 'a list after a bare label');
   assert.equal(await warned('Already shipped on this: nothing found.\nDone when: #7 still works.'), null, 'the next part');
-  assert.equal(await warned(part('#7 added the latch.'), { after: 7 }), null, 'start_after #7');
+  assert.equal(await warned(part('#7 added the latch.'), { after: [7] }), null, 'start_after #7');
   assert.equal(await warned('## Goal\n#7 added the latch.'), null, 'only the Already shipped section');
   assert.equal(await shippedWarning([{ text: part('#7 did.') }], { repo: null, open: () => true, advice: () => 'Posted' }), null);
 });
@@ -126,10 +129,21 @@ test("a card, create_ticket and a person's Start give the shipped warning, in an
     const card = await asAgent<{ id: string; warning?: string }>(sibling, `/api/tickets/${sibling.id}/questions`, { questions: [{ question: 'Start it?', options: [option, { label: 'Not now', why_not: 'Slower' }] }] });
     assert.match(card.warning ?? '', warning, 'one start is checked too');
     // Chained after a sibling option that itself starts after the unfinished minion: both wait, so neither is warned.
-    const first = { ...option, start: { ...option.start, start_after: sibling.number } };
-    const chained = { label: 'Then the lid', why_not: 'Slower', start: { handoff, title: 'Lid', type: 'chore', after: 'Start the lid' } };
-    const quiet = await asAgent<{ warning?: string }>(sibling, `/api/tickets/${sibling.id}/questions`, { not_duplicate: true, questions: [{ question: 'Start both?', multiSelect: true, options: [first, chained] }] });
+    const fresh = (name: string) => {
+      const path = join(handoffs, `${name}.md`);
+      writeFileSync(path, `# ${name}\n\n## Already shipped on this\n#${sibling.number} added the latch.\n`);
+      return path;
+    };
+    const first = { ...option, label: 'First', start: { handoff: fresh('first'), title: 'First', type: 'chore', start_after: sibling.number } };
+    const then = { label: 'Then', why_not: 'Slower', start: { handoff: fresh('then'), title: 'Then', type: 'chore', after: 'First' } };
+    const quiet = await asAgent<{ id: string; warning?: string }>(sibling, `/api/tickets/${sibling.id}/questions`, { not_duplicate: true, questions: [{ question: 'Start both?', multiSelect: true, options: [first, then] }] });
     assert.doesNotMatch(quiet.warning ?? '', /Shipped check/);
+    // Nor at the pick, where the second piece starts after the first's new minion.
+    const mail = async () => ((await s.call(`/api/tickets/${tm.id}/events?after=0`)).data as { data: string }[]).map((e) => e.data).filter((d) => d.includes('picked on #'));
+    assert.equal((await s.call(`/api/tickets/${sibling.id}/answer`, { questionId: quiet.id, answers: [{ selected: ['First', 'Then'] }] })).status, 202);
+    await until('both start', async () => (await mail()).length === 1);
+    assert.match((await mail())[0], /Then/);
+    assert.doesNotMatch((await mail())[0], /Shipped check/);
 
     assert.equal((await s.call(`/api/tickets/${sibling.id}/answer`, { questionId: card.id, answers: [{ selected: ['Start the lid'] }] })).status, 202);
     await until('the Start says so', async () => ((await s.call(`/api/tickets/${tm.id}/events?after=0`)).data as { data: string }[]).some((e) => e.data.includes('brief warnings') && e.data.includes('Shipped check')));

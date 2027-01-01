@@ -324,7 +324,11 @@ export async function createMinion(app: App, project: Project, body: Awaited<Ret
     // A check that fails says nothing: it only ever warns.
     const names = await namesWarning(briefText, { repo: project.repo_dir, lead: leads, refs: ['main', 'origin/main', 'HEAD', ...(build ? [`build/${build}`] : [])] }).catch(() => null);
     if (names) notes.push(names);
-    const claim = { text: briefText, after: leader?.number ?? undefined, build };
+    // Every minion it waits for, down the chain: a pick's second piece starts after its first, which starts after another.
+    const held = new Map(waiters.chains().map((c) => [c.ticket, c.after]));
+    const after: number[] = [];
+    for (let t = leader; t && !after.includes(t.number!); t = store.getTicket(held.get(t.id) ?? 0)) after.push(t.number!);
+    const claim = { text: briefText, after, build };
     const shipped = await shippedWarning([claim], { repo: project.repo_dir, open: openMinion(store, project.id), advice: (list) => `The minion was still created and start_after can't be added now: tell it with message_ticket to wait until ${list} ships, or ignore this if that work is on main.` }).catch(() => null);
     if (shipped) notes.push(shipped);
     notes.push(...proofWarnings(briefText, proofContext(app, project.id, id, title, leader, needs ?? [], [runsOn?.name, ...namedTools(named)])));

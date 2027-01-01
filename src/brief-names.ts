@@ -148,7 +148,12 @@ export async function namesWarning(text: string, ctx: NamesContext): Promise<str
 const NEXT_LABEL = /\b(?:done[\s-]*when|leave[\s-]*alone|ruled out|read first|expected cost)\b/i;
 /** Words that say a named minion's work isn't on main, or that the new one starts after it. */
 const NOT_YET =
-  /(?:\bnot|n['’]t|\bnever)\s+(?:(?:yet|been|reached)\s+)*(?:(?:on|in)\s+main|main\b|shipped|landed|merged|live)\b|\b(?:not|n['’]t)\s+(?:\w+\s+)?there\s+yet\b|\bunshipped\b|\bstill\s+(?:being\s+)?(?:built|building|to ship)\b|\bnothing\b[^.]{0,40}\b(?:on main|found)\b|\bbranch only\b|\bonly on\b[^.]{0,30}\bbranch\b|#\d+['’]s\s+branch\b|\b(?:start[\s_-]?after|waits? (?:for|on))\s+`?#\d/i;
+  /(?:\bnot|n['’]t|\bnever)\s+(?:(?:yet|already|been|reached)\s+)*(?:(?:on|in)\s+main|main\b|shipped|landed|merged|live)\b|\b(?:not|n['’]t)\s+(?:\w+\s+)?there\s+yet\b|\bunshipped\b|\bstill\s+(?:being\s+)?(?:built|building|to ship)\b|\bnothing\b[^.]{0,40}(?:\bon main\b|#\d+\s+(?:was\s+)?found\b)|\bbranch only\b|\bonly on\b[^.]{0,30}\bbranch\b|#\d+['’]s\s+branch\b|\b(?:start[\s_-]?after|waits? (?:for|on))\s+#\d/i;
+/** A sentence naming no minion that still speaks of the one before it: "It hasn't shipped." */
+const CARRIES = /^\W*(?:it|that|this|not|nothing|which)\b/i;
+/** The label, not the words in passing: at a line's start, or "Already shipped on this" or "Already shipped:" within one. */
+const LABEL = /(?<=^\W*)already[\s-]*shipped|already[\s-]*shipped(?=\s+on\s+this|\s*:)/i;
+
 /** A minion's number: not a pull request's. */
 const MINION = /(?<![\w/#]|\bPRs? )#(\d+)\b/g;
 
@@ -156,7 +161,7 @@ const MINION = /(?<![\w/#]|\bPRs? )#(\d+)\b/g;
 function shippedParts(text: string): string[] {
   const lines = text.split('\n');
   return lines.flatMap((line, i) => {
-    const at = line.search(/already[\s-]*shipped/i);
+    const at = line.search(LABEL);
     if (at < 0) return [];
     const heading = /^#+\s/.test(line);
     // A bare label's list may start after blank lines.
@@ -178,7 +183,7 @@ function calledShipped(text: string): number[] {
       const here = [...sentence.matchAll(MINION)].map((m) => Number(m[1]));
       for (const n of here) named.add(n);
       // "#12 adds it. Not on main yet." speaks of the sentence before.
-      if (NOT_YET.test(sentence)) for (const n of here.length ? here : before) notYet.add(n);
+      if (NOT_YET.test(sentence.replaceAll('`', ''))) for (const n of here.length ? here : CARRIES.test(sentence) ? before : []) notYet.add(n);
       before = here;
     }
   }
@@ -191,10 +196,10 @@ export const openMinion = (store: Store, projectId: number) => (n: number) => {
   return !!t && t.kind !== 'coordinator' && t.status !== 'closed';
 };
 
-/** A brief or handoff to check: `after` is the minion it starts after, `build` its Plot branch. */
+/** A brief or handoff to check: `after` are the minions it starts after, directly or down a chain, `build` its Plot branch. */
 export interface ShippedClaim {
   text: string;
-  after?: number;
+  after?: number[];
   build?: number | null;
 }
 
@@ -206,7 +211,7 @@ export async function shippedWarning(claims: ShippedClaim[], { repo, open, advic
   if (!repo) return null;
   const missing = new Set<number>();
   for (const claim of claims) {
-    const asked = calledShipped(claim.text).filter((n) => n !== claim.after && open(n));
+    const asked = calledShipped(claim.text).filter((n) => !claim.after?.includes(n) && open(n));
     if (!asked.length) continue;
     const there = new Set<number>();
     let read = false;

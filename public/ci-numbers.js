@@ -168,20 +168,23 @@ function seriesRow(s, view, rules, ships = false) {
     last = /** @type {Point} */ (pts.at(-1));
   const commit = (/** @type {string} */ sha) => (rules.repo ? `${rules.repo}/commit/${sha}` : `#${sha}`);
   const recent = recentSteps(view, rules);
+  const calm = view.watched ? 'done' : 'muted';
+  const stepHue = view.watched ? 'waiting' : 'muted';
   const before = pts.slice(-rules.held - rules.base, -rules.held).map((p) => p.value);
   const [row] = settingsRow(
     {
       key: `numbers-${s.id}-${view.name}`,
       icon: 'chart',
-      hue: recent.length ? 'waiting' : 'done',
+      hue: recent.length ? 'waiting' : calm,
       title: view.name,
       summary: [recent.length ? toneChip('warn', `Stepped up ${pct(/** @type {CiNumberStepRow} */ (recent.at(-1)))}`) : view.watched ? toneChip('ok', 'Steady') : toneChip('neutral', 'Chart only'), deskOnly ? toneChip('neutral', 'Nightly and fallbacks') : null, fmt(last.value, unit)],
     },
-    statTiles([fmt(last.value, unit), 'latest run', recent.length ? 'waiting' : 'done'], recent.length ? [fmt(/** @type {CiNumberStepRow} */ (recent.at(-1)).baseline, unit), 'before the step', 'held'] : before.length && [fmt(median(before), unit), `usual, the ${before.length} runs before`, 'held'], [
+    view.watched ? null : h('p', { class: 'look-prose' }, "Charted only: this run shares the desktop with minions and other jobs, so its time follows how busy that computer is. A step up here isn't flagged; push-to-verdict watches how long ships' tests take."),
+    statTiles([fmt(last.value, unit), 'latest run', recent.length ? 'waiting' : calm], recent.length ? [fmt(/** @type {CiNumberStepRow} */ (recent.at(-1)).baseline, unit), 'before the step', 'held'] : before.length && [fmt(median(before), unit), `usual, the ${before.length} runs before`, 'held'], [
       String(pts.length),
       `runs, kept ${rules.keepDays} days`,
     ]),
-    deskOnly ? Object.assign(chart(view, commit), { className: 'ci-figure desk' }) : chart(view, commit),
+    Object.assign(chart(view, commit), { className: `ci-figure${deskOnly ? ' desk' : ''}${view.watched ? '' : ' calm'}` }),
     view.steps.length
       ? h(
           'div',
@@ -191,7 +194,7 @@ function seriesRow(s, view, rules, ships = false) {
             .reverse()
             .map((st) =>
               hueRow(
-                { hue: 'waiting', lead: pct(st), meta: pacificDate(st.at) },
+                { hue: stepHue, lead: pct(st), meta: pacificDate(st.at) },
                 h('strong', {}, `${fmt(st.baseline, unit)} → ${fmt(st.level, unit)}`),
                 h('span', { class: 'ci-detail-line muted' }, 'held for ', String(rules.held), ' runs from run ', h('a', { href: commit(st.sha), target: '_blank', rel: 'noopener' }, `${st.run_id} (${st.sha.slice(0, 9)})`)),
               ),
@@ -206,7 +209,7 @@ function seriesRow(s, view, rules, ships = false) {
         .reverse()
         .map((p) =>
           hueRow(
-            { hue: view.steps.some((st) => st.run_id === p.run_id) ? 'waiting' : deskOnly || OWN.test(p.workflow) ? 'held' : 'running', lead: fmt(p.value, unit), meta: pacificStamp(p.at) },
+            { hue: view.steps.some((st) => st.run_id === p.run_id) ? stepHue : deskOnly || OWN.test(p.workflow) ? 'held' : 'running', lead: fmt(p.value, unit), meta: pacificStamp(p.at) },
             h('a', { href: commit(p.sha), target: '_blank', rel: 'noopener', title: `${p.workflow} run ${p.run_id}` }, p.sha.slice(0, 9)),
             h('span', { class: 'muted' }, ` run ${p.run_id}`),
           ),
@@ -220,13 +223,7 @@ function seriesRow(s, view, rules, ships = false) {
           "Read from GitHub's own run and job times: each ship's push to its CI verdict; after a fallback, from the first push. Ships whose suite included the pipeline's own tests run longer and are their own series (push-to-verdict-pipeline); rows from before the split stay in push-to-verdict.",
         )
       : null,
-    h(
-      'p',
-      { class: 'look-prose' },
-      !view.watched
-        ? "Charted only: this run shares the desktop with minions and other jobs, so its time follows how busy that computer is. A step up here isn't flagged; push-to-verdict watches how long ships' tests take."
-        : `A step up is flagged once ${rules.held} runs in a row are over ${Math.round(rules.pct * 100)}% above the median of the ${rules.base} runs before, and past their usual run-to-run wobble. It wakes the Taskmaster; it never blocks a ship.`,
-    ),
+    view.watched ? h('p', { class: 'look-prose' }, `A step up is flagged once ${rules.held} runs in a row are over ${Math.round(rules.pct * 100)}% above the median of the ${rules.base} runs before, and past their usual run-to-run wobble. It wakes the Taskmaster; it never blocks a ship.`) : null,
   );
   return row;
 }

@@ -140,7 +140,7 @@ function chart(series, commit) {
         'span',
         { class: 'ci-legend' },
         h('span', {}, `${n} run${n === 1 ? '' : 's'} on ${series.ref.replace(/^refs\/heads\//, '')}`),
-        stepAt.length ? h('span', {}, h('i', { class: 'key step' }), 'step up held') : '',
+        stepAt.length ? h('span', {}, h('i', { class: 'key step-up' }), 'step up held') : '',
         ...(pts.some((p) => OWN.test(p.workflow)) ? [h('span', {}, h('i', { class: 'key gh' }), 'on GitHub'), h('span', {}, h('i', { class: 'key own' }), 'on the desktop, after a fallback')] : []),
       ),
     ),
@@ -204,6 +204,7 @@ function seriesRow(s, view, rules, ships = false) {
     showFirst({
       key: `numbers-runs-${s.id}-${view.name}`,
       noun: 'runs',
+      wrap: (xs) => h('div', { class: 'hue-rows ci-num-runs' }, ...xs),
       items: pts
         .slice()
         .reverse()
@@ -211,7 +212,8 @@ function seriesRow(s, view, rules, ships = false) {
           hueRow(
             { hue: view.steps.some((st) => st.run_id === p.run_id) ? stepHue : deskOnly || OWN.test(p.workflow) ? 'held' : 'running', lead: fmt(p.value, unit), meta: pacificStamp(p.at) },
             h('a', { href: commit(p.sha), target: '_blank', rel: 'noopener', title: `${p.workflow} run ${p.run_id}` }, p.sha.slice(0, 9)),
-            h('span', { class: 'muted' }, ` run ${p.run_id}`),
+            ' ',
+            h('span', { class: 'muted ci-run-id' }, `run ${p.run_id}`),
           ),
         ),
     }),

@@ -48,7 +48,15 @@
 .ci-pt[data-step]::after { background: var(--waiting); opacity: 1; }
 .ci-pt[data-own]::after { background: var(--held); opacity: 1; }
 .ci-pt.on::after, .ci-pt:focus-visible::after { opacity: 1; }
-.ci-figure i.key.step { display: inline-block; width: 2px; height: 10px; background: var(--waiting); flex: none; }
+/* Dashed like the mark it names. Not `.step`: that is the chat's checklist row, whose border would cover it. */
+.ci-figure i.key.step-up { display: inline-block; width: 2px; height: 11px; background: repeating-linear-gradient(var(--waiting) 0 4px, transparent 4px 7px); flex: none; }
+/* Its runs: the number stays whole, and where the list is narrow the date takes its own line. */
+.ci-num-runs { container-type: inline-size; }
+.ci-num-runs .ci-run-id { white-space: nowrap; }
+@container (max-width: 30rem) {
+  .ci-num-runs .hue-row { flex-wrap: wrap; row-gap: 0; }
+  .ci-num-runs .hue-row-meta { flex-basis: 100%; }
+}
 .ci-figure i.key.own, .ci-figure i.key.gh { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--held); flex: none; }
 .ci-figure i.key.gh { background: var(--running); }
 .ci-figure.calm { --waiting: var(--muted); } /* charted only (#3216): its step marks ask for nothing */

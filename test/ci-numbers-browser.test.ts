@@ -53,3 +53,23 @@ test('a recent step in a watched series turns the heading amber and goes first',
   assert.match(rows[0], /^suite-time.*Stepped up/);
   assert.match(rows[1], /^startup.*Steady/);
 });
+
+test("on a phone a run's number stays on one line, and the legend's tick shows its mark's colour (#3223)", { skip }, async () => {
+  const page = await browser.page(`${app.base}#/`, { width: 390, height: 844 });
+  const firstRun = 52_840_000_000;
+  const one = series('push-to-verdict', true, true);
+  one.points = one.points.map((p) => ({ ...p, value: p.value + 12000, run_id: p.run_id + firstRun }));
+  one.steps = one.steps.map((s) => ({ ...s, run_id: s.run_id + firstRun }));
+  const got = await page.eval<{ lines: number[]; border: string }>(`(async () => {
+    const { numbersTab } = await import('./ci-numbers.js');
+    const data = { repo: null, series: ${JSON.stringify([one])}, rules: { held: 3, base: 10, pct: 0.05, noise: 3, keepDays: 90 } };
+    const [block] = numbersTab({ id: 1 }, data, () => {});
+    document.body.replaceChildren(block);
+    block.querySelector('details.settings-row').open = true;
+    const runs = [...block.querySelectorAll('.hue-rows')].at(-1);
+    runs.style.width = '316px'; // what the page's own padding leaves of 390 px
+    const lines = [...runs.querySelectorAll('.hue-row-text')].map((text) => text.lastElementChild.getClientRects().length);
+    return { lines, border: getComputedStyle(block.querySelector('.ci-legend i.key')).borderTopWidth };
+  })()`);
+  assert.deepEqual(got, { lines: [1, 1, 1, 1, 1], border: '0px' });
+});

@@ -167,6 +167,11 @@ A handoff is a brief kept in a file so a fresh minion can begin from it.
   Give each handoff's option its `start` (ask_question): a plain pick then starts that minion with no turn. A handoff that needs a sibling's work first names it:
   `after` (the sibling option's label) and `when` (live, or merged), so the server starts the leader and chains the follower; a start carries no build unless it says so.
   Work that needs a PC or server tool lent to the scheme names it in `machines` (`["windows"]`), so its first turn has it (one lent for its owner's turns only comes when the owner picks).
+- Turning an audit or report into handoffs, each thing it didn't check or only estimated gets measured or is
+  named to a person, never left in the report (Cara, 2026-12-31): measuring it is a Done when step of one
+  handoff, the first for that item, or the card that asks which to start names it as left out (no card: your
+  reply does). "Fix when small, else mark left" comes after the number: an estimate marked left unmeasured
+  froze a tab for 62 s the same day (#3075).
 - A set written together (a chain, an idea minion's pieces): each handoff lists every tool, flag or route it calls, with
   the `rg -n` line that finds it on main or the earlier piece, by number, that adds it. Check each "piece N adds X" both
   ways before the card is posted: X is in piece N's own What to build too, or neither builds it (#2460's missing event;

@@ -110,6 +110,7 @@ one line on what you checked. With Grunts, their report links and the dropped
 list still go in.
 
 When your brief has you write handoffs or post a card: every confirmed finding ends in a handoff or is named
-on the card as left, and the card and reply give the count of each.
+on the card as left, and the card and reply give the count of each. What you didn't check or only estimated
+goes the same way (`citadel:briefing`, "Writing a handoff").
 
 One-shot report, changes no code.

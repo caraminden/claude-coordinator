@@ -853,6 +853,16 @@ export function savePanelState(state) {
   } catch {}
 }
 
+/**
+ * Seen times this page set itself: ticket id → when, Infinity while the server hasn't answered. A read of the seen times
+ * asked for before that is older than what shows.
+ * @type {Map<number, { at: number }>}
+ */
+export const seenHere = new Map();
+
+/** You marked it unread (#3245): its seen time is negative until you open it or mark it read. @param {number} id */
+export const markedUnread = (id) => (view?.seen?.[id] ?? 0) < 0;
+
 /** A thread you have opened since it last changed. */
 /** @param {Pick<Ticket, 'id' | 'updated_at'>} t */
 export const isSeen = (t) => {

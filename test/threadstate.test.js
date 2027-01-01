@@ -308,6 +308,7 @@ test('rowUnread: an unseen row is unread only when it has something for a person
   ];
   for (const [over, what, usage] of notForPerson) assert.equal(unread(over, usage), false, what);
   assert.equal(rowUnread(t({ state: 'ready' }), rowState(t({ state: 'ready' }), null, NOW), true), false, 'seen since it changed');
+  for (const row of [t({}), t({ state: 'parked' }), t({ status: 'running' })]) assert.equal(rowUnread(row, rowState(row, null, NOW), false, true), true, 'marked unread by hand shows in any state (#3245)');
 });
 
 test('cardChip: names the kind of card, counts one kind, and gives the oldest kind plus how many more when they differ (#575)', () => {

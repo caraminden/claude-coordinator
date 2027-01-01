@@ -10,7 +10,7 @@
 // a "new" tag (no reflow without input).
 import { hasProblems, onProblems, problems, problemsPart, toFix } from './machine-problems.js';
 /** @import { MachineProblem } from './types/list.js' */
-import { HOME_LINE, api, h, heldWhilePressed, isCoordinator, jumpHref, me, threadHref, view, pacificMonthDay, pacificWeekdayClock } from './base.js';
+import { HOME_LINE, api, h, heldWhilePressed, isCoordinator, jumpHref, me, seenHere, threadHref, view, pacificMonthDay, pacificWeekdayClock } from './base.js';
 import { usage } from './core.js';
 import { mentionMap } from './inbox.js';
 import { emptyCard, schemeHue, schemeTag, statTiles, toneChip } from './look.js';
@@ -119,10 +119,17 @@ export function refreshHomeSoon() {
   timer = setTimeout(refreshHome, 300);
 }
 
+/** The answer's seen times replace the page's, lower ones too (marked unread, #3245), but not what this page set since it `asked`. @param {number} asked */
+function takeSeen(asked) {
+  if (!view) return;
+  for (const [id, at] of Object.entries(data?.seen ?? {})) if ((seenHere.get(Number(id))?.at ?? 0) < asked) (view.seen ??= {})[Number(id)] = at;
+}
+
 export async function refreshHome() {
   if (!view?.home) return;
   const mine = ++reads;
   const who = me;
+  const asked = Date.now();
   // Its time zone rides along, for the night hold on its person's machine notices (friends' PCs F2): kept only when it changes.
   const got = await api(`api/home?tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`).catch(() => null);
   // Two reads overlap: the older answer, landing last, must not draw over the newer (as inbox.js).
@@ -132,6 +139,7 @@ export async function refreshHome() {
   failed = !got;
   if (!got) return void drawPanel();
   data = { ...got, me };
+  takeSeen(asked);
   try {
     localStorage.setItem(CACHE, JSON.stringify(data));
   } catch {}
@@ -216,9 +224,9 @@ function drawRows() {
   const rows = groups();
   const tickets = new Map((data?.tickets ?? []).map((t) => [t.id, t]));
   // A scheme's rows read seen times and mentions from the open scheme; Home's come from every scheme (ticket ids are global).
-  // Seen times only grow, so the newer of the two wins.
+  // A new answer's seen times are taken as it lands (takeSeen); here only the ones the open scheme hasn't got.
   // Object.entries gives string ids; the data is keyed by ticket number, so they are typed as numbers (indexing is the same at run time).
-  if (view) for (const [id, at] of /** @type {[number, number][]} */ (/** @type {unknown} */ (Object.entries(data?.seen ?? {})))) if (!((view.seen?.[id] ?? -Infinity) >= at)) (view.seen ??= {})[id] = at;
+  if (view) for (const [id, at] of /** @type {[number, number][]} */ (/** @type {unknown} */ (Object.entries(data?.seen ?? {})))) if (view.seen?.[id] === undefined) (view.seen ??= {})[id] = at;
   for (const [id, m] of mentionMap(data?.items ?? [])) if (!mentions.has(id)) mentions.set(id, m);
   // The first answer of a visit sorts each scheme as its own list does: Taskmaster first, then by urgency.
   const order = [...rows.keys()].filter((id) => tickets.has(id)).sort((a, b) => Number(isCoordinator(/** @type {Ticket} */ (tickets.get(b)))) - Number(isCoordinator(/** @type {Ticket} */ (tickets.get(a)))) || byUrgency(/** @type {Ticket} */ (tickets.get(a)), /** @type {Ticket} */ (tickets.get(b)), usage));

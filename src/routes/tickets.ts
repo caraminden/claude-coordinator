@@ -526,6 +526,12 @@ export const ticketRoutes: Route[] = [
       // they had open at its latest update closes (#811).
       const body = await readJson(req).catch((): JsonBody => ({}));
       if (body?.left === true) return json(res, 200, { seen_at: store.seenAt(session.name, id), closed: app.runner.closeIfSeen(id, session.name) });
+      // `unread`: marked unread from its menu (#3245), on all their tabs. It stays so until they open it or mark it read.
+      if (body?.unread === true) {
+        const seen_at = await store.markUnread(session.name, id);
+        app.broadcast({ type: 'seen', name: session.name, projectId: ticket.project_id, ticketId: id, seen_at, mention: false });
+        return json(res, 200, { seen_at });
+      }
       const unread = (store.seenAt(session.name, id) ?? 0) < ticket.updated_at;
       const mention = clearMentions(store, session.name, id);
       const seen_at = await store.markSeen(session.name, id);

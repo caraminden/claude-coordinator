@@ -5,7 +5,7 @@ import { inScope, scoped } from '../read-scope.ts';
 import type { Store } from '../db.ts';
 
 export const seenQueries = {
-  /** When `name` last looked at each of a project's threads: ticket id -> time. */
+  /** When `name` last looked at each of a project's threads: ticket id -> time, negative once they marked it unread (markUnread). */
   seenTimes(this: Store, name: string, projectId: number): Record<number, number> {
     // In a read scope (#1527) one read for every scheme: the scheme list asked twice a scheme, each walking all their marks.
     if (inScope(this.db)) {
@@ -25,7 +25,7 @@ export const seenQueries = {
     return Object.fromEntries(rows.map((r) => [r.ticket_id, r.seen_at]));
   },
 
-  /** When `name` last had this minion open, or 0. */
+  /** When `name` last had this minion open, or 0; negative once they marked it unread. */
   seenAt(this: Store, name: string, ticketId: number): number {
     const row = this.db.prepare('SELECT seen_at FROM ticket_seen WHERE name = ? AND ticket_id = ?').get(name, ticketId) as { seen_at: number } | undefined;
     return row?.seen_at ?? 0;
@@ -35,6 +35,12 @@ export const seenQueries = {
     const now = Date.now();
     this.db.prepare('INSERT INTO ticket_seen (name, ticket_id, seen_at) VALUES (?, ?, ?) ON CONFLICT(name, ticket_id) DO UPDATE SET seen_at = excluded.seen_at').run(name, ticketId, now);
     return now;
+  },
+
+  /** `name` marks it unread: the time they last looked, turned negative, so it reads as never seen and the chat still opens at what came since. */
+  async markUnread(this: Store, name: string, ticketId: number): Promise<number> {
+    const row = this.db.prepare('INSERT INTO ticket_seen (name, ticket_id, seen_at) VALUES (?, ?, -1) ON CONFLICT(name, ticket_id) DO UPDATE SET seen_at = -ABS(seen_at) RETURNING seen_at').get(name, ticketId) as { seen_at: number };
+    return row.seen_at;
   },
 
   /** The minions `name` pinned in a project, oldest pin first (#179). */

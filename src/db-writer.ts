@@ -146,6 +146,7 @@ export const WRITES = [
 export const ASYNC_WRITES = [
   'recordTurn',
   'markSeen',
+  'markUnread',
   'syncArtifacts',
   // App turns and tool calls (#3080).
   'setAppRequestWaiting',

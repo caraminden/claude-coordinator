@@ -1,7 +1,7 @@
 // The scheme switcher and the minions list: search and rows.
 import { weekShare } from './cost.js';
 import { gloss } from './help-words.js';
-import { account, ago, openView, todayPacific, api, costText, dismissedWhen, h, noAutofill, isCoordinator, heldWhilePressed, phase, isSeen, jumpHref, listGroupsOf, me, setView, statusLabel, taskmasterLabel, TYPES, threadFullName, threadHref, view } from './base.js';
+import { account, ago, openView, todayPacific, api, costText, dismissedWhen, h, noAutofill, isCoordinator, heldWhilePressed, phase, isSeen, jumpHref, listGroupsOf, markedUnread, me, setView, statusLabel, taskmasterLabel, TYPES, threadFullName, threadHref, view } from './base.js';
 /** @import { CardLink, SchemeListed, Ticket, View } from './types.js' */
 /** @import { ListedTicket as Row, MemoryHit, RowState, WaitRow } from './types/list.js' */
 /** @import { Tips } from './ui/tip.js' */
@@ -447,7 +447,7 @@ function renderClosedFoot() {
 /** @param {Ticket} t */
 function closedKey(t) {
   const note = openView().personNotes?.[t.id];
-  return `${openView().id === t.id}|${isSeen(t)}|${ago(t.updated_at)}|${note ? `${note.text}${note.by}` : ''}|${othersIn(t).join()}|${me}`;
+  return `${openView().id === t.id}|${isSeen(t)}|${markedUnread(t.id)}|${ago(t.updated_at)}|${note ? `${note.text}${note.by}` : ''}|${othersIn(t).join()}|${me}`;
 }
 
 /** Fills the Dismissed list with its rows (none while it is shut), building only the rows that are new or changed. */
@@ -743,7 +743,7 @@ export function threadRow(t, href = threadHref(t)) {
   // Asleep (#1636; Cara picked "Stay put, dimmed", 2026-11-22): it keeps its place, dimmed with a moon, no tint and grey chips; Wake is in its chat header.
   const asleep = !coord && t.status !== 'closed' && !!t.asleep;
   const yours = !coord && !asleep && st.rank === 0 ? ' yours' : '';
-  const unread = !coord && rowUnread(t, st, isSeen(t)) ? ' unread' : '';
+  const unread = !coord && rowUnread(t, st, isSeen(t), markedUnread(t.id)) ? ' unread' : '';
   // No one-tap replies on list rows (#130): a stray tap on "Merge it" would ship work nobody opened.
   return h(
     'a',

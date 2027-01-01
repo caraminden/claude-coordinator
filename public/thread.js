@@ -13,7 +13,7 @@ import { catchUpCard, pausedScheme } from './scheme-pause.js';
 import { drawLive, liveSlot } from './live-card.js';
 import { toast } from './ui/status.js';
 import { atBottom, cachedEvents, catchUpEvents, chatScroller, eventsUrl, forgetGrown, loadEvents, followChat, keptOpen, loadEarlier, markdown, scrollToBottom, scrollToUnread, sending, setSending, jumpWaits, takeJump, threadRefs, usage } from './core.js';
-import { markSeen } from './seen.js';
+import { openedChat } from './seen.js';
 import { alertNote, composer, outbox } from './composer.js';
 import { arrivedInChat } from './unsent-words.js';
 import { TRACKING } from './heldmsg.js';
@@ -185,10 +185,10 @@ function watchYourScrolling() {
 export async function mountChat(chatId, ticket, page, fromCache) {
   renderTicketHead();
   openView().page = page;
-  openView().openedSeenAt = openView().seen?.[chatId] ?? 0;
+  openView().openedSeenAt = Math.abs(openView().seen?.[chatId] ?? 0); // negative: marked unread
   renderHistory();
   if (ticket.branch) refreshBranch(chatId);
-  markSeen(chatId);
+  openedChat(chatId);
   // Opened by a link to one thing in it (an inbox item, a notification), at that thing.
   const jump = takeJump();
   // Open at the first thing you haven't seen, marked New; a minion you've never opened, at the top of

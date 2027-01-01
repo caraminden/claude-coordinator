@@ -1,13 +1,13 @@
 // Citadel's own right-click menu on its pages (#1663; Cara picked take B on #1661, 2026-11-22: "B · Citadel's own menu").
 // Right-click (or Shift+F10 / the Menu key) on a minion row, a scheme (#3242), a message, a card, a file, a code block, a release, a link
 // or empty space: a menu headed by what it is, "Point at this", "Point and draw…" and "That was wrong" (#3143: with the page's last minute) first (they took the 🎯 button's
-// place on a mouse), then that thing's own actions. Every action is one the server already took: nearly all have a button too (not Rename or Mark read). Text boxes and
+// place on a mouse), then that thing's own actions. Every action is one the server already took: nearly all have a button too (not Rename, Mark read or Mark unread). Text boxes and
 // Shift+right-click keep the browser's menu. The menu itself is Citadel UI's (ui/menu.js), which apps get too.
-import { account, dismissedWhen, isCoordinator, jumpHref, me, pacificIso, taskmasterName, threadHref, view } from './base.js';
+import { account, dismissedWhen, isCoordinator, isSeen, jumpHref, markedUnread, me, pacificIso, taskmasterName, threadHref, view } from './base.js';
 import { drawAll } from './bubbles.js';
 import { stopChat } from './core.js';
 import { renderSidebar } from './sidebar.js';
-import { jobOf } from './threadstate.js';
+import { jobOf, rowState, rowUnread } from './threadstate.js';
 import { freshSession, renderTicketHead, setAsleep, setStatus, togglePin, unpark } from './thread-head.js';
 import { fileRows, setPinned } from './artifacts.js';
 import { appReload } from './frames.js';
@@ -19,7 +19,7 @@ import { modelItems } from './model-pickers.js';
 import { otherOwner, takeOver } from './payer.js';
 import { openRename } from './rename-minion.js';
 import { pause, scheduleById } from './schedules.js';
-import { markRead } from './seen.js';
+import { markRead, markUnread } from './seen.js';
 import { renderMachineList } from './settings-machines.js';
 import { PAUSES } from './this-computer.js';
 import { PICKABLE, describe, pageName, pointAtElement, pointChoices, pointElsewhere } from './pick.js';
@@ -31,6 +31,7 @@ import { readSelection, selectionActions } from './selectact.js';
 import { mountMenus } from './ui/menu.js';
 import { heldSaid, toggleStartNow, toggleUrgent } from './worker-line.js';
 import { copyText } from './ui/markdown.js';
+import { usage } from './usage-meters.js';
 import { toast } from './ui/status.js';
 
 /** @import { Ticket } from './types.js' */
@@ -265,6 +266,7 @@ function minionMenu(row, t) {
         if (view?.id === t.id) location.hash = `#/p/${t.project_id}`;
       },
     });
+  const unread = rowUnread(t, rowState(t, usage), isSeen(t), markedUnread(t.id)); // as its list row shows it; the chat title and Needs you have no dot
   const owner = otherOwner(t);
   const mine = !!me && String(t.properties?.assigned ?? '').toLowerCase() === me.toLowerCase();
   const pins = view?.projectId === t.project_id ? view?.pins : null; // your pins of the open scheme are the only ones the page has
@@ -276,7 +278,7 @@ function minionMenu(row, t) {
     items: [
       ...pointItems(row),
       view?.id !== t.id && { label: `Open ${ref}`, icon: '→', keys: 'Enter', run: () => (row instanceof HTMLAnchorElement ? row.click() : (location.hash = threadHref(t))) },
-      row.matches('.unread') && needsServer({ label: 'Mark read', icon: '✓', run: () => markRead(t) }),
+      !coord && needsServer(unread ? { label: 'Mark read', icon: '✓', run: () => markRead(t) } : { label: 'Mark unread', icon: '●', run: () => markUnread(t) }),
       !coord && pins && needsServer({ label: pins.includes(t.id) ? 'Unpin' : 'Pin to the top of my list', icon: '📌', run: () => togglePin(t) }),
       !coord && live && !!me && !mine && needsServer({ label: owner ? `Take over from ${owner}` : 'Assign to me', icon: '☺', run: () => takeOver(t, redraw) }),
       !coord && live && needsServer({ label: t.urgent ? `Take off Urgent (set by ${t.urgent.by})` : 'Mark Urgent', icon: '!', run: () => toggleUrgent(t) }),

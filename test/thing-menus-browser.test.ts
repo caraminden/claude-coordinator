@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { after, afterEach, before, test } from 'node:test';
 import { Store } from '../src/db.ts';
 import { chromium, launch, rightClick, waitFor, type Browser, type Page } from './browser.ts';
-import { bootServer, until, type Booted } from './helpers.ts';
+import { bootServer, holds, until, type Booted } from './helpers.ts';
 
 const bin = chromium();
 const skip = !bin && 'no headless Chromium in ~/.cache/ms-playwright';
@@ -206,6 +206,52 @@ test('a file is pinned from its row in Files', { skip }, async () => {
   await until('no pins', async () => (await pins()) === 0);
 });
 
+test('a read minion is marked unread: kept over a reload, on your other tabs, and while its chat stays open', { skip }, async () => {
+  const t = await start('Polish the silver');
+  const store = new Store(join(srv.root, 'data', 'coordinator.db'));
+  store.updateTicket(t.id, { status: 'idle', state: null }); // idle: nothing in it asks for a person, so only the mark shows a dot
+  const row = rowOf(t.id);
+  const shows = (page: Page, unread: boolean, what: string) => waitFor(page, what, `document.querySelector(${JSON.stringify(row)})?.matches(".unread") === ${unread}`);
+  const saved = async () => (await srv.call(`/api/projects/${scheme}`)).data.seen[t.id] as number;
+  const title = '#ticket-head h2';
+  const page = await open(`#/p/${scheme}/t/${t.number}`, title);
+  await until('the open chat to be marked seen', async () => (await saved()) > 0);
+  const other = await open(`#/p/${scheme}/t/${t.number}`, title);
+  const list = await home(t.id);
+  await shows(list, false, 'a read row');
+
+  await rightClick(page, title);
+  await pick(page, 'Mark unread');
+  await shows(page, true, 'unread at once');
+  await shows(list, true, 'unread on another tab');
+  await shows(other, true, 'unread on a tab with its chat open');
+  // News in the open chat, and time for a mark of its own (800 ms) to go.
+  await srv.call(`/api/tickets/${t.id}`, { title: 'Polish the silver twice' }, 'PATCH');
+  await waitFor(page, 'the news', `document.querySelector('${title}').textContent.includes('twice')`);
+  await holds('unread on the server', async () => (await saved()) < 0, { ms: 1200 });
+  await shows(page, true, 'still unread here');
+
+  await page.eval('window.old = true, location.reload()');
+  await waitFor(page, 'the chat again', `!window.old && !!document.querySelector('${title}')`);
+  await holds('unread on the server after a reload', async () => (await saved()) < 0, { ms: 1200 });
+  await shows(page, true, 'unread after a reload of its open chat');
+
+  // Marked read, then unread again from the list, then opened.
+  await rightClick(list, row);
+  await pick(list, 'Mark read');
+  await shows(list, false, 'read');
+  await shows(page, false, 'read on the other tab');
+  await rightClick(list, row);
+  await pick(list, 'Mark unread');
+  await shows(list, true, 'unread from the list');
+  await until('it to be saved', async () => (await saved()) < 0);
+  await list.eval(`document.querySelector(${JSON.stringify(row)}).click()`);
+  await shows(list, false, 'read once opened');
+  await until('the read to be saved', async () => (await saved()) > 0);
+  await shows(page, false, 'read on the other tab too');
+  store.db.close();
+});
+
 test('Home, whose schemes are not open, shows each change on its own row', { skip }, async () => {
   const t = await start('Weigh the gold');
   const store = new Store(join(srv.root, 'data', 'coordinator.db'));
@@ -231,6 +277,10 @@ test('Home, whose schemes are not open, shows each change on its own row', { ski
         return document.querySelector('.home-panel ${row}').matches('.unread');
       })()`);
       assert.equal(unread, false, 'the row is read at once');
+      await offers('Mark unread');
+      await pick(page, 'Mark unread');
+      await waitFor(page, 'the row unread', `document.querySelector('.home-panel ${row}').matches('.unread')`);
+      await holds("the row's unread look, past Home's own refetch", () => page.eval(`document.querySelector('.home-panel ${row}').matches('.unread')`), { ms: 1000 });
     }
     await offers('Mark Urgent');
     await pick(page, 'Mark Urgent');

@@ -1,6 +1,6 @@
 // Seen marks and leaving: the open chat is marked seen while it can be seen (base.js chatInSight), and a finished
 // minion you saw closes once you leave it (#811, #1851).
-import { api, chatInSight, me, openView, threadLabel, view } from './base.js';
+import { api, chatInSight, markedUnread, me, openView, seenHere, threadLabel, view } from './base.js';
 import { showFrame } from './frames.js';
 import { redrawHome, refreshHomeSoon } from './home.js';
 import { onSeenItems, refreshInbox } from './inbox.js';
@@ -36,10 +36,12 @@ export function coverWith(name, src) {
   reportPresence();
 }
 
-const seenTimers = new Map(); // chat id → sends its waiting mark now
+/** @type {Map<number, (drop?: boolean) => void>} */
+const seenTimers = new Map(); // chat id → sends its waiting mark now, or drops it
 /** Record that you have looked at the open chat as it is now (shortly, so a burst of updates sends one), if it can be seen. */
 /** @param {number} ticketId */
 export function markSeen(ticketId) {
+  if (markedUnread(ticketId)) return; // open as you marked it unread: it stays so until you open it again (#3245)
   if (!chatInSight()) return void (view?.id === ticketId && (view.sawAt ??= 0));
   if (view?.id === ticketId) delete view.sawAt;
   // The unread mark goes at once (Cara, 2026-11-08: "assume things will work instantly"); the server's time replaces ours when it answers.
@@ -49,45 +51,91 @@ export function markSeen(ticketId) {
     scheduleSidebar();
   }
   if (seenTimers.has(ticketId)) return;
-  const send = async () => {
+  const answered = setHere(ticketId);
+  /** @param {boolean} [drop] */
+  const send = async (drop) => {
     clearTimeout(timer);
     seenTimers.delete(ticketId);
-    if (!me) return;
+    if (drop || !me) return void answered();
     try {
       const { seen_at } = await api(`api/tickets/${ticketId}/seen`, { method: 'POST', body: {} });
-      if (view?.kind !== 'project') return;
+      if (!answered() || view?.kind !== 'project') return;
       if (view.seen[ticketId] === seen_at) return; // nothing changed: no second redraw per update (#1532)
       view.seen[ticketId] = seen_at;
       scheduleSidebar();
-    } catch {}
+    } catch {
+      answered();
+    }
   };
   const timer = setTimeout(send, 800);
   seenTimers.set(ticketId, send);
 }
 
-/** Mark a minion read from its row's menu (#3242), without opening it: its unread mark goes at once. @param {import('./types.js').Ticket} t */
-export function markRead(t) {
+/** This page set a minion's seen time. Call what it returns once the server answers: false when a later click here has replaced it. @param {number} id */
+function setHere(id) {
+  const mine = { at: Infinity };
+  seenHere.set(id, mine);
+  return () => {
+    mine.at = Date.now();
+    return seenHere.get(id) === mine;
+  };
+}
+
+// The chat a reload came back to: you didn't open it, so one you marked unread stays unread.
+let reloadedAt = /** @type {PerformanceNavigationTiming | undefined} */ (globalThis.performance?.getEntriesByType?.('navigation')[0])?.type === 'reload' ? location.hash : null;
+
+let reopened = 0; // the chat opened while marked unread: word of that mark may still be on its way here
+
+/** You opened this chat: seen, also when you had marked it unread. @param {number} ticketId */
+export function openedChat(ticketId) {
+  const reloaded = location.hash === reloadedAt;
+  reloadedAt = null;
+  reopened = 0;
+  if (!reloaded && view && markedUnread(ticketId)) {
+    view.seen[ticketId] = -view.seen[ticketId];
+    reopened = ticketId;
+    scheduleSidebar();
+  }
+  markSeen(ticketId);
+}
+
+/** Set a minion's seen time from its menu, shown at once. @param {import('./types.js').Ticket} t @param {number} at @param {{ unread?: true }} body @param {string} word */
+function setSeen(t, at, body, word) {
   const was = view?.seen?.[t.id];
-  /** @param {number | undefined} at */
-  const show = (at) => {
-    if (view) view.seen = { ...view.seen, [t.id]: /** @type {number} */ (at) };
+  /** @param {number | undefined} time */
+  const show = (time) => {
+    if (view) view.seen = { ...view.seen, [t.id]: /** @type {number} */ (time) };
     scheduleSidebar();
     redrawHome();
   };
+  let answered = () => true;
   optimistic({
     sets: `seen:${t.id}`,
-    apply: () => show(t.updated_at),
-    send: () => api(`api/tickets/${t.id}/seen`, { method: 'POST', body: {} }),
+    apply: () => {
+      seenTimers.get(t.id)?.(true); // the open chat's own mark, still waiting
+      answered = setHere(t.id);
+      show(at);
+    },
+    send: () => api(`api/tickets/${t.id}/seen`, { method: 'POST', body }).finally(() => answered()),
     undo: () => show(was),
-    label: `mark ${threadLabel(t)} read`,
+    label: `mark ${threadLabel(t)} ${word}`,
   }).then(refreshInbox, () => {});
 }
 
-/** You read a minion, maybe in another tab or on another device; what others read isn't yours. */
+/** Mark a minion read from its row's menu (#3242), without opening it. @param {import('./types.js').Ticket} t */
+export const markRead = (t) => setSeen(t, t.updated_at, {}, 'read');
+
+/** Mark a minion unread from its menu (#3245), to come back to. Negative, as the server keeps it. @param {import('./types.js').Ticket} t */
+export const markUnread = (t) => setSeen(t, -Math.abs(view?.seen?.[t.id] || 1), { unread: true }, 'unread');
+
+/** You read a minion or marked it unread (a negative time), maybe in another tab or on another device; what others read isn't yours. */
 /** @param {{ name: string, projectId: number, ticketId: number, seen_at: number, mention: boolean }} msg */
 export function onSeen({ name, projectId, ticketId, seen_at, mention }) {
   if (name !== me || view?.kind !== 'project') return;
-  if (view.seen && (view.seen[ticketId] ?? 0) < seen_at) {
+  // Marked unread elsewhere with its chat open here too: this tab's waiting mark would undo it.
+  if (seen_at < 0 && reopened !== ticketId) seenTimers.get(ticketId)?.(true);
+  // While a click of this page's is on its way, that is what shows.
+  if (view.seen && seenHere.get(ticketId)?.at !== Infinity && (seen_at < 0 || (view.seen[ticketId] ?? 0) < seen_at)) {
     view.seen[ticketId] = seen_at;
     scheduleSidebar();
   }

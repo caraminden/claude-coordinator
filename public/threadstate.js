@@ -22,9 +22,10 @@ export function byUrgency(a, b, usage, now = Date.now()) {
  * person: your move, ready or complete, stuck or blocked. Never while it works, waits on a land, CI, a deploy or the usage
  * limit, or is parked or dismissed (#576; Cara, 2026-11-11: "isnt that for when there is something you need to do?").
  * By rank, not family: a wait recolours the chip (CI passed is green) without making it your move. `st` is its rowState.
- * @param {Row} t @param {RowState} st @param {unknown} seen
+ * One you marked unread yourself (`marked`, #3245) shows it in any state.
+ * @param {Row} t @param {RowState} st @param {unknown} seen @param {boolean} [marked]
  */
-export const rowUnread = (t, st, seen) => !seen && (st.rank === 0 || st.rank === LOOK || (st.rank === 2 && t.state === 'blocked'));
+export const rowUnread = (t, st, seen, marked) => marked || (!seen && (st.rank === 0 || st.rank === LOOK || (st.rank === 2 && t.state === 'blocked')));
 
 /**
  * A thread's state pill, coloured by family (one meaning each): you (amber: an answer of yours is owed, with how

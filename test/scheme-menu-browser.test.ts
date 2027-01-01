@@ -2,7 +2,7 @@
 // there, or send a "point at this" to either the current minion, taskmaster, or citadels taskmaster"). Headless Chromium,
 // real server, in a scheme other than Citadel (id 2, HOME_SCHEME).
 import assert from 'node:assert/strict';
-import { after, before, test } from 'node:test';
+import { after, afterEach, before, test } from 'node:test';
 import { bootServer, until, type Booted } from './helpers.ts';
 import { chromium, launch, waitFor, type Browser, type Page } from './browser.ts';
 
@@ -31,8 +31,15 @@ after(async () => {
   await srv?.stop();
 });
 
+// Each page holds a live stream open, and Chromium allows six connections to a host: a sixth page's requests would wait.
+const pages: Page[] = [];
+afterEach(async () => {
+  for (const p of pages.splice(0)) await p.send('Page.navigate', { url: 'about:blank' });
+});
+
 async function open(hash: string, ready: string) {
   const page = await browser.page('data:text/html,<script>window.ready=true</script>', { width: 1280, height: 800 });
+  pages.push(page);
   const [name, value] = srv.cookie.split('=');
   await page.send('Network.setCookie', { name, value, url: srv.base });
   await page.send('Page.navigate', { url: `${srv.base}/${hash}` });
@@ -121,20 +128,53 @@ test("a point sent to another chat keeps your place and both chats' unsent text"
   assert.equal(await page.eval(`JSON.parse(localStorage.getItem("cc-draft:${citadelTm}"))`), 'their draft');
 });
 
-test('a point that could not be sent waits, picture and words, in the next box for that chat', { skip }, async () => {
+test('points that could not be sent wait whole, each its own, until opened again', { skip }, async () => {
   const page = await chat();
   await page.send('Network.enable');
   await page.send('Network.setBlockedURLs', { urls: ['*/messages'] });
-  await rightClick(page, '#log .msg.user');
-  await pick(page, "…for Citadel's Taskmaster");
-  await waitFor(page, 'the crop', '!!document.querySelector(".point-dialog .attachments img")');
-  await page.eval('(() => { const t = document.querySelector(".point-dialog textarea"); t.value = "do not lose me"; t.dispatchEvent(new Event("input", { bubbles: true })); t.form.requestSubmit(); })()');
-  const button = (label: string) => `[...document.querySelectorAll(".cui-toast-action")].find((b) => b.textContent === ${JSON.stringify(label)})`;
-  await waitFor(page, 'the failure', `!!${button('Retry')}`);
-  await waitFor(page, 'the last word', `!!${button('Open it again')}`); // once Retry has had its 8 s
-  await page.eval(`${button('Open it again')}.click()`);
-  await waitFor(page, 'the box again', '!!document.querySelector(".point-dialog .point-chip") && !!document.querySelector(".point-dialog .attachments img")');
-  assert.equal(await page.eval('document.querySelector(".point-dialog textarea").value'), 'do not lose me');
+  const point = async () => {
+    await rightClick(page, '#log .msg.user');
+    await pick(page, "…for Citadel's Taskmaster");
+    await waitFor(page, 'the crop', '!!document.querySelector(".point-dialog .attachments img")');
+  };
+  const say = (words: string) => page.eval(`(() => { const t = document.querySelector(".point-dialog textarea"); t.value = ${JSON.stringify(words)}; t.dispatchEvent(new Event("input", { bubbles: true })); t.form.requestSubmit(); })()`);
+  const toast = (words: string) => waitFor(page, words, `document.querySelector(".cui-toast")?.textContent.includes(${JSON.stringify(words)})`);
+  const box = () => page.eval('(() => { const d = document.querySelector(".point-dialog"); return d && [d.querySelector("textarea").value, d.querySelectorAll(".point-chip").length, d.querySelectorAll(".attachments img").length]; })()');
+  await point();
+  await say('words one');
+  await toast('Retry');
+  await point();
+  await say('second');
+  await toast('(and 1 more)'); // once their shared Retry has had its 8 s
+  await point();
+  assert.deepEqual(await box(), ['', 1, 1], 'a new point starts with nothing of theirs');
+  await page.eval('document.querySelector(".point-dialog").close()');
+  await waitFor(page, 'the box to go', '!document.querySelector(".point-dialog")');
+  await toast('(and 1 more)');
+  await page.send('Network.setBlockedURLs', { urls: [] });
+  await undo(page);
+  await waitFor(page, 'the box again', '!!document.querySelector(".point-dialog .attachments img")');
+  assert.deepEqual(await box(), ['words one', 1, 1]);
+  await page.eval('document.querySelector(".point-dialog textarea").form.requestSubmit()');
+  await until('the first to arrive', async () => JSON.stringify((await srv.call(`/api/tickets/${(await scheme(citadel)).coordinator_id}/events?after=0`)).data).includes('words one'));
+});
+
+test('a list fetched while a pause saves leaves it paused on the page', { skip }, async () => {
+  const page = await chat();
+  const stale = await page.eval<boolean>(`(async () => {
+    const at = (f) => new URL(f, document.querySelector('script[type=module][src]').src).href;
+    const { withSaves, savingScheme } = await import(at('inbox.js'));
+    const { view } = await import(at('base.js'));
+    const before = structuredClone(view.projects);
+    view.projects.find((p) => p.id === 2).paused = { at: 1, by: 'me' };
+    let done;
+    const saving = savingScheme(2, new Promise((r) => (done = r)));
+    const during = !!withSaves(before).find((p) => p.id === 2).paused;
+    done();
+    await saving;
+    return during && !withSaves(before).find((p) => p.id === 2).paused;
+  })()`);
+  assert.ok(stale);
 });
 
 test('a row keeps its Open from a page a switch would stay on, wherever on the row the click lands', { skip }, async () => {

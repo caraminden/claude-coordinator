@@ -2,7 +2,7 @@
 // minion, taskmaster, or citadels taskmaster"): a small box over the page you're on, with the chip and the crop, that
 // sends straight to that chat. You stay where you are, and neither chat's own message box is touched.
 import { api, h } from './base.js';
-import { cardAttachments, loadDraft, SEND_MS, saveDraft } from './composer.js';
+import { cardAttachments, SEND_MS } from './composer.js';
 import { sending, setSending } from './core.js';
 import { looksSecret } from './secret-check.js';
 import { mountComposer } from './ui/composer.js';
@@ -11,22 +11,29 @@ import { optimistic } from './ui/optimistic.js';
 import { toast } from './ui/status.js';
 
 /** @typedef {{ chatId: number, projectId: number, name: string }} PointTo */
+/** What a box sends: `sent` is the words its `sendId` went out with. @typedef {{ to: PointTo, text: string, atts: ReturnType<typeof cardAttachments>, ready: Promise<unknown>, sendId: string, sent?: string }} Point */
 
-/** Chips and pictures whose send failed for good, by chat: they wait for that chat's next box, as the words do. @type {Map<number, ReturnType<typeof cardAttachments>>} */
-const unsent = new Map();
+/** Points whose send failed for good, oldest first: each waits whole, to be opened again. @type {Point[]} */
+const unsent = [];
 
 /**
  * @param {PointTo} to
- * @param {import('./last-minute-note.js').Note | null} note null: the box only brings back what wasn't sent
+ * @param {import('./last-minute-note.js').Note} note
  * @param {Promise<Blob | null>} cropping the picture, which joins the box when it's ready
  */
 export function openPointBox(to, note, cropping) {
-  const draftKey = `cc-point:${to.chatId}`; // the words typed here, kept apart from that chat's own draft
-  const atts = unsent.get(to.chatId) ?? cardAttachments(to.chatId, () => {});
-  if (note) atts.addNote(note);
-  const cropped = cropping.then((crop) => (crop ? atts.add([new File([crop], 'pointed.png', { type: crop.type })], true) : undefined));
+  const atts = cardAttachments(to.chatId, () => {});
+  atts.addNote(note);
+  const ready = cropping.then((crop) => (crop ? atts.add([new File([crop], 'pointed.png', { type: crop.type })], true) : undefined));
+  // The words typed here are kept apart from that chat's own draft.
+  show({ to, text: '', atts, ready, sendId: crypto.randomUUID() }, `cc-point:${to.chatId}`);
+}
+
+/** @param {Point} point @param {string} [draftKey] */
+function show(point, draftKey) {
+  const { to, atts } = point;
   const host = h('div', { class: 'point-box' }, atts.el);
-  const dialog = openDialog({ title: `Point this out to ${to.name}`, className: 'point-dialog', body: host });
+  const dialog = openDialog({ title: `Point this out to ${to.name}`, className: 'point-dialog', body: host, onClose: remind });
   const box = mountComposer(host, {
     placeholder: 'What about it?',
     draftKey,
@@ -35,41 +42,45 @@ export function openPointBox(to, note, cropping) {
       return !looksSecret(text) || confirm('This looks like it holds a password or key, and chats are kept. Send it anyway?');
     },
     send: (/** @type {string} */ text) => {
-      unsent.delete(to.chatId);
       dialog.close();
-      post(to, text, atts, cropped, draftKey);
+      post({ ...point, text });
     },
   });
-  box.textarea.focus();
+  if (point.text) box.value = point.text;
+  box.focus();
 }
 
-/**
- * @param {PointTo} to
- * @param {string} text
- * @param {ReturnType<typeof cardAttachments>} atts
- * @param {Promise<unknown>} cropped
- * @param {string} draftKey
- */
-function post(to, text, atts, cropped, draftKey) {
-  const sendId = crypto.randomUUID(); // the server takes it once, however often it's tried
-  let tries = 0;
+/** One toast for whatever still waits, up until it's tapped: again after each box, since a newer toast may have taken its place. */
+function remind() {
+  const [next] = unsent;
+  if (!next) return;
+  const more = unsent.length > 1 ? ` (and ${unsent.length - 1} more)` : '';
+  toast(`Not sent to ${next.to.name}${more}`, { tone: 'warn', ms: 3_600_000, action: { label: 'Open it again', run: () => show(/** @type {Point} */ (unsent.shift())) } });
+}
+
+/** @param {Point} point */
+function post(point) {
+  const { to, text, atts, ready } = point;
+  let { sendId, sent } = point;
   setSending(sending + 1); // a reload now would lose it
   optimistic({
     key: `send:${to.chatId}`,
     label: `send it to ${to.name}`,
     apply: () => toast(`Sent to ${to.name}`, { action: { label: 'Open', run: () => (location.hash = `#/p/${to.projectId}`) } }),
     send: async () => {
-      await cropped;
+      await ready;
       const said = [text, ...atts.items.flatMap((i) => (i.note ? [i.note.text] : []))].filter(Boolean).join('\n\n');
       const images = atts.items.flatMap(({ mediaType, data }) => (data ? [{ mediaType, data }] : []));
-      return api(`api/tickets/${to.chatId}/messages`, { method: 'POST', body: { text: said, images, sendId, ...(tries++ ? { again: true } : {}) }, ms: SEND_MS });
+      // The server takes an id once, however often it's tried; opened again and reworded, it is a new message.
+      const again = sent === said;
+      if (sent != null && !again) sendId = crypto.randomUUID();
+      sent = said;
+      return api(`api/tickets/${to.chatId}/messages`, { method: 'POST', body: { text: said, images, sendId, ...(again ? { again: true } : {}) }, ms: SEND_MS });
     },
   })
     .catch(() => {
-      // The toast went without a Retry: it all waits in this box for next time.
-      if (text && !loadDraft(draftKey)) saveDraft(draftKey, text);
-      if (!unsent.has(to.chatId)) unsent.set(to.chatId, atts);
-      toast(`Not sent to ${to.name}`, { tone: 'warn', ms: 15_000, action: { label: 'Open it again', run: () => openPointBox(to, null, Promise.resolve(null)) } });
+      unsent.push({ ...point, sendId, sent });
+      remind();
     })
     .finally(() => setSending(sending - 1));
 }

@@ -352,6 +352,9 @@
 @starting-style { :where(.cui-menu[data-sheet]:popover-open) { opacity: 1; transform: translateY(100%); } }
 :where(.cui-menu[data-sheet] .cui-menu-head) { position: relative; flex-wrap: wrap; padding-top: 18px; touch-action: none; }
 :where(.cui-menu-grab) { position: absolute; top: 7px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: var(--citadel-border); }
+/* A sheet is opened by touch: no ring on the sheet itself, and no keyboard for a row's shortcut. */
+:where(.cui-menu[data-sheet]):focus { outline: none; }
+:where(.cui-menu[data-sheet] .cui-menu-keys) { display: none; }
 :where(.cui-menu[data-sheet] .cui-menu-item) { min-height: 48px; padding: 0 12px; font-size: var(--citadel-size-body, 15px); }
 :where(.cui-menu-scrim) { position: fixed; inset: 0; width: auto; height: auto; margin: 0; padding: 0; border: 0; background: rgb(0 0 0 / 0.38); touch-action: none; }
 :where(.cui-menu-sep) { height: 0; margin: 4px 6px; border: 0; border-top: 1px solid var(--citadel-border); }

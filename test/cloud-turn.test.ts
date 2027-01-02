@@ -104,6 +104,13 @@ if (args[0] === '-p') {
     return;
   }
   if (mode === 'mute') process.exit(1);
+  // gone: a question that closes by itself, its text still in the output, and the id only after the time a standing one is given.
+  if (mode === 'gone') {
+    process.stdout.write('\\u276f No, not now\\n  Yes, update\\nenter\\x1b[8Gto\\x1b[11Gconfirm \\u00b7 esc to cancel\\n');
+    setTimeout(() => process.stdout.write('\\x1b[2JCreating cloud session...\\n'), 500);
+    setTimeout(begin, 5000);
+    return;
+  }
   // The task's own words can be on the start screen: these are about an upload, and ask nothing.
   if (mode === 'words') process.stdout.write('Why can we not upload this repository?\\n');
   if (mode === 'hold') { process.stdout.write('Welcome, someone@example.com\\n' + 'x'.repeat(500) + '\\nsomeone@example.com:\\x1b[22Gplan\\x1b[27Glimit\\x1b[33Greached\\n'); setInterval(() => {}, 1000); return; }
@@ -219,6 +226,12 @@ test('a question with No picked that it does not know is never answered, and the
   assert.equal(end.is_error, true);
   assert.match(end.result, /didn't start: Claude Code asked something nobody here answers: .*Trust this repository and my home folder\?/s);
   assert.doesNotMatch(JSON.stringify(evs), /isn't trusted|may have started/, 'no key pressed, no watching for a session that never was');
+});
+
+test('a question that closed by itself is not taken for one still standing: the start carries on', async () => {
+  const branch = 'cloud/t7-gone';
+  const evs = await drive({ branch, text: `Push your result to ${branch}.`, startMs: 15_000 }, { FAKE_MODE: 'gone' });
+  assert.match(texts(evs).at(-1) ?? '', /^first/);
 });
 
 test('a follow-up goes to the same session with -p and reads its next push', async () => {

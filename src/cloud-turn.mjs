@@ -91,8 +91,14 @@ export function keyFor(screen) {
   return null;
 }
 
-/** Whether a whole question stands on the screen that keyFor leaves alone: nobody is there to answer it. @param {string} screen */
-const unanswered = (screen) => !!cursorOn(flatten(screen)) && /Entertoconfirm/i.test(flatten(screen)) && !keyFor(screen);
+/**
+ * Whether a whole question stands on the screen that keyFor leaves alone: nobody is there to answer it. Its last line is the last
+ * thing drawn, so one that closed, or a task's own words, isn't taken for one. @param {string} screen
+ */
+const unanswered = (screen) => {
+  const flat = flatten(screen);
+  return !!cursorOn(flat) && /Entertoconfirm(?:\u00b7esctocancel)?$/i.test(flat) && !keyFor(screen);
+};
 
 /**
  * A result as the session wrote it, checked: it comes from outside, so anything not of its shape is refused.

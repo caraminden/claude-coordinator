@@ -378,13 +378,14 @@ export class MinionQueue {
       });
   }
 
-  /** Take back one queued or refused message (its user_message event id): whether it was waiting. */
+  /** Take back one queued or refused message, or one a pause holds (its user_message event id): whether it was waiting. */
   remove(id: number, eventId: number): boolean {
     const r = this.get(id);
-    if (![...(r.msgs ?? []), ...(r.refused ?? [])].some((m) => m.id === eventId)) return false;
+    if (![...(r.msgs ?? []), ...(r.refused ?? []), ...(r.paused ?? [])].some((m) => m.id === eventId)) return false;
     this.edit(id, (r) => {
       r.msgs = r.msgs?.filter((m) => m.id !== eventId);
       r.refused = r.refused?.filter((m) => m.id !== eventId);
+      r.paused = r.paused?.filter((m) => m.id !== eventId);
     });
     return true;
   }

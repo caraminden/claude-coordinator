@@ -500,3 +500,25 @@ test('a wake that comes due during a pause is handed over once, and arrives once
     outbox.stop();
   }
 });
+
+test('a handed message withdrawn while the pause holds it never arrives (#3269)', async () => {
+  const { store, runner, project, ticket, queue } = scheme();
+  const worker = ticket('Worker');
+  const clock = new FakeClock();
+  const outbox = new Outbox(store, runner, { author: APP_NAME, now: clock.now });
+  await outbox.boot();
+  try {
+    const wake = new TimedWakes(store, outbox).add(worker.id, clock.now() + HOUR, 'the job started', 'Cara');
+    pauseScheme(store, runner, project.id, 'Alex');
+    clock.advance(2 * HOUR);
+    await outbox.poke({ type: 'tick' });
+    assert.equal(queue(worker.id).paused?.length, 1);
+    assert.equal(outbox.withdraw(wake.id, 'the job ended'), true);
+    assert.equal(store.getDelivery(wake.id)!.state, 'dropped');
+    const before = promptCount();
+    resumeScheme(store, runner, project.id, 'Cara', null);
+    assert.deepEqual([queue(worker.id), runner.isRunning(worker.id), promptCount()], [{}, false, before]);
+  } finally {
+    outbox.stop();
+  }
+});

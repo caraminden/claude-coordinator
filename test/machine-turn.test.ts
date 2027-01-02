@@ -338,6 +338,30 @@ test('an ask ends once nothing syncs there or the machine is gone, and says whic
   assert.match(gone.wait.late!.problem, /box-8.* is not connected.*once it is back/);
 });
 
+test('an answer the app cuts off half way is cut off for the turn there too, through both hops (#3264)', { timeout: 60_000 }, async (t) => {
+  const dir = await placed(8);
+  type Ctx = Parameters<Route['handler']>[0];
+  const api = createServer((_req, res) => {
+    res.writeHead(200);
+    res.write('half', () => res.destroy());
+  });
+  const apiPort = await tmp.serve(api);
+  const app = fake<Ctx['app']>({
+    machines: fake<Ctx['app']['machines']>({ authenticate: () => fake<Machine>({ id: 8 }) }),
+    runner: fake<Ctx['app']['runner']>({ turnDir: () => dir }),
+    turnApi: () => `http://127.0.0.1:${apiPort}`,
+  });
+  const agents = router(agentRoutes);
+  const front = createServer((req, res) => void agents(app, req, res, new URL(req.url!, 'http://x'), null).catch((err: HttpError) => sendJson(res, err.status, { error: err.message })));
+  const port = await tmp.serve(front);
+  const w = new Worker({ config: { root: join(root, 'hops'), image: 'img' }, appUrl: `http://127.0.0.1:${port}`, token: 't' });
+  await w.forward();
+  t.after(() => [api, front, w.server!].forEach((x) => x.close()));
+  const res = await fetch(`http://127.0.0.1:${w.port}/api/app-copy/trips`, { headers: { Authorization: 'Bearer 5.t' } });
+  assert.equal(res.status, 200);
+  await assert.rejects(res.text(), /terminated/);
+});
+
 test("a hand-off waits out two slow syncs in a row, another turn's and its own, past a minute, and runs once (#2822)", async (t) => {
   const s = await slowSyncs(t, 7);
   type Ctx = Parameters<Route['handler']>[0];

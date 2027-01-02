@@ -1227,7 +1227,7 @@ fails or is killed. A background job that outlives the turn loses it.
   limit count only what is named, so use it once your data is big. What a full copy leaves out stays out, and a path that is
   missing, absolute, a link, outside the folder or always left out is refused, saying which and why.
 - On a turn on another computer (always the computer of the person the turn runs for) the copy is sent over to the same path
-  there, which takes as long as the connection needs and leaves 10 GB free there; it goes when the turn ends, as here.
+  there, which takes as long as the connection needs; a copy that would leave under 10 GB free there is refused before it is made; it goes when the turn ends, as here.
 - The live data is only read. A database in WAL mode that your app has closed may gain SQLite's own empty `-wal` and
   `-shm` files beside it. A host turn has always been able to reach the live folder by its path: run the check on the copy.
 - While it lasts, the copy can also be read by that person's other container turns, whose container is the same one.

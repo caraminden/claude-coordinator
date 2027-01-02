@@ -1080,6 +1080,8 @@ export class Worker {
         if (t?.seeded) await this.stateSync(t, {});
         res.writeHead(back.statusCode ?? 502, back.headers);
         back.pipe(res);
+        // Cut off half way: so is the turn's answer, not left waiting for the rest.
+        back.on('close', () => back.complete || res.destroy());
       });
       out.on('error', (err) => {
         if (!res.headersSent) res.writeHead(502, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: `This machine could not reach the app: ${err.message}` }));

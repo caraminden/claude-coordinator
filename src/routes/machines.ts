@@ -384,6 +384,8 @@ async function turnCall({ req, res, url, params, app }: Ctx, machine: Machine) {
     const out = request(new URL(`/${params.rest}${url.search}`, app.turnApi()), { method: req.method, headers }, (back) => {
       res.writeHead(back.statusCode ?? 502, reads ? { ...back.headers, 'x-citadel-sync': dir } : back.headers);
       back.pipe(res).on('close', done);
+      // Cut off half way: so is the answer there, not left waiting for the rest.
+      back.on('close', () => back.complete || res.destroy());
     });
     out.on('error', () => {
       if (!res.headersSent) json(res, 502, { error: 'The server did not answer the tool call' });

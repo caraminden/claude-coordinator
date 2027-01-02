@@ -1,6 +1,7 @@
 // The MCP tools for apps and contraptions (make_app, deploys, releases, app reads and turns): definitions and handlers. mcp.ts keeps the tool lists and their order.
 import { spawn } from 'node:child_process';
 import { mkdir, rename, rm, statfs } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -8,8 +9,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { APP_NAME } from './appname.ts';
 import { pacificStamp } from './pacific.ts';
 import type { AuditTurn } from './mcp-types.ts';
-import { copyText, human, readText, NO_ICON, deployText, serviceText, contraptionText, contraptionPath, RISKS, type DeployInfo, type ServiceInfo, type ContraptionInfo, type CopyResult } from './mcp-text.ts';
+import { copyText, readText, NO_ICON, deployText, serviceText, contraptionText, contraptionPath, RISKS, type DeployInfo, type ServiceInfo, type ContraptionInfo, type CopyResult } from './mcp-text.ts';
 import { C, call, NOT_HERE } from './mcp-call.ts';
+import { callEnv } from './pool-context.ts';
 import { thrown } from './thrown.ts';
 
 const CONTRAPTION_FIELDS = {
@@ -276,9 +278,14 @@ export const COPY_APP_DATA = () => ({
 
 /** Disk a copy leaves free on a person's own computer. */
 const SPARE_THERE = 10 * 1024 ** 3;
+/** What a copy may take here, asked before the server makes one. The temp folder is on the disk the turn's own is (machine-worker.mjs, root). */
+async function roomThere(): Promise<number> {
+  const disk = await statfs(callEnv().TMPDIR ?? tmpdir());
+  return disk.bavail * disk.bsize - SPARE_THERE;
+}
 
 /** On a turn on another computer: bring the copy the server made into the same path here, in the turn's folder, which goes when the turn ends. */
-export async function fetchCopy(app: string, { dir, bytes }: { dir: string; bytes: number }, spare = SPARE_THERE): Promise<void> {
+export async function fetchCopy(app: string, dir: string): Promise<void> {
   const part = `${dir}.part-${process.pid}-${Date.now()}`;
   const failed = (why: string) => new Error(`The copy was made on the server but did not reach this computer, so there is nothing to read here: ${why}`);
   // Never recursive: with the turn's folder gone, nothing here may make it again.
@@ -286,9 +293,6 @@ export async function fetchCopy(app: string, { dir, bytes }: { dir: string; byte
     if (err.code !== 'EEXIST') throw failed(err.message);
   });
   try {
-    const disk = await statfs(dirname(dir));
-    const free = disk.bavail * disk.bsize;
-    if (free - bytes < spare) throw new Error(`it has ${human(free)} free, and a ${human(bytes)} copy must leave ${human(spare)}. Name less in paths`);
     await mkdir(part, { mode: 0o700 });
     const res = await fetch(`${C().API}/api/app-copy/${encodeURIComponent(app)}`, { headers: { Authorization: `Bearer ${C().TOKEN}` } });
     if (!res.ok || !res.body) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${res.status}`);
@@ -296,9 +300,10 @@ export async function fetchCopy(app: string, { dir, bytes }: { dir: string; byte
     let said = '';
     tar.stderr.on('data', (d) => (said = (said + d).slice(-500)));
     const done = new Promise<void>((ok, fail) => tar.on('error', fail).on('close', (code) => (code === 0 ? ok() : fail(new Error(said.trim() || `tar stopped (${code})`)))));
-    // tar's own word on a full disk says more than the broken pipe it causes; the connection's fault says more than tar's.
+    // tar stops reading at the archive's end, a moment before the download's own, or on a fault it tells of (a full disk):
+    // those two codes are its doing, and its exit says which. Any other is the connection's.
     const [sent, unpacked] = await Promise.allSettled([pipeline(Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]), tar.stdin), done]);
-    if (sent.status === 'rejected' && sent.reason.code !== 'EPIPE') throw new Error('the connection was cut off. Ask again');
+    if (sent.status === 'rejected' && !['EPIPE', 'ERR_STREAM_PREMATURE_CLOSE'].includes(sent.reason.code)) throw new Error('the connection was cut off. Ask again');
     if (unpacked.status === 'rejected') throw unpacked.reason;
     await rm(dir, { recursive: true, force: true });
     await rename(part, dir);
@@ -404,8 +409,9 @@ export async function runAppsTool(name: string, args: Record<string, unknown>): 
     }
     case 'copy_app_data': {
       if (typeof args.app !== 'string' || !args.app) throw new Error('app is required, like mandate');
-      const r = await call<CopyResult & { dir: string }>('POST', `/api/app-copy/${encodeURIComponent(args.app)}`, { files: args.files, paths: args.paths });
-      if (C().MACHINE_TURN) await fetchCopy(args.app, r);
+      const there = C().MACHINE_TURN ? { there: await roomThere() } : {};
+      const r = await call<CopyResult & { dir: string }>('POST', `/api/app-copy/${encodeURIComponent(args.app)}`, { files: args.files, paths: args.paths, ...there });
+      if (C().MACHINE_TURN) await fetchCopy(args.app, r.dir);
       return copyText(args.app, r);
     }
     case 'make_release_key': {

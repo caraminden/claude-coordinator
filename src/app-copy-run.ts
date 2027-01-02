@@ -100,7 +100,12 @@ async function find(root: string, out: string[], only?: string[]): Promise<Found
       if ((await lstat(join(root, rel))).isDirectory()) await walk(rel);
       // A log named without its database would otherwise be copied raw.
       else if (SIDE.test(rel) && (await isDatabase(join(root, rel.replace(SIDE, ''))).catch(() => false))) bad.push(`${rel} is part of a database: name ${rel.replace(SIDE, '')}`);
-      else await file(rel);
+      else {
+        await file(rel);
+        // Its log counts toward the size, as in a folder that holds both.
+        const wal = found.at(-1)?.name === rel && found.at(-1)!.db ? await lstat(join(root, `${rel}-wal`)).catch(() => null) : null;
+        if (wal?.isFile()) found.push({ name: `${rel}-wal`, bytes: wal.size, db: false });
+      }
       if (found.length > had && !found.slice(had).some((f) => f.db || !isSecret(f.name))) bad.push(`${rel} is always left out (named like a key or a secret)`);
     }
     if (bad.length) throw new Error(`${bad.join('; ')}. Fix the list and ask again`);
@@ -126,7 +131,7 @@ function biggest(found: Found[]): string {
   }
 }
 
-export async function copyData({ from, to, files: all, paths, cap, spare }: CopyAsk): Promise<CopyResult> {
+export async function copyData({ from, to, files: all, paths, cap, spare, there }: CopyAsk): Promise<CopyResult> {
   const root = await realpath(from).catch(() => null);
   if (!root) throw new Error(`The app has no data folder (${from}) to copy yet`);
   const left_out: string[] = [];
@@ -143,6 +148,7 @@ export async function copyData({ from, to, files: all, paths, cap, spare }: Copy
   const counted = [...dbs, ...plain, ...found.filter((f) => f.name.endsWith('-wal') && side.has(f.name))];
   const bytes = counted.reduce((n, f) => n + f.bytes, 0);
   if (bytes > cap) throw new Error(`That is ${human(bytes)}, over the ${human(cap)} a copy may take. The biggest in it: ${biggest(counted)}. Ask again with paths: a list of only the folders and files you need`);
+  if (there !== undefined && bytes > there) throw new Error(`Not enough disk on the computer this turn runs on: it can take ${human(Math.max(0, there))} and keep what must stay free, and this is ${human(bytes)}. Name less in paths`);
   await mkdir(to, { mode: 0o700 });
   const disk = await statfs(to);
   const free = disk.bavail * disk.bsize;

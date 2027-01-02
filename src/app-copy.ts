@@ -31,6 +31,8 @@ export interface CopyAsk {
   cap: number;
   /** The disk space it must leave free, in bytes. */
   spare: number;
+  /** What the other computer it goes on to has room for, in bytes. */
+  there?: number;
 }
 /** The disk a copy leaves free: a database's copy shares no blocks with the live one. */
 const SPARE = 10 * 1024 ** 3;
@@ -85,9 +87,10 @@ let copying = false;
 export async function copyAppData({ req, res, app, params, caller }: Ctx) {
   const { store, runner } = app;
   const ticket = caller!;
-  const { files, paths } = ((await readJson(req)) ?? {}) as { files?: unknown; paths?: unknown };
+  const { files, paths, there } = ((await readJson(req)) ?? {}) as { files?: unknown; paths?: unknown; there?: unknown };
   if (files !== undefined && typeof files !== 'boolean') throw new HttpError(400, 'files must be true or false');
   if (paths !== undefined && !isPaths(paths)) throw new HttpError(400, 'paths must be a list of folders and files in the app\'s data folder, like ["clips", "cast.json"]');
+  if (there !== undefined && typeof there !== 'number') throw new HttpError(400, 'there must be a number of bytes');
   // The list is part of one argument to the child, which Linux caps at 128 KB.
   if (paths && Buffer.byteLength(JSON.stringify(paths)) > 50_000) throw new HttpError(400, 'paths is too long a list: name the folders instead');
   const refused = copyRefusal(store, ticket, params.app);
@@ -106,7 +109,7 @@ export async function copyAppData({ req, res, app, params, caller }: Ctx) {
   let copied: CopyResult & { dir: string };
   try {
     await mkdir(root, { recursive: true, mode: 0o700 });
-    const r = await runCopy({ from: app.services.dataDir(c), to: part, files: files === true, paths, cap: MAX_BYTES, spare: SPARE, signal: ended.signal });
+    const r = await runCopy({ from: app.services.dataDir(c), to: part, files: files === true, paths, cap: MAX_BYTES, spare: SPARE, there, signal: ended.signal });
     const dir = join(turn, COPIES, c.name);
     if (runner.turnFolder(ticket.id) !== turn) throw new Error('the turn ended');
     // Never recursive: once the turn's folder is gone (renamed aside, dropTurnDir), nothing here may make it again.

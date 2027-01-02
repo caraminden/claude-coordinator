@@ -173,7 +173,7 @@ test("a run's record (#2667) reopens its row and fills where it ran, how long, a
   assert.equal(label({ why: "couldn't push your commit" }), "npm test · fell back from a cloud session: couldn't push your commit", 'why it fell back (#3257)');
   assert.equal(label({ from: null, why: 'its cloud runs took 10.0× its runs here' }), 'npm test · not sent to the cloud: its cloud runs took 10.0× its runs here');
   assert.equal(label({ place: null, from: null, why: 'cloud helpers are off' }), 'npm test · not sent to the cloud: cloud helpers are off · not run: a Grunt takes it');
-  assert.equal(label({ why: 'x'.repeat(900) })?.length, 'npm test · fell back from a cloud session: '.length + 300, 'cut, never refused');
+  assert.equal(label({ why: 'x'.repeat(900) })?.length, 'npm test · fell back from a cloud session: '.length + 400, 'cut, never refused');
   assert.equal(label({ why: 5 }), 'ran.why is words or null');
   for (const bad of [{ ...ran, place: 'moon' }, { ...ran, from: 'x' }, { ...ran, seconds: -1 }, { ...ran, seconds: 1.5 }, { ...ran, cost: 'free' }, { ...ran, what: '' }, { ...ran, what: 'x'.repeat(201) }, null]) assert.equal(typeof stepNews('k', { state: 'ended', code: 0, ran: bad }, 0), 'string', JSON.stringify(bad));
 });

@@ -725,7 +725,7 @@ export async function helper(job: Job): Promise<number> {
     if (c === 143) line.set(`stopped after ${Math.round((Date.now() - began) / 60_000)} min`);
     if (job.kind === 'brief' || own || c !== AT_HOME) {
       if (job.kind === 'run' && (c === 0 || c === 1)) cloudRun = [Math.round((Date.now() - began) / 1000), c];
-      if (c === AT_HOME && !own) line.set("didn't deliver: a Grunt takes it"), (ran = null), (from = 'cloud');
+      if (c === AT_HOME && !own) line.set("didn't deliver: a Grunt takes it", left ?? ''), (ran = null), (from = 'cloud');
       return c;
     }
     io.log(`citadel-cloud: runs ${WHERE.home} instead`);

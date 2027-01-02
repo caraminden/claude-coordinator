@@ -20,7 +20,7 @@
 # test/land-verdicts.test.ts ends with a guard that fails when a new tools/land/ function reads CI's log unbenched; it is pinned so a
 # ship-script change meets it before CI does (effort retro #2294: #2244 was refused at CI on it, a whole queue and CI cycle).
 # The last nine pin text or a route they import none of, and were first seen red on CI (#3056, ship lessons #3044).
-@pinned test/kit-hooks.test.ts test/access-matrix.test.ts test/list-reads.test.ts test/boot-check.test.ts test/exit-with-parent.test.ts test/ci-leftovers.test.ts test/land-verdicts.test.ts test/pinned-mcp.test.ts test/turn-setup.test.ts test/launch-plan.test.ts test/chat-reopen-browser.test.ts test/show-parts.test.ts test/hand-built-parts.test.ts test/tool-rules-moved.test.ts test/plan-cards.test.ts test/dismiss-card.test.ts test/machine-notes-cards.test.ts test/question-images.test.ts test/release-key-cards.test.ts test/secrets.test.ts test/settings-registry.test.ts
+@pinned test/kit-hooks.test.ts test/access-matrix.test.ts test/settings-registry.test.ts test/list-reads.test.ts test/boot-check.test.ts test/exit-with-parent.test.ts test/ci-leftovers.test.ts test/land-verdicts.test.ts test/pinned-mcp.test.ts test/turn-setup.test.ts test/launch-plan.test.ts test/chat-reopen-browser.test.ts test/show-parts.test.ts test/hand-built-parts.test.ts test/tool-rules-moved.test.ts test/plan-cards.test.ts test/dismiss-card.test.ts test/machine-notes-cards.test.ts test/question-images.test.ts test/release-key-cards.test.ts test/secrets.test.ts
 
 # The database: its schema, its secrets list, and the first-run commit budget.
 src/db.ts: test/db-setup.test.ts test/host-check.test.ts test/db-areas.test.ts

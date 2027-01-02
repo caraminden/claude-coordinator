@@ -53,11 +53,13 @@ afterEach(async () => {
   for (const p of pages.splice(0)) await p.send('Page.navigate', { url: 'about:blank' });
 });
 
-async function open(hash: string, selector: string) {
+/** `script` runs in the page before its own. */
+async function open(hash: string, selector: string, script?: string) {
   const page = await browser.page('data:text/html,<script>window.ready=true</script>', { width: 1280, height: 900 });
   pages.push(page);
   const [name, value] = srv.cookie.split('=');
   await page.send('Network.setCookie', { name, value, url: srv.base });
+  if (script) await page.send('Page.addScriptToEvaluateOnNewDocument', { source: script });
   await page.send('Page.navigate', { url: `${srv.base}/${hash}` });
   await waitFor(page, selector, `!!document.querySelector(${JSON.stringify(selector)})`);
   return page;
@@ -244,13 +246,30 @@ test('a read minion is marked unread: kept over a reload, on your other tabs, an
   const title = '#ticket-head h2';
   const page = await open(`#/p/${scheme}/t/${t.number}`, title);
   await until('the open chat to be marked seen', async () => (await saved()) > 0);
-  const other = await open(`#/p/${scheme}/t/${t.number}`, title);
+  // The first word it sends of having looked (800 ms after it opens) leaves before Mark unread and lands after it (#3259).
+  const other = await open(
+    `#/p/${scheme}/t/${t.number}`,
+    title,
+    `{ const send = window.fetch; window.fetch = async (url, o) => {
+      if (window.markHeld || !/seen$/.test(url) || o?.method !== 'POST') return send(url, o);
+      window.markHeld = true;
+      await new Promise((go) => { window.letMarkGo = go; });
+      const res = await send(url, o);
+      window.markLanded = true;
+      return res;
+    }; }`,
+  );
   const list = await home(t.id);
   await shows(list, false, 'a read row');
+  await waitFor(other, 'its mark on its way', 'window.markHeld');
 
   await rightClick(page, title);
   await pick(page, 'Mark unread');
   await shows(page, true, 'unread at once');
+  await until('the unread mark to be saved', async () => (await saved()) < 0);
+  await other.eval('window.letMarkGo()');
+  await waitFor(other, 'its mark to land', 'window.markLanded');
+  assert.ok((await saved()) < 0, 'a look from before the mark leaves it unread');
   await shows(list, true, 'unread on another tab');
   await shows(other, true, 'unread on a tab with its chat open');
   // News in the open chat, and time for a mark of its own (800 ms) to go.

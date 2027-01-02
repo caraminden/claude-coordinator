@@ -281,6 +281,9 @@ async function ultrareviewSpec(app: App, ticket: TicketView, mode: unknown, rawP
   return { spec, size };
 }
 
+/** When a person marked a minion unread, by their own clock: `<id>:<name>` → time, until they read it. Kept in memory: it only settles marks that cross on the way. */
+const unreadAt = new Map<string, number>();
+
 export const ticketRoutes: Route[] = [
   {
     // An ultra review's size, before the person confirms (#432). Person-only like starting one.
@@ -527,11 +530,15 @@ export const ticketRoutes: Route[] = [
       const body = await readJson(req).catch((): JsonBody => ({}));
       if (body?.left === true) return json(res, 200, { seen_at: store.seenAt(session.name, id), closed: app.runner.closeIfSeen(id, session.name) });
       // `unread`: marked unread from its menu (#3245), on all their tabs. It stays so until they open it or mark it read.
-      if (body?.unread === true) {
+      // A look (`at`) from before that, arriving after it (a tab that had the chat open), leaves it on (#3259).
+      const key = `${id}:${session.name}`;
+      if (body?.unread === true) unreadAt.set(key, Number(body.at) || Date.now());
+      if (body?.unread === true || Number(body?.at) < (unreadAt.get(key) ?? -Infinity)) {
         const seen_at = await store.markUnread(session.name, id);
         app.broadcast({ type: 'seen', name: session.name, projectId: ticket.project_id, ticketId: id, seen_at, mention: false });
         return json(res, 200, { seen_at });
       }
+      unreadAt.delete(key);
       const unread = (store.seenAt(session.name, id) ?? 0) < ticket.updated_at;
       const mention = clearMentions(store, session.name, id);
       const seen_at = await store.markSeen(session.name, id);

@@ -51,6 +51,7 @@ export function markSeen(ticketId) {
     scheduleSidebar();
   }
   if (seenTimers.has(ticketId)) return;
+  const at = Date.now();
   const answered = setHere(ticketId);
   /** @param {boolean} [drop] */
   const send = async (drop) => {
@@ -58,7 +59,9 @@ export function markSeen(ticketId) {
     seenTimers.delete(ticketId);
     if (drop || !me) return void answered();
     try {
-      const { seen_at } = await api(`api/tickets/${ticketId}/seen`, { method: 'POST', body: {} });
+      // A look from before you marked it unread in another tab doesn't undo that (#3259); opening it while marked does, whenever this lands.
+      const body = reopened === ticketId ? {} : { at };
+      const { seen_at } = await api(`api/tickets/${ticketId}/seen`, { method: 'POST', body });
       if (reopened === ticketId) reopened = 0;
       if (!answered() || view?.kind !== 'project') return;
       if (view.seen[ticketId] === seen_at) return; // nothing changed: no second redraw per update (#1532)
@@ -111,7 +114,7 @@ export function openedChat(ticketId) {
   markSeen(ticketId);
 }
 
-/** Set a minion's seen time from its menu, shown at once. @param {import('./types.js').Ticket} t @param {number} at @param {{ unread?: true }} body @param {string} word */
+/** Set a minion's seen time from its menu, shown at once. @param {import('./types.js').Ticket} t @param {number} at @param {{ unread?: true, at?: number }} body @param {string} word */
 function setSeen(t, at, body, word) {
   const was = view?.seen?.[t.id];
   /** @param {number | undefined} time */
@@ -138,7 +141,7 @@ function setSeen(t, at, body, word) {
 export const markRead = (t) => setSeen(t, t.updated_at, {}, 'read');
 
 /** Mark a minion unread from its menu (#3245), to come back to. Negative, as the server keeps it. @param {import('./types.js').Ticket} t */
-export const markUnread = (t) => setSeen(t, -Math.abs(view?.seen?.[t.id] || 1), { unread: true }, 'unread');
+export const markUnread = (t) => setSeen(t, -Math.abs(view?.seen?.[t.id] || 1), { unread: true, at: Date.now() }, 'unread');
 
 /** You read a minion or marked it unread (a negative time), maybe in another tab or on another device; what others read isn't yours. */
 /** @param {{ name: string, projectId: number, ticketId: number, seen_at: number, mention: boolean }} msg */

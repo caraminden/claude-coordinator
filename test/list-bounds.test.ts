@@ -81,7 +81,7 @@ const KNOWN_DRAWN: Record<string, string> = {
 };
 /** Routes that answer no JSON to the ids used here, a person's sign-in or a minion's. */
 const UNSEEN = new Set(
-  `/api/artifacts/:artifact/raw /api/ci-store /api/ci-store/:file/:name /api/ci/pool/room /api/connection/:name/fix /api/connection/:name/setup
+  `/api/app-copy/:app /api/artifacts/:artifact/raw /api/ci-store /api/ci-store/:file/:name /api/ci/pool/room /api/connection/:name/fix /api/connection/:name/setup
   /api/contraption-media/mcp /api/contraptions/:name/deploy /api/contraptions/:name/service /api/contraptions/:name/service/logs
   /api/contraptions/asks /api/contraptions/disk /api/contraptions/home /api/contraptions/jobs/:job /api/contraptions/media
   /api/contraptions/media/*path /api/contraptions/minions /api/contraptions/minions/:number /api/contraptions/openrouter

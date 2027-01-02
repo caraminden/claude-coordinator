@@ -119,7 +119,7 @@ test('generate_image_gemini runs citadel-gemini-review --image-gen and maps its 
   assert.match((await call({ prompt: 'a', out: 'm.png' }, { FAKE_REVIEW: 'unsigned' })).content[0].text, /^Error: gemini_not_ready: This person hasn't signed in to Gemini/);
 });
 
-test("runner_probe's image check, once allowed, runs Gemini's driver into the minion's files folder (#2608)", async (t) => {
+test("runner_probe's image check, once allowed, runs the runner's driver into the minion's files folder (#2608, #3270)", async (t) => {
   const asked: string[] = [];
   const server = createServer((req, res) => {
     asked.push(`${req.method} ${req.url}`);
@@ -135,19 +135,13 @@ test("runner_probe's image check, once allowed, runs Gemini's driver into the mi
   const ran = JSON.parse(readFileSync(fakeLog, 'utf8'));
   assert.deepEqual(ran.argv, ['--image-gen', '--timeout', '600', '--out', join(root, 'runner-probe-agy.png'), '--overwrite']);
   assert.match(ran.stdin, /red circle/);
-});
 
-test("on a lent computer with no Codex flag, runner_probe's allowed Codex image check still runs the driver (#3270)", async (t) => {
-  const server = createServer((_req, res) => {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ output: 'allowed', go: true }));
-  });
-  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
-  t.after(() => server.close());
-  const env = { COORDINATOR_API: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, COORDINATOR_FILES_DIR: root };
-  const probe = (over: Record<string, string>) => mcp({ ...env, ...over }, 'tools/call', { name: 'runner_probe', arguments: { runner: 'codex', check: 'image' } });
-  assert.match((await probe({ COORDINATOR_MACHINE_TURN: '1' })).content[0].text, /^Wrote \/w\/art\/cat\.png with Codex/);
-  assert.match((await probe({})).content[0].text, /^No Codex image driver on this turn/);
+  // Codex needs its flag, except on a lent computer, whose own sign-in may serve it (#3270).
+  const codex = (over: Record<string, string>) => mcp({ COORDINATOR_API: api, COORDINATOR_FILES_DIR: root, ...over }, 'tools/call', { name: 'runner_probe', arguments: { runner: 'codex', check: 'image' } });
+  assert.match((await codex({ COORDINATOR_MACHINE_TURN: '1' })).content[0].text, /^Wrote \/w\/art\/cat\.png with Codex/);
+  rmSync(fakeLog);
+  await codex({});
+  assert.ok(!existsSync(fakeLog), 'no flag and not lent: no driver runs');
 });
 
 // #3213: a turn on a lent computer where Codex can't run. The real route, on a stand-in podman that plays the driver in the person's container.

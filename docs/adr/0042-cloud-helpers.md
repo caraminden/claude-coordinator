@@ -82,5 +82,11 @@ citadel-job; and the skills that run long steps never named it.
   perigee is booked there too, so citadel-heavy's own row and this one both exist: count citadel-cloud runs by
   `kind = 'cloud-step'`. Through the server, a run from a turn on another machine is recorded as well; the history file
   on perigee would miss it. A record the server didn't take falls back to the cloud-history line, as before.
+- **The row says why** (#3257). The label of a step that fell back from the cloud, or was never sent there, carries the
+  reason in words (`ran.why`): what git said of a refused push, Claude Code's last screen, the pick's own reason.
+- **Its branches skip the repo's push hook** (#3257). `cloud/*` branches only carry a commit to the session and its result
+  back, and are deleted after. Peek's pre-push hook runs its whole check and refuses any commit but HEAD, so every step
+  there fell back, and a cloud session turns the same hook on. `--no-verify` is on these pushes alone, all made by our own scripts. A brief's session pushes its answer itself and is
+  told a plain push, since each repo's guard refuses an agent the flag: in a repo with such a hook a brief can still fall back.
 - **Before this, no row.** Runs before 2026-12-04 are booked only when they ran in a cloud session (cloud-history); the
   rest are only in their chats' live lines (`events` notes with `helper: true`). They stay as they are.

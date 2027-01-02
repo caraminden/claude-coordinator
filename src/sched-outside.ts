@@ -234,17 +234,19 @@ function readRan(r: unknown): StepRan | string {
   const o = (r ?? {}) as Record<string, unknown>;
   if (o.place !== null && !PLACES.has(o.place)) return 'ran.place is machine, github, cloud, home or null';
   if (o.from !== null && !PLACES.has(o.from)) return 'ran.from is a place or null';
+  // A turn pinned to an older citadel-cloud sends none.
+  if (o.why !== undefined && o.why !== null && typeof o.why !== 'string') return 'ran.why is words or null';
   if (!Number.isInteger(o.seconds) || (o.seconds as number) < 0 || (o.seconds as number) > 86_400) return 'ran.seconds is whole seconds, at most a day';
   if (o.cost !== null && (typeof o.cost !== 'number' || !Number.isFinite(o.cost) || o.cost < 0 || o.cost > 1000)) return 'ran.cost is dollars or null';
   if (typeof o.what !== 'string' || !o.what.trim() || o.what.length > 200) return 'ran.what is the command, at most 200 characters';
-  return { place: o.place as StepPlace | null, from: o.from as StepPlace | null, seconds: o.seconds as number, cost: o.cost as number | null, what: o.what };
+  return { place: o.place as StepPlace | null, from: o.from as StepPlace | null, why: o.why ? (o.why as string).slice(0, 400) : null, seconds: o.seconds as number, cost: o.cost as number | null, what: o.what };
 }
 
 /**
  * A step's news from citadel-cloud, as its row's: it started, or it ended with a code (0 done, else `exit N`, as the
  * history's). An end with `ran` is the whole run's record (#2667), which every run sends wherever it ran: its row is
  * reopened first, so a step's row the ask ended at once as `left` (handed to citadel-heavy) says how the run went.
- * The fallback and the usage estimate ride in its label, in words; the books have no column for them. A step that ran
+ * The fallback, why it isn't in the cloud and the usage estimate ride in its label, in words; the books have no column for them. A step that ran
  * nowhere (a brief left for a Grunt) is `other`, not the place it was booked for.
  */
 export function stepNews(key: string, b: unknown, now: number): BookRow | string {
@@ -256,6 +258,12 @@ export function stepNews(key: string, b: unknown, now: number): BookRow | string
   if (o.ran === undefined) return end;
   const ran = readRan(o.ran);
   if (typeof ran === 'string') return ran;
-  const label = [ran.what, ran.from ? `fell back from ${FROM_WORDS[ran.from]}` : null, ran.place === null ? 'not run: a Grunt takes it' : null, o.code === 75 ? 'finished as a minion job' : null, ran.cost !== null ? `about $${ran.cost.toFixed(2)} of plan usage` : null];
+  const label = [
+    ran.what,
+    ran.from ? `fell back from ${FROM_WORDS[ran.from]}${ran.why ? `: ${ran.why}` : ''}` : ran.why ? `not sent to the cloud: ${ran.why}` : null,
+    ran.place === null ? 'not run: a Grunt takes it' : null,
+    o.code === 75 ? 'finished as a minion job' : null,
+    ran.cost !== null ? `about $${ran.cost.toFixed(2)} of plan usage` : null,
+  ];
   return { ...end, reopen: true, place: ran.place === null ? 'other' : STEP_PLACE[ran.place], started_at: now - ran.seconds * 1000, label: label.filter(Boolean).join(' · ') };
 }

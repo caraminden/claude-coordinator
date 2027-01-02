@@ -43,6 +43,8 @@ export interface StepRan {
   place: Place | null;
   /** The place it was sent first and fell back from, or null. */
   from: Place | null;
+  /** Why it fell back, or was never sent to the cloud (run at home, or left for a Grunt); null when it ran where it was sent. */
+  why: string | null;
   seconds: number;
   /** An estimate in dollars of the sender's plan usage (a cloud session's), or null when it used none. */
   cost: number | null;

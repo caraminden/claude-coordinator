@@ -16,7 +16,8 @@ let citadel = 0;
 let minion: { id: number; number: number };
 
 before(async () => {
-  srv = await bootServer();
+  // The page reads a pause's end in Pacific, so the server must too: in the zone tests get near midnight, an Undo sent the day before.
+  srv = await bootServer({ env: { CITADEL_ZONE: 'America/Los_Angeles' } });
   other = (await srv.call('/api/projects', { name: 'Mandate' })).data.id;
   citadel = (await srv.call('/api/projects', { name: 'Citadel' })).data.id;
   assert.equal(citadel, 2, 'the Citadel scheme is id 2');

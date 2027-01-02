@@ -108,6 +108,7 @@ const heavyDir = join(root, 'heavy');
 const said: string[] = [];
 /** The chat line's posts: [text, the event it rewrites]. */
 const lines: [string, number | null][] = [];
+let lastDetail = '';
 const kept = { ...io };
 beforeEach(() => {
   said.length = 0;
@@ -125,7 +126,7 @@ beforeEach(() => {
     isPublic: () => false,
     heavy: fakeHeavy,
     heavyDir: () => heavyDir,
-    line: async (text: string, _: string, event: number | null) => (lines.push([text, event]), event ?? 41),
+    line: async (text: string, detail: string, event: number | null) => ((lastDetail = detail), lines.push([text, event]), event ?? 41),
     // The home step's "N min" rewrite stays at its real 2 minutes: turned down, it added a line to the exact lists below
     // whenever the fake citadel-heavy took longer than it to boot (#2654). The one test of it turns it down itself.
   });
@@ -238,7 +239,7 @@ test("a Stop that lands between the runner's check and its beat push leaves no b
   writeFileSync(
     join(bin, 'git'),
     `#!/bin/sh
-case "$*" in *"push -q -f origin"*"refs/heads/${beat}"*) ${realGit} --git-dir=${origin} update-ref -d refs/heads/${ref};; esac
+case "$*" in *"push -q --no-verify -f origin"*"refs/heads/${beat}"*) ${realGit} --git-dir=${origin} update-ref -d refs/heads/${ref};; esac
 exec ${realGit} "$@"
 `,
   );
@@ -513,6 +514,59 @@ test("a cloud session that goes quiet falls back to perigee's slot by itself; a 
   assert.deepEqual(claudeCalls(), [], 'nor to a session with helpers off');
 });
 
+test("a repo whose pre-push hook refuses (Peek's runs its whole check there) still gets its step to the cloud and home: the throwaway branches skip it, in the VM too", async () => {
+  const hooks = mkdtempSync(join(root, 'hooks-'));
+  writeFileSync(join(hooks, 'pre-push'), '#!/bin/sh\necho "the check failed" >&2\nexit 1\n', { mode: 0o755 });
+  // For this process's git and the VM's alike: a cloud session's start hook sets core.hooksPath there too (#3257).
+  Object.assign(process.env, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.hooksPath', GIT_CONFIG_VALUE_0: hooks });
+  try {
+    assert.equal(await helper(job('cat marker.txt; exit 4')), 4, said.join('\n'));
+    assert.match(said.join('\n'), /the minion commit/);
+    assert.equal(heavyCalls().length, 0);
+    const vm = readFileSync(join(root, 'vm-dir'), 'utf8');
+    await until('the VM saw DONE and ended', () => existsSync(join(vm, 'said')) && /DONE/.test(readFileSync(join(vm, 'said'), 'utf8')));
+    assert.equal(cloudBranches(), '', 'no branch left');
+  } finally {
+    for (const k of ['GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0']) delete process.env[k];
+  }
+});
+
+test("a step's record says why it isn't in the cloud: what git said of a refused push, a quiet session, the pick's own reason; a step that ran there has none", async () => {
+  const why: (string | null | undefined)[] = [];
+  io.step = async (_key, n) => (n.state === 'ended' && why.push(n.ran?.why), true);
+  const refuse = join(origin, 'hooks/pre-receive');
+  writeFileSync(refuse, '#!/bin/sh\nprintf "error: GH013: this repo is read-only today\\n\\n- Ask its owner.\\n\\n" >&2\nexit 1\n', { mode: 0o755 });
+  try {
+    assert.equal(await helper(job('echo hi')), 0);
+  } finally {
+    rmSync(refuse);
+  }
+  assert.match(why[0] ?? '', /^couldn't push your commit for the session: .*this repo is read-only today/);
+  assert.ok(!/\n|Command failed|failed to push|remote:/.test(why[0] ?? ''), why[0] ?? '');
+  assert.match(lastDetail, /Why it left the cloud: couldn't push.*read-only today/, 'the finished line in the chat keeps it');
+  git(work, 'remote', 'set-url', 'origin', 'https://me:SECRET@gitlab.invalid/a/b.git');
+  try {
+    assert.equal(await helper(job('echo hi')), 0);
+  } finally {
+    git(work, 'remote', 'set-url', 'origin', origin);
+  }
+  assert.match(why.pop() ?? '', /origin is https:\/\/gitlab\.invalid\/a\/b\.git, not GitHub/);
+  assert.ok(!`${said.join()}${lastDetail}`.includes('SECRET'), 'no login a URL carried reaches the chat');
+  process.env.FAKE_MODE = 'quiet';
+  io.quietMs = 1500;
+  assert.equal(await helper(job('echo hi')), 0);
+  assert.match(why[1] ?? '', /^No progress from the cloud session/);
+  io.place = async () => ({ on: false, machine: false });
+  assert.equal(await helper(job('echo hi')), 0);
+  assert.equal(why[2], 'cloud helpers are off');
+  delete process.env.FAKE_MODE;
+  io.place = async () => ({ on: true, machine: false });
+  assert.equal(await helper(job('echo hi')), 0);
+  assert.equal(why[3], null);
+  const vm = readFileSync(join(root, 'vm-dir'), 'utf8');
+  await until('the VM saw DONE and ended', () => existsSync(join(vm, 'said')) && /DONE/.test(readFileSync(join(vm, 'said'), 'utf8')));
+});
+
 test("switched on (S6), the server's answer picks: its place and its wait reason, and a cloud step's started and its record go to its books row", async () => {
   const asks: unknown[] = [];
   const news: [string, unknown][] = [];
@@ -526,7 +580,7 @@ test("switched on (S6), the server's answer picks: its place and its wait reason
   assert.match(said.join('\n'), /waits there: a ship's tests wait/);
   assert.deepEqual(news, [
     ['7:123', { state: 'started' }],
-    ['7:123', { state: 'ended', code: 0, ran: { place: 'cloud', from: null, seconds: 0, cost: 0.4, what: 'echo asked' } }],
+    ['7:123', { state: 'ended', code: 0, ran: { place: 'cloud', from: null, why: null, seconds: 0, cost: 0.4, what: 'echo asked' } }],
   ]);
   const last = readFileSync(join(heavyDir, 'cloud-history'), 'utf8').trim().split('\n').at(-1)!.split('\t');
   assert.equal(last[7], 'k:7:123', 'the history line names its booked row, so the books skip it');
@@ -540,7 +594,7 @@ test("switched on (S6), the server's answer picks: its place and its wait reason
     heavyCalls().map((c) => c.args.join(' ')),
     ['--here bash -c npm test'],
   );
-  assert.deepEqual(news, [['7:124', { state: 'ended', code: 0, ran: { place: 'home', from: null, seconds: 0, cost: null, what: 'npm test' } }]]);
+  assert.deepEqual(news, [['7:124', { state: 'ended', code: 0, ran: { place: 'home', from: null, why: "this turn runs on no person's own Claude login", seconds: 0, cost: null, what: 'npm test' } }]]);
 });
 
 test('every run sends its record (#2667): unbooked under its own key, wherever it ran, a fallback and a brief left for a Grunt too; a cloud line names the row only when the server took it', async () => {
@@ -678,6 +732,7 @@ test('check: a step on its own that goes quiet or passes its limit is due; colle
       ["here, in perigee's heavy-job slot · ✔ done after 0 min", 9],
     ],
   );
+  assert.match(lastDetail, /Why it left the cloud: the session didn't deliver a result: it passed its time limit/);
   assert.equal(cloudBranches(), '', 'its beat branch deleted');
   process.env.FAKE_HEAVY_CODE = '5';
   assert.equal(due(out), 'it is already collected');

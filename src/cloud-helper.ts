@@ -168,7 +168,7 @@ export function noCloud(cwd: string, claude: string): string | null {
   if (process.env.CITADEL_JOB) return "under citadel-job there's no Claude login to start a session on: run it as a background command in your turn";
   if (spawnSync('sh', ['-c', `command -v "$0"`, claude], { stdio: 'ignore' }).status !== 0) return 'no claude CLI here';
   const url = spawnSync('git', ['-C', cwd, 'remote', 'get-url', 'origin'], { encoding: 'utf8' }).stdout?.trim() ?? '';
-  if (!/github\.com[:/]/.test(url) && process.env.CITADEL_CLOUD_ORIGIN !== url) return "this repo's origin isn't on GitHub, where a session clones it";
+  if (!/github\.com[:/]/.test(url) && process.env.CITADEL_CLOUD_ORIGIN !== url) return `this checkout's origin is ${url || 'missing'}, not GitHub, where a session clones it (a scratch clone of a worktree: run it from the worktree)`;
   return null;
 }
 
@@ -221,9 +221,15 @@ export async function cloud(job: Job, on: (state: string, detail?: string) => vo
   if (job.kind === 'run') {
     if (git('status', '--porcelain', '--untracked-files=no')) io.log('citadel-cloud: uncommitted changes stay here: the session runs your last commit');
     try {
-      git('push', '-q', 'origin', `HEAD:refs/heads/${ref}`);
+      // --no-verify: a repo's pre-push check (Peek's runs its tests, and refuses any commit but HEAD on the VM) is for its own
+      // branches; this one only carries the commit to the session, and every one of its pushes skips the check (#3257).
+      git('push', '-q', '--no-verify', 'origin', `HEAD:refs/heads/${ref}`);
     } catch (err) {
-      return home(`couldn't push your commit for the session: ${(err as Error).message.split('\n')[0]}`);
+      const e = err as Error & { stderr?: string };
+      // The server's own words (a GitHub rule's are a few lines), not git's frame around them or a hook's whole log.
+      const said = (e.stderr ?? '').split('\n').map((l) => l.replace(/^remote:/, '').trim());
+      const words = said.filter((l) => l && !/^To |^error: failed to push/.test(l)).slice(-6);
+      return home(`couldn't push your commit for the session: ${words.join('\n') || e.message}`);
     }
   }
   mkdirSync(job.out, { recursive: true });
@@ -299,7 +305,7 @@ export async function cloud(job: Job, on: (state: string, detail?: string) => vo
     io.log(`citadel-cloud: it runs on in the cloud on its own (${url}). ${waitFor(job.out)}`);
     return ON_ITS_OWN;
   }
-  for (const b of [ref, beat, branch]) if (job.kind === 'run' || b === branch) spawnSync('git', ['-C', cwd, 'push', '-q', 'origin', '--delete', b], { stdio: 'ignore' });
+  for (const b of [ref, beat, branch]) if (job.kind === 'run' || b === branch) spawnSync('git', ['-C', cwd, 'push', '-q', '--no-verify', 'origin', '--delete', b], { stdio: 'ignore' });
   const cost = `about $${planCost(Date.now() - began).toFixed(2)} of your plan's usage (an estimate)`;
   if (stopped) return (say(`stopped after ${mins()} min; ${url ? 'the cloud job stops at its next beat' : 'no session had started'}`), 143);
   const r = result as { is_error?: boolean; result?: string } | null;
@@ -543,7 +549,8 @@ export async function collect(out: string): Promise<number> {
   if (before !== null) return (io.log(`citadel-cloud: already collected (exit ${before}); its files are in ${out}`), before);
   const h = readHand(out);
   // Woken early (a person's message): the step runs on, so stopping it here would run it twice.
-  if (!due(out)) {
+  const ready = due(out);
+  if (!ready) {
     io.log(`citadel-cloud: it still runs in the cloud on its own (${h.url}).\n${waitFor(out)}`);
     return ON_ITS_OWN;
   }
@@ -589,7 +596,7 @@ export async function collect(out: string): Promise<number> {
   for (const r of [local, `refs/citadel-cloud/${h.beat}`]) spawnSync('git', ['-C', h.cwd, 'update-ref', '-d', r], { stdio: 'ignore' });
   // The source branch going is also the Stop: a job still running there ends at its next beat. The result branch stays when something couldn't be read.
   const keep = unread || missing.length > 0;
-  for (const b of keep ? [h.ref, h.beat] : [h.ref, h.beat, h.branch]) spawnSync('git', ['-C', h.cwd, 'push', '-q', 'origin', '--delete', b], { stdio: 'ignore' });
+  for (const b of keep ? [h.ref, h.beat] : [h.ref, h.beat, h.branch]) spawnSync('git', ['-C', h.cwd, 'push', '-q', '--no-verify', 'origin', '--delete', b], { stdio: 'ignore' });
   if (unread) {
     // Its result exists, so running the step again here would waste it: exit non-zero and let the minion collect again (.hand.json stays).
     const why = `the result is on branch ${h.branch} but couldn't be read (${h.url}); run citadel-cloud collect ${out} again`;
@@ -601,17 +608,17 @@ export async function collect(out: string): Promise<number> {
   if (missing.length) io.log(`citadel-cloud: couldn't bring home ${missing.join(', ')}; they stay on branch ${h.branch} on origin`);
   const mins = Math.round((Date.now() - h.began) / 60_000);
   if (!result || !Number.isInteger(result.code)) {
-    const why = `the session didn't deliver a result (${h.url})`;
+    const why = `the session didn't deliver a result: ${ready} (${h.url})`;
     io.log(`citadel-cloud: ${why}; runs ${WHERE.home} instead`);
     line.set("the cloud session didn't deliver, so it runs here", why);
     line.at('home');
     const cost = planCost(Date.now() - h.began);
-    const code = await heavy('home', h.job, line.set);
+    const code = await heavy('home', h.job, withWhy(line.set, oneLine(why)));
     await line.done();
-    if (h.book) await io.step(h.book, { state: 'ended', code, ran: { place: 'home', from: 'cloud', seconds: Math.round((Date.now() - h.began) / 1000), cost, what: what(h.job) } });
+    if (h.book) await io.step(h.book, { state: 'ended', code, ran: { place: 'home', from: 'cloud', why: oneLine(why), seconds: Math.round((Date.now() - h.began) / 1000), cost, what: what(h.job) } });
     return collected(out, code);
   }
-  const took = h.book ? await io.step(h.book, { state: 'ended', code: result.code ?? 1, ran: { place: 'cloud', from: null, seconds: Math.round((Date.now() - h.began) / 1000), cost: planCost(Date.now() - h.began), what: what(h.job) } }) : false;
+  const took = h.book ? await io.step(h.book, { state: 'ended', code: result.code ?? 1, ran: { place: 'cloud', from: null, why: null, seconds: Math.round((Date.now() - h.began) / 1000), cost: planCost(Date.now() - h.began), what: what(h.job) } }) : false;
   remember(h.job.cmd, mins * 60, result.code === 0 ? 0 : 1, took ? (h.book ?? null) : null);
   io.log(result.reply);
   io.log(`citadel-cloud: ${ended(result.code, mins)}. Files: ${out}`);
@@ -678,6 +685,7 @@ export async function helper(job: Job): Promise<number> {
     ({ place, why } = pickPlace(facts, job));
   }
   const began = Date.now();
+  left = null;
   // Every run is recorded under one books key (#2667): the server's when it booked the step as it asked, else this turn's own.
   const ticket = process.env.COORDINATOR_TICKET;
   const book = asked?.key ?? (ticket ? `${ticket}:${began}` : null);
@@ -720,21 +728,21 @@ export async function helper(job: Job): Promise<number> {
     if (c === 143) line.set(`stopped after ${Math.round((Date.now() - began) / 60_000)} min`);
     if (job.kind === 'brief' || own || c !== AT_HOME) {
       if (job.kind === 'run' && (c === 0 || c === 1)) cloudRun = [Math.round((Date.now() - began) / 1000), c];
-      if (c === AT_HOME && !own) line.set("didn't deliver: a Grunt takes it"), (ran = null), (from = 'cloud');
+      if (c === AT_HOME && !own) line.set("didn't deliver: a Grunt takes it", left ?? ''), (ran = null), (from = 'cloud');
       return c;
     }
     io.log(`citadel-cloud: runs ${WHERE.home} instead`);
-    line.set("the cloud session didn't deliver, so it runs here");
+    line.set("the cloud session didn't deliver, so it runs here", left ?? '');
     line.at('home');
     ran = 'home';
     from = 'cloud';
-    return heavy('home', job, line.set);
+    return heavy('home', job, withWhy(line.set, left));
   })();
   await line.done();
   // A step on its own: collect rewrites the same line, and sends its record.
   if (handed) writeFileSync(join(job.out, '.hand.json'), JSON.stringify({ ...readHand(job.out), event: line.event(), book }));
   else {
-    const took = book ? await io.step(book, { state: 'ended', code, ran: { place: ran, from, seconds: Math.round((Date.now() - began) / 1000), cost, what: what(job) } }) : false;
+    const took = book ? await io.step(book, { state: 'ended', code, ran: { place: ran, from, why: from ? left : ran === 'home' || ran === null ? oneLine(why) : null, seconds: Math.round((Date.now() - began) / 1000), cost, what: what(job) } }) : false;
     // The books skip a history line that names its row, so a record the server didn't take is booked from the line.
     if (cloudRun) remember(job.cmd, cloudRun[0], cloudRun[1], took ? book : null);
   }
@@ -744,8 +752,23 @@ export async function helper(job: Job): Promise<number> {
 /** What a step is in its books row: the command as the history names it, or "a brief". */
 const what = (job: Job) => (job.kind === 'run' ? whatOf(job.cmd) : 'a brief');
 
+/** A chat line's setter that keeps why the step left the cloud under each state's detail, last: a long detail is cut from its start. */
+const withWhy = (set: (state: string, detail?: string) => void, why: string | null) => (state: string, detail?: string) => set(state, [detail, why && `Why it left the cloud: ${why}`].filter(Boolean).join('\n'));
+/** The words without a login a URL in them carries. */
+const noLogin = (s: string) => s.replace(/\/\/[^/\s@]+@/g, '//');
+/** Why the last step to leave the cloud did, for its record (`StepRan.why`): one line, cut. */
+let left: string | null = null;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: a terminal's leftovers are what it strips
+const oneLine = (why: string) =>
+  noLogin(why)
+    .replace(/[\x00-\x20]+/g, ' ')
+    .trim()
+    .slice(0, 400);
+
 /** The cloud can't take this step: say why, and that it runs at home. */
-function home(why: string): number {
+function home(reason: string): number {
+  const why = noLogin(reason);
+  left = oneLine(why);
   io.log(`citadel-cloud: not in the cloud: ${why}\ncitadel-cloud: exit ${AT_HOME}: run this step at home now (citadel-heavy, or a Grunt for a brief).`);
   return AT_HOME;
 }

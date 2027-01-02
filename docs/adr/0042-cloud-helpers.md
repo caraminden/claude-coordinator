@@ -88,5 +88,9 @@ citadel-job; and the skills that run long steps never named it.
   back, and are deleted after. Peek's pre-push hook runs its whole check and refuses any commit but HEAD, so every step
   there fell back, and a cloud session turns the same hook on. `--no-verify` is on these pushes alone, all made by our own scripts. A brief's session pushes its answer itself and is
   told a plain push, since each repo's guard refuses an agent the flag: in a repo with such a hook a brief can still fall back.
+- **It says Yes to one trust question only** (#3257). Claude Code asks to trust a plain checkout's folder, and a git
+  worktree's (every minion's folder) whole repository. Both are where the minion's own turn already runs, so a start
+  answers Yes; the answer is kept in the person's Claude config. A wider Yes (the home folder, every worktree) or any
+  question it doesn't know gets no key: the start ends with its words, and the step runs at home.
 - **Before this, no row.** Runs before 2026-12-04 are booked only when they ran in a cloud session (cloud-history); the
   rest are only in their chats' live lines (`events` notes with `helper: true`). They stay as they are.

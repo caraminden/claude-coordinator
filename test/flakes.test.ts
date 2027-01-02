@@ -460,35 +460,68 @@ function flakyScheme(files: number, sightings: number, start: (st: Store, projec
     sharedDir: () => null,
     runs: async () => [],
     jobs: async () => [],
-    fixOf: async () => null,
+    fixOf: async () => (w.during(), null), // where the pass waits on git
     now: () => now,
     start: async (_p, b) => ({ id: start(st, project.id, b.title) }),
   });
-  return { st, project, names, lists, fx };
+  const w = { st, project, names, lists, fx, during: () => {} };
+  return w;
 }
 
+const flakeMinion = (st: Store, project_id: number, title: string) => st.createTicket({ project_id, title, permission_mode: 'x', created_by: 'T' }).id;
+
 test('a pass lists the open minions once, not once per flaky file (#3266)', async () => {
-  const minion = (st: Store, project_id: number, title: string) => st.createTicket({ project_id, title, permission_mode: 'x', created_by: 'T' }).id;
-  const w = flakyScheme(30, 3, minion);
-  for (const file of w.names) w.st.addFlakeFix(w.project.id, file, minion(w.st, w.project.id, `Flaky test: ${file}`), Date.now());
-  w.lists.n = 0;
+  const w = flakyScheme(30, 3, flakeMinion);
+  for (const file of w.names) {
+    const first = flakeMinion(w.st, w.project.id, 'An earlier fix');
+    w.st.updateTicket(first, { status: 'closed' });
+    w.st.addFlakeFix(w.project.id, file, first, Date.now() - 86_400_000);
+    flakeMinion(w.st, w.project.id, `Flaky test: ${file}`); // found by its title alone
+  }
   assert.equal(await w.fx.escalate(w.project, Date.now()), 0, 'every file has its minion');
-  assert.ok(w.lists.n <= 1, `${w.lists.n} lists for 30 files`);
-  const few = flakyScheme(30, 1, minion);
-  await few.fx.escalate(few.project, Date.now());
-  assert.ok(few.lists.n <= 1, `${few.lists.n} lists for 30 files seen once`);
+  assert.equal(w.lists.n, 1);
+  const once = flakyScheme(30, 1, flakeMinion);
+  await once.fx.escalate(once.project, Date.now());
+  assert.ok(once.lists.n <= 1, `${once.lists.n} lists for 30 files seen once`);
 });
 
-test('a minion opened for a file while the pass runs owns it: no second starts (#3266)', async () => {
-  const titles: string[] = [];
-  const w = flakyScheme(2, 3, (st, project_id, title) => {
-    titles.push(title);
-    const id = st.createTicket({ project_id, title, permission_mode: 'x', created_by: 'T' }).id;
-    // A person presses the other file's button while this one starts.
-    if (titles.length === 1) st.createTicket({ project_id, title: title.includes('many-0') ? 'Flaky test: test/many-1.test.ts' : 'Flaky test: test/many-0.test.ts', permission_mode: 'x', created_by: 'T' });
-    return id;
+for (const state of ['none', 'held', 'open'] as const) {
+  const fixed = (w: ReturnType<typeof flakyScheme>) => {
+    if (state === 'none') return;
+    const first = flakeMinion(w.st, w.project.id, 'An earlier fix');
+    w.st.updateTicket(first, { status: 'closed' });
+    const at = Date.now() - 86_400_000;
+    w.st.addFlakeFix(w.project.id, w.names[0], first, at, state === 'held' ? { state, held_at: at } : {});
+  };
+
+  test(`fix ${state}: a minion opened for the file while the pass runs owns it, no second starts (#3266)`, async () => {
+    const titles: string[] = [];
+    const w = flakyScheme(1, 3, (st, id, title) => (titles.push(title), flakeMinion(st, id, title)));
+    fixed(w);
+    w.during = () => void flakeMinion(w.st, w.project.id, `Flaky test: ${w.names[0]}`); // a person presses the tab's button
+    await w.fx.escalate(w.project, Date.now());
+    assert.deepEqual(titles, []);
   });
-  await w.fx.escalate(w.project, Date.now());
-  assert.equal(titles.length, 1);
-  for (const file of w.names) assert.ok(w.st.flakeFix(w.project.id, file)?.ticket_id, `${file} is recorded on its minion`);
-});
+
+  test(`fix ${state}: with nobody on the file, the pass starts one (#3266)`, async () => {
+    const titles: string[] = [];
+    const w = flakyScheme(1, 3, (st, id, title) => (titles.push(title), flakeMinion(st, id, title)));
+    fixed(w);
+    await w.fx.escalate(w.project, Date.now());
+    assert.deepEqual(titles, [`Flaky test: ${w.names[0]}`]);
+  });
+}
+
+for (const how of ['closes', 'is deleted'] as const) {
+  test(`a minion that ${how} while the pass runs no longer owns its file (#3266)`, async () => {
+    const titles: string[] = [];
+    const w = flakyScheme(2, 3, (st, id, title) => (titles.push(title), flakeMinion(st, id, title)));
+    const gone = flakeMinion(w.st, w.project.id, 'An earlier fix');
+    w.st.updateTicket(gone, { status: 'closed' });
+    w.st.addFlakeFix(w.project.id, w.names[1], gone, Date.now() - 86_400_000);
+    const owner = flakeMinion(w.st, w.project.id, `Flaky test: ${w.names[1]}`);
+    w.during = () => (how === 'closes' ? void w.st.updateTicket(owner, { status: 'closed' }) : void w.st.deleteTicket(owner));
+    await w.fx.escalate(w.project, Date.now());
+    assert.ok(titles.includes(`Flaky test: ${w.names[1]}`), titles.join());
+  });
+}

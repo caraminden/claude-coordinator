@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { TIERS, pickFor } from '../public/model-table.js';
 import { pacificStamp } from './pacific.ts';
 import type { Job, Run } from './ci-health.ts';
-import type { FlakeFix, Project, Store } from './db.ts';
+import type { FlakeFix, Project, Store, Ticket } from './db.ts';
 import { classifyFlake } from './flake-evidence.ts';
 import { thrown } from './thrown.ts';
 import { ALARM_QUIET_MS, ALARM_WINDOW_MS, afterFix, branchShippedAt, FLAKE_REPEAT, type FixCut, sameFlake, suspectCommits, fileChangedAt, FLAKE_REPEAT_MS, FLAKE_WINDOW_MS, cleanRuns, flakeBrief, type parseFlakes, smokeError, holdsFix, latestFix, mainTip, parseRetroFlakes } from './flakes.ts';
@@ -206,9 +206,11 @@ export class FlakeFixes {
   private owner(project: Project, file: string, fix: FlakeFix | undefined, minions = this.d.store.listTickets(project.id, true)) {
     const { store } = this.d;
     const base = file.split('/').pop()!;
-    const open = (t: { kind: string; status: string }) => t.kind !== 'coordinator' && t.status !== 'closed';
+    const open = (t: Ticket) => t.kind !== 'coordinator' && t.status !== 'closed';
     const own = fix?.ticket_id == null ? undefined : store.getTicket(fix.ticket_id);
-    return own && open(own) ? own : minions.find((t) => open(t) && [' ', '/', ':'].some((c) => t.title.includes(c + base)) && open(store.getTicket(t.id)!)); // it may have closed since
+    const on = (t: Ticket | undefined) => !!t && open(t) && [' ', '/', ':'].some((c) => t.title.includes(c + base));
+    // Looked at again as it is now: since the list was read it may have closed, or gone and left its id to another.
+    return own && open(own) ? own : minions.find((t) => on(t) && on(store.getTicket(t.id)));
   }
 
   /**
@@ -271,9 +273,10 @@ export class FlakeFixes {
   async escalate(project: Project, now: number): Promise<number> {
     const { store } = this.d;
     let started = 0;
-    const minions = store.listTickets(project.id, true);
     // Cloud sightings (#2187) start and reopen nothing: only sightings off the cloud count here.
-    for (const file of store.flakeFiles(project.id, now - FLAKE_REPEAT_MS, true)) {
+    const files = store.flakeFiles(project.id, now - FLAKE_REPEAT_MS, true);
+    const minions = files.length ? store.listTickets(project.id, true) : [];
+    for (const file of files) {
       if (started >= MAX_STARTS_PER_PASS) break; // the first pass after a deploy reads 14 days of log: the rest start on the next passes
       const fix = store.flakeFix(project.id, file);
       let id: number | null = null;

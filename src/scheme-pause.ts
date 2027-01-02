@@ -16,9 +16,12 @@ type Settings = Pick<Store, 'getSetting'>;
 
 export const schemePause = (store: Settings, projectId: number): SchemePause | null => store.getSetting<SchemePause>(pauseKey(projectId));
 
+/** When a scheme was last resumed (ms); null for never. */
+export const resumedAt = (store: Settings, projectId: number) => store.getSetting<number>(resumedKey(projectId));
+
 /** For a day after a resume, a scheme's activity triggers start one run an hour, so counts that grew meanwhile don't all fire at once. */
 const TRICKLE_MS = 24 * 3_600_000;
-export const justResumed = (store: Settings, projectId: number, now: number) => now - (store.getSetting<number>(resumedKey(projectId)) ?? -Infinity) < TRICKLE_MS;
+export const justResumed = (store: Settings, projectId: number, now: number) => now - (resumedAt(store, projectId) ?? -Infinity) < TRICKLE_MS;
 
 /** One-off runs that came due during the pause start this far apart. */
 export const ONE_OFF_GAP_MS = 5 * 60_000;

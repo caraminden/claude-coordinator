@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
+import { pauseScheme, resumeScheme } from '../src/scheme-pause.ts';
 import { CHECKS, HEALTH_KIND, integrityDue, keptChecks, runChecks, StandingChecks, standingStatus, type Finding, type Snapshot } from '../src/standing-checks.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'standing-checks-'));
@@ -149,6 +150,29 @@ test('5: "shipped, not live yet" for over an hour with nothing said is named', (
     [old.id, chatty.id],
   );
   assert.match(found[0].text, /has waited 120 min for its ship to go live/);
+});
+
+test('3c: a schedule due in a paused scheme is not late, and after a resume it gets its grace again (#3267)', () => {
+  const { store, project, dataDir, sql } = setup();
+  const other = store.createProject(`${project.name}-open`, null);
+  for (const p of [project, other]) {
+    const s = store.schedules.create({ project_id: p.id, name: 'Nightly', cron: '0 3 * * *', brief: 'b', type: 'chore', created_by: 'Cara' }, NOW);
+    sql('UPDATE schedules SET next_run_at = ? WHERE id = ?', NOW - 61 * MIN, s.id);
+  }
+  const late = () => only(check(store, dataDir), 'fired-once').map((f) => f.project);
+  const runner = { emit: () => ({ id: 0 }), pausedMail: () => [], releasePaused: () => {} };
+  assert.deepEqual(late(), [project.id, other.id], 'neither paused');
+  pauseScheme(store, runner, project.id, 'Cara', NOW - 120 * MIN);
+  assert.deepEqual(late(), [other.id], 'paused');
+  const resumed = (ago: number) => {
+    resumeScheme(store, runner, project.id, 'Cara', null, NOW - ago);
+    sql('UPDATE schedules SET next_run_at = ? WHERE project_id = ?', NOW - 61 * MIN, project.id); // the resume moved it on; a slot it left behind
+  };
+  resumed(5 * MIN);
+  assert.deepEqual(late(), [other.id], 'resumed 5 min ago');
+  pauseScheme(store, runner, project.id, 'Cara', NOW - 120 * MIN);
+  resumed(20 * MIN);
+  assert.deepEqual(late(), [project.id, other.id], 'resumed 20 min ago and still not run');
 });
 
 test('3b: a due delivery to a minion mid-turn, or whose turn just ended, is not flagged until 20 min after', () => {

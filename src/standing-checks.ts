@@ -14,6 +14,7 @@ import { isMainThread, parentPort, Worker, workerData } from 'node:worker_thread
 import { behindText, CLAUDE_UPDATE_KEY, type ClaudeUpdateState } from './claude-update.ts';
 import type { Store } from './db.ts';
 import { nextRun } from './schedules.ts';
+import { resumedAt, schemePause } from './scheme-pause.ts';
 import { ZONE } from './pacific.ts';
 import { attachEventsIfThere } from './events-db.ts';
 import { thrown } from './thrown.ts';
@@ -180,6 +181,7 @@ export const CHECKS: Check[] = [
         if (n > 1) out.push({ check: 'fired-once', key: `fired-once:twice:${r.id}`, ticket: r.to_id, text: `${name(r.to_id)}: delivery #${r.id} arrived ${n} times.` });
       }
       // Schedules: a slot not fired (late, or its start failed), or fired twice.
+      const settings = { getSetting: <T>(key: string) => setting<T>(db, key) };
       for (const s of db.prepare('SELECT s.id, s.project_id, s.name, s.next_run_at, s.last_error, p.name AS scheme FROM schedules s LEFT JOIN projects p ON p.id = s.project_id WHERE s.paused = 0 AND ((s.next_run_at IS NOT NULL AND s.next_run_at < ?) OR s.last_error IS NOT NULL)').all(late) as {
         id: number;
         project_id: number;
@@ -191,7 +193,9 @@ export const CHECKS: Check[] = [
         const which = `The schedule "${s.name}"${s.scheme ? ` (${s.scheme})` : ''}`;
         // A failed start moves next_run_at on, so the slot it missed is only in last_error (schedules.ts, ran).
         if (s.last_error) out.push({ check: 'fired-once', key: `fired-once:schedule-error:${s.id}`, ticket: null, project: s.project_id, text: `${which}: its last slot didn't start (${s.last_error.slice(0, 160)}).` });
-        else if (s.next_run_at !== null) out.push({ check: 'fired-once', key: `fired-once:schedule:${s.id}:${s.next_run_at}`, ticket: null, project: s.project_id, text: `${which} was due ${minutes(now - s.next_run_at)} ago and hasn't run.` });
+        // A paused scheme's slots stay due until its Resume (#2803), and then get their grace from there.
+        else if (s.next_run_at !== null && !schemePause(settings, s.project_id) && (resumedAt(settings, s.project_id) ?? 0) < late)
+          out.push({ check: 'fired-once', key: `fired-once:schedule:${s.id}:${s.next_run_at}`, ticket: null, project: s.project_id, text: `${which} was due ${minutes(now - s.next_run_at)} ago and hasn't run.` });
       }
       // Twice: two minions it started with no slot between them. By title, since a start that crashed before its
       // slot was marked (schedules.ts: newMinion, then ran) has no brief yet, and its retry makes the second.

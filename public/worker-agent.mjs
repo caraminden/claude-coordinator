@@ -82,7 +82,12 @@ export const FOLDER_NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 
 /** @param {string} cmd @param {string[]} args @param {number} [timeout] @param {AbortSignal} [signal] @returns {Promise<{ code: number, out: string, err: string }>} */
 const run = (cmd, args, timeout = 60_000, signal = undefined) => new Promise((done) => execFile(cmd, args, { timeout, maxBuffer: 8 << 20, signal }, (err, out, stderr) => done({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, out: String(out), err: String(stderr || err?.message || '') })));
-const lastLine = (/** @type {string} */ s) => s.trim().split('\n').pop()?.slice(0, 300) ?? '';
+/** What a program's output ends on. A Node crash ends on its version, so that one is told by its error line. @param {string} s */
+export const lastLine = (s) => {
+  const lines = s.trim().split('\n');
+  const crash = /^Node\.js v\d/.test(lines.at(-1) ?? '') && (lines.find((l) => /^\w*Error\b/.test(l)) ?? lines.slice(0, -1).findLast((l) => l.trim()));
+  return (crash || lines.at(-1) || '').slice(0, 300);
+};
 
 /** The owner's config, checked; throws with what is wrong. @param {unknown} raw */
 export function agentConfig(raw) {

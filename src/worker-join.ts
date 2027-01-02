@@ -42,8 +42,8 @@ const WORKER_LAYER_DIR = join(REPO, 'deploy', 'worker-image');
 const LAYER = 'worker/';
 /** What the worker's own program is made of: it restarts itself, between turns, when this hash changes from the one it first heard. */
 const AGENT_FILES = ['worker-agent.mjs', 'machine-worker.mjs'].map((f) => join(REPO, 'public', f));
-/** The scratch repo's files beside its nonce: what `node tools/host-tools.ts check` needs, so it runs in the checkout it came in. */
-const SCRATCH_FILES = ['tools/host-tools.ts', 'src/host-tools.ts', 'deploy/host-tools.json'];
+/** The scratch repo's files beside its nonce: what `node tools/host-tools.ts check` loads, imports of imports too, so it runs in the checkout it came in. */
+const SCRATCH_FILES = ['tools/host-tools.ts', 'src/host-tools.ts', 'src/program-thread.ts', 'src/settled.ts', 'deploy/host-tools.json'];
 
 export type CheckKey = keyof typeof WORKER_CHECKS;
 const KEYS = Object.keys(WORKER_CHECKS) as CheckKey[];

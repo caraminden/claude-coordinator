@@ -6,7 +6,7 @@ import { execFile, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
-import { diskParts, agentConfig, interopOff, WorkerAgent } from '../public/worker-agent.mjs';
+import { diskParts, agentConfig, interopOff, lastLine, WorkerAgent } from '../public/worker-agent.mjs';
 import { Worker } from '../public/machine-worker.mjs';
 import type { Machine } from '../src/db.ts';
 import { cleanCaps, signInTrouble, WorkerJoin } from '../src/worker-join.ts';
@@ -417,6 +417,27 @@ test('the scratch repo has to come back with the answer on top of what was sent'
   const { bundle } = (await join.sendScratch(7))!;
   assert.equal(await join.takeScratch(7, 'bm90IGEgYnVuZGxl'), 'what came back is not a git bundle');
   assert.equal(await join.takeScratch(7, bundle), 'what came back is not built on what was sent', 'the same repo, untouched');
+});
+
+test('the scratch repo holds every file its host tools check loads', async () => {
+  const { join: joining, machine, say } = joined();
+  await say();
+  joining.startTest(machine);
+  const dir = join(root, 'host-tools');
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'in.bundle'), Buffer.from((await joining.sendScratch(7))!.bundle, 'base64'));
+  assert.equal(spawnSync('git', ['clone', '-q', '-b', 'scratch', 'in.bundle', 'repo'], { cwd: dir }).status, 0);
+  writeFileSync(join(dir, 'repo', 'deploy/host-tools.json'), '[]'); // whatever the list asks for, this box may not have
+  const r = spawnSync(process.execPath, ['tools/host-tools.ts', 'check'], { cwd: join(dir, 'repo'), encoding: 'utf8' });
+  assert.deepEqual([r.status, r.stdout, r.stderr], [0, 'all 0 host tools are installed\n', '']);
+});
+
+test("a Node program's crash is told by its error, not by the version Node prints last", () => {
+  const crash = (code: string) => lastLine(spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8' }).stderr);
+  assert.match(crash("import '/nowhere/gone.ts'"), /^Error \[ERR_MODULE_NOT_FOUND\]: Cannot find module/);
+  assert.equal(crash("throw new TypeError('bad list')"), 'TypeError: bad list');
+  assert.equal(lastLine('one\ntwo\n'), 'two');
+  assert.equal(lastLine('odd\n\nNode.js v26.15.1\n'), 'odd');
 });
 
 test('the config is checked', () => {

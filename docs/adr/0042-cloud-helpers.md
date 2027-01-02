@@ -93,7 +93,7 @@ citadel-job; and the skills that run long steps never named it.
   answers Yes; the answer is kept in the person's Claude config. A wider Yes (the home folder, every worktree) or any
   question it doesn't know gets no key: the start ends with its words, and the step runs at home.
 - **A step runs on home's Node** (#3257). A session's machine came with Node 22 and Peek Auras' tests need 26. Where git
-  tracks a `package.json`, the runner puts the version the step would have had at home first in its PATH (about 3 s from
+  tracks a `package.json` and the major versions differ, the runner puts the version the step would have had at home first in its PATH (about 3 s from
   nodejs.org) and the output's first line names it. Home's version, not the repo's `engines`: that line can sit in any
   subfolder and is a range to interpret, and a step should mean the same in both places. If it can't be fetched the step
   runs on the machine's Node with a warning: TripPresenter's `engines` asks for a newer Node than 22, and only a permission test (next bullet) failed there.

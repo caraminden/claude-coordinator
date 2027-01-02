@@ -261,9 +261,9 @@ function release(v: string) {
   execFileSync('tar', ['-cJf', join(dist, v, `${name}.tar.xz`), '-C', join(dist, v), name]);
 }
 
-test('a step that failed as root says so, with the prefix that brings permission checks back; a pass, a time limit and a normal user say nothing', () => {
-  assert.match(rootNote(1, 0), /It ran as root.*setpriv --bounding-set -dac_override,-dac_read_search/);
-  assert.deepEqual([rootNote(0, 0), rootNote(124, 0), rootNote(1, 1000)], ['', '', '']);
+test('a step that failed as root says so, with the prefix that brings permission checks back; a pass, a time limit, a normal user and a command that has it say nothing', () => {
+  assert.match(rootNote(1, 'npm test', 0), /It ran as root.*setpriv --bounding-set -dac_override,-dac_read_search/);
+  assert.deepEqual([rootNote(0, 'npm test', 0), rootNote(124, 'npm test', 0), rootNote(1, 'npm test', 1000), rootNote(1, 'setpriv --bounding-set -dac_override npm test', 0)], ['', '', '', '']);
 });
 
 test("a step runs on home's Node when the cloud machine has another major, and says which (Peek asks for 26, a session has 22)", async (t) => {
@@ -292,6 +292,8 @@ test("home's Node is asked for only where the repo has a package.json", () => {
   writeFileSync(join(repo, 'companion/package.json'), '{}');
   git(repo, 'add', '.');
   assert.equal(kept.node(repo), execFileSync('node', ['-v'], { encoding: 'utf8' }).trim(), 'one in a subfolder counts');
+  mkdirSync(join(repo, 'docs'));
+  assert.ok(kept.node(join(repo, 'docs')), 'a step started in another subfolder counts it too');
 });
 
 test('parse: the two kinds, and a bad call is a usage error', () => {

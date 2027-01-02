@@ -178,7 +178,7 @@ const runner = () => readFileSync(join(import.meta.dirname, 'cloud-run-vm.mjs'))
 
 /** The Node a step gets here, so it gets the same in the cloud whichever folder it runs in; null in a repo with no package.json, or with no released Node here. */
 function nodeHere(cwd: string): string | null {
-  if (!spawnSync('git', ['-C', cwd, 'ls-files', 'package.json', '*/package.json'], { encoding: 'utf8' }).stdout?.trim()) return null;
+  if (!spawnSync('git', ['-C', cwd, 'ls-files', ':(top)package.json', ':(top)*/package.json'], { encoding: 'utf8' }).stdout?.trim()) return null;
   const v = spawnSync('node', ['-v'], { cwd, encoding: 'utf8' }).stdout?.trim() ?? '';
   return /^v\d+\.\d+\.\d+$/.test(v) ? v : null;
 }

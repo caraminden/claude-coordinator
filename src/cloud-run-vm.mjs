@@ -95,11 +95,11 @@ function homeNode(job) {
 
 /**
  * A cloud session's steps run as root, which writes a read-only folder and reads any file, so a test of refused access fails
- * there and passes at home (TripPresenter #176). Said when a step fails; why it stays root: ADR 0042. @param {number} code @param {number} [uid]
+ * there and passes at home (TripPresenter #176). Said when a step fails; why it stays root: ADR 0042. @param {number} code @param {string} cmd @param {number} [uid]
  */
-export function rootNote(code, uid = process.getuid?.()) {
-  if (uid !== 0 || code === 0 || code === 124) return '';
-  return 'It ran as root, which no file permission stops: a test that expects a read-only folder or file to refuse it fails here. To check those, put `setpriv --bounding-set -dac_override,-dac_read_search --inh-caps -dac_override,-dac_read_search` before the command (apt-get fails under it).';
+export function rootNote(code, cmd, uid = process.getuid?.()) {
+  if (uid !== 0 || code === 0 || code === 124 || cmd.includes('setpriv')) return '';
+  return 'It ran as root, which no file permission stops: a test that expects a read-only folder or file to refuse it fails here. To check those, put `setpriv --bounding-set -dac_override,-dac_read_search --inh-caps -dac_override,-dac_read_search bash -c "…"` around the command (apt-get fails under it).';
 }
 
 /** The result the helper reads: a reply with the exit code and the output's end, the whole output, and the files asked for. @param {VmJob} job @param {number} code @param {number} minutes @param {string} [node] which Node it ran on */
@@ -122,14 +122,13 @@ export function resultFiles(job, code, minutes, node = '') {
     listed.push(out);
   }
   const why = code === 124 ? `stopped at its ${job.minutes}-minute limit` : `exit ${code}`;
-  const reply = [`\`${job.cmd}\`: ${why}; the step itself took ${minutes ? `${minutes} min` : 'under a minute'}.`, node, rootNote(code), left.length ? `Not found, or over 5 MB: ${left.map((f) => `\`${f}\``).join(', ')}.` : '', `The output's end:\n\n\`\`\`\n${tail(40)}\n\`\`\``].filter(Boolean).join('\n\n');
+  const reply = [`\`${job.cmd}\`: ${why}; the step itself took ${minutes ? `${minutes} min` : 'under a minute'}.`, node, rootNote(code, job.cmd), left.length ? `Not found, or over 5 MB: ${left.map((f) => `\`${f}\``).join(', ')}.` : '', `The output's end:\n\n\`\`\`\n${tail(40)}\n\`\`\``].filter(Boolean).join('\n\n');
   files['.citadel/result.json'] = blob(JSON.stringify({ job: job.branch, code, reply, card: null, files: listed }));
   return files;
 }
 
 /** The job's own process: run the command, beat while it runs, push the result. @param {VmJob} job */
 async function child(job) {
-  const began = Date.now();
   /** @type {string | null} */
   let bin = null;
   let node = job.node ? `Node ${process.version}.` : '';
@@ -142,6 +141,7 @@ async function child(job) {
   }
   if (node) appendFileSync(LOG, `citadel-cloud: ${node}\n`);
   const out = openSync(LOG, 'a');
+  const began = Date.now();
   const p = spawn('bash', ['-c', job.cmd], { stdio: ['ignore', out, out], detached: true, env: bin ? { ...process.env, PATH: `${bin}:${process.env.PATH}` } : process.env });
   const minutes = () => Math.round((Date.now() - began) / 60_000);
   let timedOut = false;

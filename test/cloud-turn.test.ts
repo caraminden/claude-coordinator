@@ -97,6 +97,19 @@ if (args[0] === '-p') {
     setInterval(() => {}, 1000);
   };
   process.stdin.setRawMode?.(true);
+  // upload: what 2.1.358 asks when the checkout's history isn't one GitHub has; a key there could agree to it.
+  if (mode === 'upload') {
+    process.stdout.write('Upload\\x1b[8Gthis\\x1b[13Grepository\\x1b[24Gto\\x1b[27GAnthropic?\\n\\u276f No, don\\'t start the session\\n  Yes, upload it\\nenter to confirm\\n');
+    process.stdin.on('data', () => appendFileSync(${JSON.stringify(log)}, '"a key on the upload screen"\\n'));
+    return;
+  }
+  if (mode === 'hold') { process.stdout.write('Checking your plan\\n'); setInterval(() => {}, 1000); return; }
+  if (mode === 'swallow') {
+    // A key that lands while it is busy is lost, and nothing is drawn again.
+    process.stdout.write('Press Enter to continue\\n');
+    process.stdin.once('data', () => process.stdin.once('data', begin));
+    return;
+  }
   if (!mode.startsWith('trust-')) {
     process.stdout.write('Welcome\\n\\x1b[1mPress Enter to continue\\x1b[0m\\n');
     process.stdin.once('data', begin);
@@ -310,6 +323,29 @@ test('a follow-up the session refuses lets the session go, so the next turn runs
   const refusedEvs = await drive({ branch: 'cloud/t7-r', session: 'session_01FAKEabc123', sha: 'old', text: 'Push to cloud/t7-r.', cost: 0.1 }, { FAKE_MODE: 'refuse' });
   assert.equal(refusedEvs.filter((e) => e.subtype === 'cloud').at(-1)?.gone, true, 'an {"ok":false} answer is a refusal too');
   assert.equal((refusedEvs.at(-1) as { cloud_cost_usd: number }).cloud_cost_usd, 0, 'nothing went, so nothing is counted');
+});
+
+test('a start whose key Claude Code swallowed presses it again, and the job comes home', async () => {
+  const branch = 'cloud/t7-swallow';
+  const evs = await drive({ branch, text: `Push to ${branch}.`, startMs: 20_000, againMs: 1000 }, { FAKE_MODE: 'swallow' });
+  assert.match(texts(evs).at(-1)!, /^first/);
+  assert.ok(
+    evs.some((e) => e.subtype === 'cloud' && e.session === 'session_01FAKEabc123'),
+    'its id showed',
+  );
+});
+
+test('a start never agrees to upload the checkout: it ends at once, saying why, with no key pressed', async () => {
+  const evs = await drive({ branch: 'cloud/t7-up', text: 'Push to cloud/t7-up.', startMs: 20_000 }, { FAKE_MODE: 'upload' });
+  const end = evs.at(-1) as { is_error: boolean; result: string };
+  assert.equal(end.is_error, true);
+  assert.match(end.result, /didn't start: .*upload this checkout/);
+  assert.ok(!readFileSync(log, 'utf8').includes('a key on the upload screen'));
+});
+
+test('a start whose id never showed says what was on its screen when it gives up', async () => {
+  const evs = await drive({ branch: 'cloud/t7-held', text: 'x', startMs: 1500, beat: 'cloud/t7-held-beat', quietMs: 1500 }, { FAKE_MODE: 'hold' });
+  assert.match((evs.at(-1) as { result: string }).result, /its id never showed[\s\S]*Checking your plan/);
 });
 
 test('a start whose id never shows still reads its result off the branch, so perigee does not redo the job', async () => {

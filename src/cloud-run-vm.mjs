@@ -74,8 +74,8 @@ function commitOf(files, message) {
   return git(['commit-tree', tree, '-m', message]);
 }
 
-/** @param {string} sha @param {string} branch */
-const push = (sha, branch) => git(['push', '-q', '-f', 'origin', `${sha}:refs/heads/${branch}`]);
+/** --no-verify: a cloud session turns the repo's push hook on, and Peek's refuses any commit but HEAD (#3257). @param {string} sha @param {string} branch */
+const push = (sha, branch) => git(['push', '-q', '--no-verify', '-f', 'origin', `${sha}:refs/heads/${branch}`]);
 
 /** The result the helper reads: a reply with the exit code and the output's end, the whole output, and the files asked for. @param {VmJob} job @param {number} code @param {number} minutes */
 export function resultFiles(job, code, minutes) {
@@ -122,7 +122,7 @@ async function child(job) {
   const stop = () => {
     stopped = true;
     // Idempotent: a beat left by a Stop whose recheck failed on the network still goes (#2230).
-    spawnSync('git', ['push', '-q', 'origin', '--delete', job.beat], { stdio: 'ignore' });
+    spawnSync('git', ['push', '-q', '--no-verify', 'origin', '--delete', job.beat], { stdio: 'ignore' });
     try {
       if (p.pid) process.kill(-p.pid, 'SIGKILL');
     } catch {}

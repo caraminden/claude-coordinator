@@ -37,7 +37,7 @@ const NO_ID_WATCH_MS = 30 * 60_000;
  * `beat`, `quietMs` and `cards` are a cloud helper's (#2200, src/cloud-helper.ts): the branch its runner pushes a progress commit to,
  * read as `cloud_progress` lines; how long with no progress before the job counts as not delivered; and false to give a result's
  * card back as text, since a helper's session has nobody to ask.
- * @typedef {{ claude: string, cwd: string, branch: string, owed?: string[], session: string | null, sha: string | null, text: string, files: string | null, model?: string | null, effort?: string | null, cost?: number, limitMs: number, idleMs?: number, teleportMs?: number, sendMs?: number, pollMs: number, startMs: number, beat?: string | null, quietMs?: number | null, cards?: boolean }} CloudJob
+ * @typedef {{ claude: string, cwd: string, branch: string, owed?: string[], session: string | null, sha: string | null, text: string, files: string | null, model?: string | null, effort?: string | null, cost?: number, limitMs: number, idleMs?: number, teleportMs?: number, sendMs?: number, pollMs: number, startMs: number, againMs?: number, beat?: string | null, quietMs?: number | null, cards?: boolean }} CloudJob
  */
 /** @typedef {{ questions: unknown[] }} Card */
 /** @typedef {{ reply: string, card: Card | null, files: string[], code?: number, missing?: { files: string[], branch: string } }} CloudResult */
@@ -192,6 +192,8 @@ async function underPty(job, flag, value, cwd, ms, done, more = {}) {
   children.add(child);
   let screen = '';
   let lastKey = 0;
+  /** The screen the last key answered. */
+  let pressed = '';
   /** @type {string | null} */
   let next = null;
   let since = 0;
@@ -216,10 +218,13 @@ async function underPty(job, flag, value, cwd, ms, done, more = {}) {
       next = key;
       since = Date.now();
     }
+    // Nothing drawn since the last key: Claude Code swallowed it, so the screen it was for still stands (#3257).
+    if (!screen && Date.now() - lastKey >= (job.againMs ?? 10_000)) screen = pressed;
     // A screen is left to settle first: 2.1.358 redraws the trust prompt just after showing it, the cursor back on No.
     if (key && Date.now() - since >= 1000 && Date.now() - lastKey > 3000) {
       child.stdin.write(key);
       lastKey = Date.now();
+      pressed = screen;
       screen = '';
     }
     await sleep(250);
@@ -235,8 +240,17 @@ async function underPty(job, flag, value, cwd, ms, done, more = {}) {
   } catch {}
   children.delete(child);
   rmSync(join(valueFile, '..'), { recursive: true, force: true });
-  return { found, screen, exited: ended };
+  return { found, screen: screen || pressed, exited: ended };
 }
+
+/** Claude Code's question whether to upload the checkout, asked when its history isn't one GitHub has for origin (#3257). @param {string} screen */
+const asksUpload = (screen) => /Uploadthisrepository/i.test(plain(screen).replace(/\s+/g, ''));
+/** A screen's last words, to say why a start went nowhere. @param {string} screen */
+const lastWords = (screen) =>
+  plain(screen)
+    .replace(/[^\S\n]+/g, ' ')
+    .trim()
+    .slice(-400);
 
 /** Whether a follow-up's answer says the session refused it (`{"ok":false,...}`); anything else is taken as sent. @param {string} out */
 function refused(out) {
@@ -321,7 +335,7 @@ async function fetchResult(job, sha, branch = job.branch) {
   } finally {
     await run('git', ['-C', job.cwd, 'update-ref', '-d', ref]).catch(() => {});
     // A result read: its branch goes (never a session's own working branch). One that couldn't be read stays on origin for a look.
-    if (read && own) await run('git', ['-C', job.cwd, 'push', '-q', 'origin', '--delete', branch]).catch((err) => say(`Could not delete the result branch \`${branch}\`: ${err.message}`));
+    if (read && own) await run('git', ['-C', job.cwd, 'push', '-q', '--no-verify', 'origin', '--delete', branch]).catch((err) => say(`Could not delete the result branch \`${branch}\`: ${err.message}`));
   }
 }
 
@@ -443,13 +457,17 @@ export async function cloudTurn(job) {
   const before = await heads(job).catch(() => new Map());
   /** Earlier turns' branches with no result read yet: said with each event about the session, so they are kept for later turns. */
   let owed = job.owed ?? [];
+  /** What was on a start's screen when its id never showed, said if nothing comes back. */
+  let unseen = '';
   /** @param {object} [more] */
   const keep = (more) => emit({ type: 'system', subtype: 'cloud', session, branch: job.branch, owed, ...more });
   before.delete(job.branch);
   const sized = [...(job.model ? ['--model', job.model] : []), ...(job.effort ? ['--effort', job.effort] : [])];
   if (!session) {
-    const { found, screen, exited } = await underPty(job, '--cloud', job.text, job.cwd, job.startMs, sessionIn, { CLOUD_MODEL: job.model ?? '', CLOUD_EFFORT: job.effort ?? '', CLOUD_DENY: 'AskUserQuestion' });
-    if (!found && exited) return end(`The cloud session didn't start: claude ended before showing its id. Its screen ended:\n\n${plain(screen).trim().slice(-800)}`, true);
+    const { found, screen, exited } = await underPty(job, '--cloud', job.text, job.cwd, job.startMs, (s) => sessionIn(s) ?? (asksUpload(s) ? { upload: true } : null), { CLOUD_MODEL: job.model ?? '', CLOUD_EFFORT: job.effort ?? '', CLOUD_DENY: 'AskUserQuestion' });
+    if (found && 'upload' in found) return end(`The cloud session didn't start: Claude Code asked to upload this checkout, as its history isn't one GitHub has for origin. Nothing was uploaded.`, true);
+    if (!found && exited) return end(`The cloud session didn't start. Claude Code's last words: ${lastWords(screen)}`, true);
+    if (!found) unseen = ` Claude Code's screen when its id should have shown: ${lastWords(screen) || 'empty'}`;
     // Still running with no id shown: it may well have started, so its branch is watched rather than the job run again here.
     cost = job.cost ?? 0; // it may have started, so it is counted
     if (!found) say(`The cloud session's id didn't show within ${Math.round(job.startMs / 1000)} s, but it may have started: watching for its result on \`${job.branch}\`.`);
@@ -547,7 +565,7 @@ export async function cloudTurn(job) {
         break;
       }
       emit({ type: 'system', subtype: 'cloud', session, quiet: true });
-      return end(`No progress from the cloud session ${session ?? '(its id never showed)'} for ${Math.round(job.quietMs / 60_000)} min, and no result through teleport: it isn't running the job.${failed ? `\n\nThe last error: ${failed}` : ''}`, true);
+      return end(`No progress from the cloud session ${session ?? '(its id never showed)'} for ${Math.round(job.quietMs / 60_000)} min, and no result through teleport: it isn't running the job.${unseen}${failed ? `\n\nThe last error: ${failed}` : ''}`, true);
     }
     // shortcut: a start with no id keeps no branch for a later look, so a push after this turn ends is lost; save the branch alone if that bites.
     // Quiet for idleMs with no push: read the session back. It may have a question open that only claude.ai shows (#2191).
@@ -567,7 +585,7 @@ export async function cloudTurn(job) {
       result = session ? await teleport(job, session).then((t) => t.result, note) : null;
       if (result) break;
       return end(
-        `No result from the cloud session ${session ?? '(its id never showed)'} after ${Math.round((session ? job.limitMs : Math.min(job.limitMs, NO_ID_WATCH_MS)) / 60_000)} minutes, on \`${job.branch}\` or through teleport. A turn waits that long before reading it through teleport.${failed ? `\n\nThe last error: ${failed}` : ''}`,
+        `No result from the cloud session ${session ?? '(its id never showed)'} after ${Math.round((session ? job.limitMs : Math.min(job.limitMs, NO_ID_WATCH_MS)) / 60_000)} minutes, on \`${job.branch}\` or through teleport. A turn waits that long before reading it through teleport.${unseen}${failed ? `\n\nThe last error: ${failed}` : ''}`,
         true,
       );
     }
@@ -579,7 +597,7 @@ export async function cloudTurn(job) {
     keep();
   }
   if (result.code !== undefined) emit({ type: 'system', subtype: 'cloud_result', code: result.code });
-  if (job.beat) await run('git', ['-C', job.cwd, 'push', '-q', 'origin', '--delete', job.beat]).catch(() => {});
+  if (job.beat) await run('git', ['-C', job.cwd, 'push', '-q', '--no-verify', 'origin', '--delete', job.beat]).catch(() => {});
   say(reply);
   end(reply);
 }

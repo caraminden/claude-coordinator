@@ -81,6 +81,12 @@ test('{unread:true} puts a read minion back to unread for that person only, keep
   const josh = await store.markSeen('Josh', t.id);
   for (let i = 0; i < 2; i++) assert.equal((await seen({ unread: true })).data.seen_at, -read, 'twice is the same as once, and it keeps when they last looked');
   assert.equal(store.seenAt('Josh', t.id), josh);
+  // A tab that had the chat open looked before the mark; its word of that lands after it (#3259).
+  await seen({ unread: true, at: 5000 });
+  assert.equal((await seen({ at: 4999 })).data.seen_at, -read, 'a look from before the mark leaves it unread');
+  assert.ok((await seen({ at: 5001 })).data.seen_at >= read, 'a look from after it reads it');
+  assert.ok((await seen({ at: 4999 })).data.seen_at >= read, 'and the mark is over');
+  await seen({ unread: true });
   assert.equal((await seen({ left: true })).data.closed, false, 'leaving it does not close it');
   assert.ok((await seen({})).data.seen_at >= read);
   assert.equal((await seen({ left: true })).data.closed, true);

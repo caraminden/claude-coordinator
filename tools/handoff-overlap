@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 // handoff-overlap (#2608): before a set of handoffs written together goes to its start card, which repo files two or
 // more of them name, or that one names while the leader's open branch still changes it, with no order between them.
-//   handoff-overlap <handoff.md>... [--leader <branch|#N>] [--base <ref>]
+//   handoff-overlap <handoff.md>... [--leader <branch|#N>] [--base <ref>] [--after <second.md> <first.md>]...
 // A path counts when it starts with one of the repository's top-level folders (src/…, deploy/…) or is a tracked file
 // at its top (README.md); a `:line` suffix is dropped. Shared-folder paths (reports/…) and folders (tools/) don't count.
 // A pair is ordered when either handoff has a line that says it ships second (ships second, ships after, rebases on)
 // and names the other handoff (by file name, .md optional, or a path ending in the file name; the leader by its #N or
 // branch), each a whole word. A line that names only the shared path orders it when just two of them share that path.
 // "Start once #N ships" orders nothing: a leader goes on editing after its first ship (the Minions on Gemini retro).
+// --after says the second starts after the first (a start card's `after`, src/card-questions.ts), which orders the pair, through a chain too.
+// Rules files (CLAUDE.md, AGENTS.md, .claude/rules/) count only when the leader changes them: handoffs cite them, seldom edit them.
 // --leader adds the leader's branch: what it changes against its merge-base with the base (main by default), committed,
 // staged or not, in whichever worktree has it out; a git read that fails there stops it (exit 2). Prints each unordered path with the handoffs that name it and exits 1;
 // prints a line and exits 0 when there are none. Read-only.
@@ -16,7 +18,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
-const usage = 'usage: handoff-overlap <handoff.md>... [--leader <branch|#N>] [--base <ref>]';
+const usage = 'usage: handoff-overlap <handoff.md>... [--leader <branch|#N>] [--base <ref>] [--after <second.md> <first.md>]...';
 function die(msg, code = 2) {
   process.stderr.write(`handoff-overlap: ${msg}\n`);
   process.exit(code);
@@ -25,6 +27,8 @@ function die(msg, code = 2) {
 const files = [];
 let leader = '';
 let base = '';
+/** Each --after pair: [second, first]. */
+const afters = [];
 const argv = process.argv.slice(2);
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
@@ -32,6 +36,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (a.startsWith('--leader=')) leader = a.slice(9);
   else if (a === '--base') base = argv[++i] ?? die(usage);
   else if (a.startsWith('--base=')) base = a.slice(7);
+  else if (a === '--after') afters.push([argv[++i] ?? die(usage), argv[++i] ?? die(usage)]);
   else if (a === '-h' || a === '--help') {
     console.log(usage);
     process.exit(0);
@@ -87,7 +92,7 @@ const sets = files.map((f) => {
     die(`can't read ${f}`);
   }
   const name = basename(f);
-  return { name, stem: name.replace(/\.md$/, ''), paths: repoPaths(text), order: text.split('\n').filter((l) => ORDER.test(l)) };
+  return { file: f, name, stem: name.replace(/\.md$/, ''), paths: repoPaths(text), order: text.split('\n').filter((l) => ORDER.test(l)) };
 });
 
 let lead = null;
@@ -118,18 +123,22 @@ if (leader) {
   lead = { name: `${branch} (leader)`, stem: branch, num: n ?? /^ticket\/(\d+)-/.exec(branch)?.[1] ?? null, paths: changed, order: [] };
 }
 
-/** Whether a's or b's order lines settle the pair on path p, of `sharing` that share it. */
+/** Whether handoff x starts after y, by --after, through a chain too. */
+const startsAfter = (x, y, seen = new Set()) => !seen.has(x) && !!seen.add(x) && afters.some(([second, first]) => second === x && (first === y || startsAfter(first, y, seen)));
+
+/** Whether --after, or a's or b's order lines, settle the pair on path p, of `sharing` that share it. */
 function ordered(a, b, p, sharing) {
   const ids = (x) => [x.name, x.stem, ...(x.num ? [`#${x.num}`] : [])];
   const says = (x, y) => x.order.some((l) => ids(y).some((n) => names(l, n, n === y.name)) || (sharing === 2 && names(l, p)));
-  return says(a, b) || says(b, a);
+  return says(a, b) || says(b, a) || startsAfter(a.file, b.file) || startsAfter(b.file, a.file);
 }
 
+const RULES = /(^|\/)(CLAUDE|AGENTS)\.md$|^\.claude\/rules\//;
 const all = lead ? [...sets, lead] : sets;
 const out = [];
 for (const p of [...new Set(all.flatMap((s) => [...s.paths]))].sort()) {
   const by = all.filter((s) => s.paths.has(p));
-  if (by.length < 2) continue;
+  if (by.length < 2 || (RULES.test(p) && !lead?.paths.has(p))) continue;
   const loose = new Set();
   for (let i = 0; i < by.length; i++) for (let j = i + 1; j < by.length; j++) if (!ordered(by[i], by[j], p, by.length)) loose.add(by[i]).add(by[j]);
   if (loose.size) out.push(`${p}: ${[...loose].map((s) => s.name).join(', ')}`);

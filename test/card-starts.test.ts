@@ -74,6 +74,35 @@ test("a plain pick of a start option starts that minion as the picker's; a typed
     assert.doesNotMatch(String((warned.data as { warning?: string }).warning), /r2\.md/);
     assert.equal((await asOwner(`/api/tickets/${owner.id}/settle`, { questionId: warned.data.id })).status, 200);
 
+    // Handoffs naming one file of the scheme's own repo warn the poster (#3256); one used twice or a chain of `after` doesn't,
+    // and a check that can't run never stops the card.
+    const repo = join(s.data, 'delve-repo');
+    const setRepo = (dir: string | null) => {
+      const w = new DatabaseSync(join(s.data, 'coordinator.db'), { timeout: 30_000 });
+      w.prepare('UPDATE projects SET repo_dir = ? WHERE id = ?').run(dir, p.id);
+      w.close();
+    };
+    execFileSync('git', ['init', '-q', '-b', 'main', repo]);
+    mkdirSync(join(repo, 'src'));
+    setRepo(repo);
+    writeFileSync(join(repo, 'src', 'menu.js'), 'x\n');
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd: repo });
+    git('add', 'src/menu.js');
+    git('commit', '-qm', 'menu');
+    for (const n of ['s1', 's2', 's3']) writeFileSync(join(handoffs, `${n}.md`), `# ${n}\n\nEdit src/menu.js.\n`);
+    const warns = async (opts: object[]) => {
+      const r = await card(opts);
+      assert.equal(r.status, 201, JSON.stringify(r.data));
+      assert.equal((await asOwner(`/api/tickets/${owner.id}/settle`, { questionId: r.data.id })).status, 200);
+      return (r.data as { warning?: string }).warning ?? '';
+    };
+    assert.match(await warns([opt('s1', {}, true), opt('s2', {}), none]), /The card was still posted[\s\S]*^ {2}src\/menu\.js: s1\.md, s2\.md$/m);
+    assert.equal(await warns([opt('s1', {}, true), { ...opt('s1', { model: 'claude-sonnet-5-6', effort: 'medium' }), label: 'Start s1 on Sonnet' }, none]), '', 'one handoff, twice');
+    assert.equal(await warns([opt('s1', {}, true), opt('s2', { after: 'Start s1' }), opt('s3', { after: 'Start s2' }), none]), '', 'a chain is an order');
+    setRepo(join(s.data, 'no-such-repo'));
+    assert.equal(await warns([opt('s1', {}, true), opt('s2', {}), none]), '', 'the check fails, the card posts');
+    setRepo(null);
+
     // A plain pick, by Josh: both picked options start; the owner and the Taskmaster hear it as held mail. Its state try
     // (a person trying something) keeps it open (#2175).
     assert.equal((await s.call(`/api/tickets/${owner.id}`, { state: 'try' }, 'PATCH')).status, 200);

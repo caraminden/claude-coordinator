@@ -9,6 +9,7 @@ import { cleanStart, resolveAfters, type CardStart } from './card-starts.ts';
 import type { Ticket } from './db.ts';
 import { HttpError, oneOf, str, type App, type TicketView } from './http.ts';
 import { judgedFirst, pageCheck, picturesCheck } from './judge-gate.ts';
+import { execFile } from './program-thread.ts';
 import { resolveTicketFile, ticketRoots } from './routes/files.ts';
 import { secretName, type SecretScope } from './secrets.ts';
 import { pageLacksWhyNot, whyNotProblem } from './why-not.ts';
@@ -139,9 +140,25 @@ export async function cleanQuestions(app: App, ticket: Ticket | TicketView, raw:
   return questions;
 }
 
+const OVERLAP = join(import.meta.dirname, '..', 'tools', 'handoff-overlap');
+
+/** What tools/handoff-overlap prints for a card's handoffs, run in the scheme's repo; null when they share no file unordered, or the check fails or takes over 10 s. */
+function sharedFiles(starts: CardStart[], repo: string | null): Promise<string | null> {
+  const files = [...new Set(starts.map((s) => s.handoff))];
+  if (!repo || files.length < 2) return Promise.resolve(null);
+  const chained = starts.flatMap((s) => (s.after ? ['--after', s.handoff, s.after] : []));
+  return new Promise((done) =>
+    execFile(process.execPath, [OVERLAP, ...files, ...chained], { cwd: repo, timeout: 10_000 }, (err, out) =>
+      // Exit 1 with a report is a find; a crash exits 1 too, and prints nothing here.
+      done(err?.code === 1 && out ? `Handoff check (citadel:briefing): some of this card's handoffs name the same file, and nothing says which ships second. The card was still posted: fix the files before you end the turn; a start reads its handoff when it is picked.\n${out.trimEnd()}` : null),
+    ),
+  );
+}
+
 /**
  * The checks on a card's start options, their handoffs read once cleanStart has placed them in the shared folder: the
- * set check (src/brief-lint.ts), and a handoff calling an open minion's work shipped (src/brief-names.ts).
+ * set check (src/brief-lint.ts), the files two of them share (sharedFiles), and a handoff calling an open minion's work
+ * shipped (src/brief-names.ts).
  */
 export async function setWarning(app: App, projectId: number, questions: { options: { start?: CardStart }[] }[]): Promise<string | null> {
   const starts = questions.flatMap((q) => q.options.flatMap((o) => (o.start ? [o.start] : [])));
@@ -157,8 +174,10 @@ export async function setWarning(app: App, projectId: number, questions: { optio
   // A start chained `after` a sibling option starts after whatever that chain starts after.
   const leaders = (s?: CardStart): number[] => (!s ? [] : s.start_after != null ? [s.start_after] : leaders(starts.find((x) => x.handoff === s.after)));
   const claims = await Promise.all(starts.map(async (s) => ({ text: await read.get(s.handoff)!, after: leaders(s), build: s.build })));
-  const shipped = await shippedWarning(claims, { repo: app.store.getProject(projectId)?.repo_dir ?? null, open: openMinion(app.store, projectId), advice: (list) => `The card was still posted: add \`start_after\` ${list} to that start, or say in that section the work isn't on main yet.` });
-  return [handoffSetWarning(files), shipped].filter(Boolean).join('\n') || null;
+  const repo = app.store.getProject(projectId)?.repo_dir ?? null;
+  const shared = sharedFiles(starts, repo);
+  const shipped = await shippedWarning(claims, { repo, open: openMinion(app.store, projectId), advice: (list) => `The card was still posted: add \`start_after\` ${list} to that start, or say in that section the work isn't on main yet.` });
+  return [handoffSetWarning(files), await shared, shipped].filter(Boolean).join('\n') || null;
 }
 
 /** The page a choices card opens (#804): a mock kit page with pick bars in the minion's folders, whose Send dock answers the card. */

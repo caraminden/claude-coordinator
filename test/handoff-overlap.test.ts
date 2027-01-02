@@ -67,6 +67,22 @@ test('a line naming the path or the other handoff with "ships second" orders the
   assert.match(r.stdout, /no unordered shared paths across 2 handoffs/);
 });
 
+test('--after orders a pair, through a chain too; rules files count only when the leader changes them', () => {
+  const [a, b, c] = ['one', 'two', 'three'].map((n) => hand(`chain-${n}`, 'Edit src/c.ts.\n'));
+  assert.equal(run(repo, a, b, c, '--after', b, a, '--after', c, b).status, 0);
+  const r = run(repo, a, b, c, '--after', b, a);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /src\/c\.ts: .*chain-three\.md/);
+  const wt = join(dir, 'rules');
+  git(repo, 'worktree', 'add', '-q', '-b', 'ticket/8-rules', wt, 'main');
+  writeFileSync(join(wt, 'CLAUDE.md'), 'x\n');
+  git(wt, 'add', '.');
+  git(wt, 'commit', '-qm', '#8');
+  const [x, y] = ['x', 'y'].map((n) => hand(`rules-${n}`, 'Read CLAUDE.md.\n'));
+  assert.equal(run(wt, x, y).status, 0);
+  assert.match(run(wt, x, '--leader', '#8').stdout, /CLAUDE\.md: rules-x\.md, ticket\/8-rules \(leader\)/);
+});
+
 test('a path-only line orders only a pair; three sharing a file need lines naming each other, as whole words', () => {
   const second = (n: string) => hand(n, 'Edit src/c.ts.\n- src/c.ts: this one ships second and rebases.\n');
   let r = run(repo, hand('first-ui', 'Edit src/c.ts.\n'), second('second-ui'), second('third-ui'));

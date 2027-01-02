@@ -53,6 +53,7 @@ Prefer a narrow matcher and the end of a turn over every call.
 | Brief lint | `src/brief-lint.ts`, on create_ticket | Warns when a brief has no person's quoted words, no "Done when", no "Already shipped on this" or no "Leave alone", or a feature or design brief with no sign past decisions were searched, or a feature, design, art or research brief with no `Existing software:` line |
 | Proof check | `src/brief-lint.ts` (`proofWarnings`), on create_ticket | Warns, on a proof brief, when it names an open minion it doesn't start after, a machine lacks what its Done when needs, or another open minion names the same machine |
 | Handoff check | `src/brief-lint.ts` (`handoffSetWarning`), on posting a card with two or more handoffs | Warns when a Done when names a button, route, tool or flag with no `rg -n` line or "new: built here" mark |
+| Shared files | `src/card-questions.ts` (`sharedFiles`), on posting a card with two or more handoffs | Adds what `handoff-overlap` prints: each repo file two of them name with no order between them |
 | Status line | `src/status-trailer.ts`, at a turn's end | Reads the reply's status line; clips an over-long note, reads `null` as state null |
 | Land preflight | `src/ship-handoff.ts` (`checkHandoff`), on hand_off_land | Refuses a ship land.sh would refuse at once |
 

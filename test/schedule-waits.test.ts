@@ -220,8 +220,10 @@ test("Run anyway waits for that minion's turn to end, then starts on the presser
 
   store.updateTicket(two.id, { status: 'closed' });
   store.updateTicket(one.id, { status: 'closed' });
-  assert.equal((await slot())!.person_id, cara.id);
-  assert.equal(store.schedules.runs(s.id)[0].started_by, null);
+  const three = (await slot())!;
+  assert.equal(three.person_id, cara.id);
+  // By its minion: on some weekdays this slot's made-up time is before the press's, so it isn't the newest row.
+  assert.equal(store.schedules.runs(s.id).find((r) => r.ticket_id === three.id)!.started_by, null);
 });
 
 test('a Run anyway whose slot a pause or a new time moved is over: the later slot waits for the answer again, and can be pressed again', async () => {

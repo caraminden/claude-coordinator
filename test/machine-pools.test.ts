@@ -338,3 +338,17 @@ test('a sign-in that expired on one computer stops turns there on that account a
   );
   assert.deepEqual(t.build(deps).expiredAt(t.m.id), [], 'a new PC given its id starts clean');
 });
+
+test("a PC's own folder holds a minion off it unless it is set to run there, and never the pick that sets it", async () => {
+  const need = '/host/workshop';
+  const pools = t.build({ needs: () => [need], has: () => ({ [need]: { ok: true, at: T } }), sealed: (_m, id) => (id === 1 ? null : 'set Runs on to it') });
+  pools.machines();
+  await Promise.resolve(); // its claude's version
+  const at = (id?: number, pick?: boolean) => pools.refuses(t.m.id, { id, project_id: t.project.id }, t.josh.id, undefined, pick);
+  assert.equal(at(1), null, 'set to run there');
+  assert.equal(at(2)?.never, true);
+  assert.match(at(2)!.why, /no \/host\/workshop.*set Runs on to it/);
+  assert.equal(at(2, true), null);
+  assert.equal(pools.choices(t.project.id, t.josh.id)[0].why, null, 'the dialog still offers it');
+  assert.ok('id' in pools.launch(t.m.id, { id: 1, project_id: t.project.id }, t.josh.id));
+});

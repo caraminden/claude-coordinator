@@ -30,7 +30,8 @@ interface Wait {
 }
 
 /** What the line shows for one: "waits: no machine has cargo". */
-export const blockedNote = (met: Pick<Met, 'nobody'>, needs: readonly string[]) => `waits: no machine has ${met.nobody.length ? words(met.nobody) : `all of ${words(needs)}`}`;
+export const blockedNote = (met: Pick<Met, 'nobody' | 'sealed'>, needs: readonly string[]) => `waits: ${nobodyHas(met, needs)}${met.sealed ? `: ${met.sealed}` : ''}`;
+const nobodyHas = (met: Pick<Met, 'nobody'>, needs: readonly string[]) => `no machine has ${met.nobody.length ? words(met.nobody) : `all of ${words(needs)}`}`;
 
 /** The card to the minion's owner. Drop that need takes off what nobody has, when each need is someone's to drop. */
 export function needsCard(met: Met, needs: readonly string[]) {
@@ -116,7 +117,7 @@ export class NeedsWait {
         continue;
       }
       const note = blockedNote(met, needs);
-      this.say(ticket, { note, reason: `${note.replace(/^waits: /, '')} either, so it waits until one does` });
+      this.say(ticket, { note, reason: `${nobodyHas(met, needs)} either${met.sealed ? ` (${met.sealed})` : ''}, so it waits until one does` });
       const was = this.waits.get(ticket);
       const w: Wait & { since: number } = { told: [], ...was, since: was?.since ?? now };
       if (was?.since === undefined) this.save(ticket, w);

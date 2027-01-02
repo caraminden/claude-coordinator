@@ -115,7 +115,7 @@ const MACHINE_NEEDS = {
   items: { type: 'string' },
   maxItems: 8,
   description:
-    "What its turns can't do their work without, beyond its scheme's own Machine needs: a command on PATH (cargo, gradle), a path its turn must see (/data/x, ~/.local/share/app/bench), or windows (switches the scheme's lent Windows tools on for it). Its turns then run only where every one is met; the reply says place by place where that is. Pass it for work tied to a command or folder only some places have.",
+    "What its turns can't do their work without, beyond its scheme's own Machine needs: a command on PATH (cargo, gradle), a path its turn must see (/data/x, ~/.local/share/app/bench), or windows (switches the scheme's lent Windows tools on for it). Its turns then run only where every one is met; the reply says place by place where that is. Pass it for work tied to a command or folder only some places have. A PC's own folder (/host/<name>) shows only to minions set to run on that PC: set runs_on to it too.",
 };
 
 export const CREATE_TICKET = {
@@ -156,7 +156,7 @@ export const CREATE_TICKET = {
       runs_on: {
         type: 'string',
         description:
-          "Where its turns may run: 'anywhere' (default; its owner's connected machine when perigee is full or someone with no machine waits for it), 'perigee', or a machine's name for work that needs that computer. Only the machine's owner picks it, so their own ask must name it; its turns wait while that computer is off. For work that needs a command or folder, pass needs instead: its turns then go wherever that is.",
+          "Where its turns may run: 'anywhere' (default; its owner's connected machine when perigee is full or someone with no machine waits for it), 'perigee', or a machine's name for work that needs that computer. Only the machine's owner picks it, so their own ask must name it; its turns wait while that computer is off. For work that needs a command or folder, pass needs instead: its turns then go wherever that is (a PC's own /host/<name> needs both).",
       },
       needs: { ...MACHINE_NEEDS, description: `${MACHINE_NEEDS.description} Left out, a "Machine needs: cargo, ~/data" line in the brief (or its handoff) is read.` },
       cloud: {
@@ -262,7 +262,8 @@ export const UPDATE_TICKET = {
       needs: { ...MACHINE_NEEDS, description: `${MACHINE_NEEDS.description} Replaces its own list; null or [] takes them off. From its next turn: the running one stays where it is.` },
       runs_on: {
         type: 'string',
-        description: "Moves it between turns, keeping its context (worktree and session): 'anywhere', 'perigee', or a machine's name. Only your person's own machines, lent to this scheme for turns, so their ask must name it; for a command or folder, set needs instead. Its next turn goes there; the running one stays.",
+        description:
+          "Moves it between turns, keeping its context (worktree and session): 'anywhere', 'perigee', or a machine's name. Only your person's own machines, lent to this scheme for turns, so their ask must name it; for a command or folder, set needs instead (a PC's own /host/<name> needs both). Its next turn goes there; the running one stays.",
       },
       start_after: { type: 'null', description: 'Only null: takes a sealed minion off its start_after chain but keeps it sealed. Its brief stays held as mail, it no longer starts when its leader ships, and it starts only when someone unseals it or you message it with unpark.' },
     },

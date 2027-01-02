@@ -1155,6 +1155,7 @@ machineLink.poke = (id) => machines.pokeWorker(id);
 runner.pools = new MachinePools({
   store,
   needs: (t) => machineNeeds.of(t),
+  sealed: (id, ticket, person) => runner.sealedAt(id, ticket, person),
   has: machineHas,
   windows: windowsTools,
   online: (id) => workers.here(id),

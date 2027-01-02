@@ -5,6 +5,7 @@
 import { lendsRole, ownerAsked } from './access.ts';
 import type { Machine, Store, Ticket } from './db.ts';
 import { sameClaude, type WorkerInfo } from './machine-turn.ts';
+import { hostPath } from './host-reach.ts';
 import { pacificStamp } from './pacific.ts';
 import { type Has, lacks } from './machine-needs.ts';
 import type { PressureReading } from './pressure.ts';
@@ -86,6 +87,8 @@ export interface MachinePoolsDeps {
   needs?: (ticket: { id?: number; project_id: number }) => string[] | null;
   /** A machine's answers to the asked needs: its agent's, with a turn-start miss recorded here where newer; null: its agent hasn't answered the list. */
   has?: (machineId: number) => Has | null;
+  /** Why a minion's next turn there would see none of the machine's own folders (Runner.sealedAt), or null. */
+  sealed?: (machineId: number, ticketId: number, person: number | null) => string | null;
   /** Whether a Windows machine lent to the scheme can serve this person's minion's Windows tools now (the `windows` need). */
   windows?: (projectId: number, person: number | null) => boolean;
   /** `claude --version` here. */
@@ -307,8 +310,10 @@ export class MachinePools {
     const info = this.d.info(m.id);
     // What its minion needs there (machine needs, N1; #2456's mise for a repo pinning its tools with mise among them).
     const need = this.d.needs ? this.d.needs(ticket) : [];
+    // A pick, and its scheme's list alone (no id), is about a minion that isn't set to run there yet.
+    const sealed = !pick && ticket.id !== undefined && need?.some(hostPath) ? this.d.sealed?.(m.id, ticket.id, person) : null;
     // A pick isn't refused while the repo's first read (milliseconds) is still out; its launch waits for it.
-    const lack = need || !pick ? lacks(need, this.d.has ? this.d.has(m.id) : (info?.has ?? null), { mise: info?.mise, windows: !need?.includes('windows') || !!this.d.windows?.(ticket.project_id, person) }) : null;
+    const lack = need || !pick ? lacks(need, this.d.has ? this.d.has(m.id) : (info?.has ?? null), { sealed, mise: info?.mise, windows: !need?.includes('windows') || !!this.d.windows?.(ticket.project_id, person) }) : null;
     if (lack) return { why: lack.why, ...(lack.never ? { never: true as const } : {}) };
     if (info?.signedIn === false) return never(`${owner} is not signed in to Claude there`);
     // The account a turn runs on must be signed in there (#2061): the pick there is among those (accountsAt).
@@ -356,7 +361,7 @@ export class MachinePools {
   }
 
   /** The machine as a turn is launched on it, or why it can't be any more. */
-  launch(machineId: number, ticket: Pick<Ticket, 'project_id'>, person: number | null, name?: string): { id: number; name: string } | Block {
+  launch(machineId: number, ticket: Pick<Ticket, 'project_id'> & { id?: number }, person: number | null, name?: string): { id: number; name: string } | Block {
     const refused = this.refuses(machineId, ticket, person, name);
     if (refused) return refused;
     const p = this.machines().find((m) => m.id === machineId)!;

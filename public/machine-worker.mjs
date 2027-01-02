@@ -1040,14 +1040,34 @@ export class Worker {
     this.poke();
   }
 
-  /** Ask the asked needs, and mise, where turns run (needsThere); one look at a time, and once more after a list that changed meanwhile. */
+  /**
+   * The asked /host paths, as a marked minion's turn would see them (T8), whichever container was asked last: each in a
+   * folder mounted now, looked for where that folder is here. Who gets the folders is the server's to say.
+   * @param {string[]} needs @returns {Promise<Record<string, boolean>>}
+   */
+  async hostNeeds(needs) {
+    /** @type {{ src: string, dst: string }[]} */
+    const folders = this.cfg.host;
+    const at = needs.map((n) => {
+      const f = folders.find((m) => n === m.dst || n.startsWith(`${m.dst}/`));
+      return { n, src: f ? f.src + n.slice(f.dst.length) : null };
+    });
+    const there = at.flatMap((a) => a.src ?? []);
+    const said = there.length ? await needsThere(this.exec, 'env', [], there) : null;
+    return Object.fromEntries(at.flatMap(({ n, src }) => (src === null ? [[n, false]] : said && src in said ? [[n, said[src]]] : [])));
+  }
+
+  /** Ask the asked needs, and mise, where turns run (needsThere), the /host paths apart (hostNeeds); one look at a time, and once more after a list that changed meanwhile. */
   async probe() {
     if (!this.how) return;
     if (this.probing) return void (this.reprobe = true);
     this.probing = true;
     try {
       const needs = [...new Set(['mise', ...this.asked])];
-      const said = await needsThere(this.exec, this.cfg.podman, this.how, needs);
+      const host = needs.filter((n) => /^\/host(\/|$)/.test(n));
+      const box = needs.filter((n) => !host.includes(n));
+      const [inBox, onHost] = await Promise.all([needsThere(this.exec, this.cfg.podman, this.how, box), this.hostNeeds(host)]);
+      const said = inBox && { ...inBox, ...onHost };
       this.hasAt = Date.now();
       if (!said) return;
       this.mise = said.mise ?? this.mise;

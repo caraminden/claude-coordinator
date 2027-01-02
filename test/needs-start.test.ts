@@ -167,3 +167,24 @@ test('none at all, then a place says yes: the line clears and the turn places by
   assert.equal(runner.needsWait.note(t.id), null);
   await until('the turn to end', () => !runner.isRunning(t.id) && store.getTicket(t.id)!.status !== 'running');
 });
+
+test("the runner says a PC's folder is there only for a minion set to run on it, on its owner's ask", () => {
+  const store = new Store(join(root, 'reach.db'));
+  const josh = store.createUser({ name: 'Josh', login: 'josh' });
+  const cara = store.createUser({ name: 'Cara', login: 'cara' });
+  const project = store.createProject('P', null);
+  const m = store.createMachine('josh-desktop', 'h', 'Josh', josh.id);
+  const t = store.createTicket({ project_id: project.id, title: 'T', permission_mode: 'default', created_by: 'Josh' });
+  const runner = new Runner(
+    store,
+    () => {},
+    () => ({}),
+    fake,
+  );
+  assert.match(runner.sealedAt(m.id, t.id, josh.id)!, /set Runs on to it/, 'not marked');
+  runner.runsOn.set(t.id, { machine: m.id, name: m.name }, 'Josh');
+  assert.equal(runner.sealedAt(m.id, t.id, josh.id), null);
+  assert.ok(runner.sealedAt(m.id, t.id, cara.id), "another person's turn");
+  runner.queue.put(t.id, { author: 'Cara', text: 'hi', images: [], asker: cara.id });
+  assert.match(runner.sealedAt(m.id, t.id, josh.id)!, /owner asked for/, "on the owner's login, but someone else's ask: no folders there either");
+});

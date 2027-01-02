@@ -9,6 +9,7 @@ import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Store } from './db.ts';
 import type { Ticket } from './db-rows.ts';
+import { hostPath } from './host-reach.ts';
 import { NEEDS_SH, needsHere, readAnswers } from './needs-probe.mjs';
 import { execFile } from './program-thread.ts';
 
@@ -104,6 +105,8 @@ export interface Lack {
   missing: string[];
   /** What it hasn't said. */
   unsaid: string[];
+  /** It may have the folder, and this turn wouldn't see it: why, and the way out (noFolders). */
+  sealed?: string;
 }
 
 export const words = (ns: readonly string[]) => (ns.length < 2 ? (ns[0] ?? '') : `${ns.slice(0, -1).join(', ')} and ${ns.at(-1)}`);
@@ -113,12 +116,14 @@ export const words = (ns: readonly string[]) => (ns.length < 2 ? (ns[0] ?? '') :
  * repo). `windows`: whether its scheme's lent Windows tools can serve it now (no place answers that). `mise`: an agent
  * from before the asked list says only this (#2456), which counts for `mise`. `unsaidOk`: a need not answered yet
  * doesn't keep it off (perigee: the turn-start check answers it at no Claude cost); elsewhere it waits for an answer.
+ * `sealed`: why this turn sees none of the place's own folders (noFolders), so its yes to a /host path is a no here.
  */
-export function lacks(needs: readonly string[] | null, has: Has | null | undefined, o: { windows?: boolean; mise?: boolean | null; unsaidOk?: boolean } = {}): Lack | null {
+export function lacks(needs: readonly string[] | null, has: Has | null | undefined, o: { windows?: boolean; mise?: boolean | null; unsaidOk?: boolean; sealed?: string | null } = {}): Lack | null {
   if (!needs) return { why: "Citadel is still reading which tools this scheme's repo needs", missing: [], unsaid: [] };
   const missing: string[] = [];
   const unsaid: string[] = [];
   let windows = false;
+  let sealed = false;
   for (const n of needs) {
     if (n === 'windows') {
       windows = !o.windows;
@@ -126,9 +131,12 @@ export function lacks(needs: readonly string[] | null, has: Has | null | undefin
     }
     const ok = has?.[n]?.ok ?? (n === 'mise' && typeof o.mise === 'boolean' ? o.mise : undefined);
     if (ok === false) missing.push(n);
-    else if (ok === undefined && !o.unsaidOk) unsaid.push(n);
+    else if (o.sealed && hostPath(n)) {
+      missing.push(n);
+      sealed = true;
+    } else if (ok === undefined && !o.unsaidOk) unsaid.push(n);
   }
-  if (missing.length) return { why: `it has no ${words(missing)}, which this minion needs`, never: true, missing, unsaid };
+  if (missing.length) return { why: `it has no ${words(missing)}, which this minion needs${sealed ? `: ${o.sealed}` : ''}`, never: true, missing, unsaid, ...(sealed ? { sealed: o.sealed! } : {}) };
   if (windows) return { why: 'no Windows machine lent to its scheme can serve its Windows tools now', missing: ['windows'], unsaid };
   if (unsaid.length) return { why: `it hasn't said whether it has ${words(unsaid)}${has ? '' : ': its agent may need an update'}`, missing, unsaid };
   return null;
@@ -203,6 +211,8 @@ export interface PlaceSaid {
   off: string | null;
   mise?: boolean | null;
   unsaidOk?: boolean;
+  /** Why this minion's turns see none of its own folders (noFolders), or null. */
+  sealed?: string | null;
 }
 
 /**
@@ -214,6 +224,8 @@ export interface Met {
   text: string;
   /** The needs no place says yes to (N3's "waits: no machine has cargo"); empty when each is met somewhere, just not all in one place. */
   nobody: string[];
+  /** A place that may have a folder it needs doesn't show it to this minion: why, and the way out. */
+  sealed?: string;
   /** The first place that meets them all but can't take the turn now, and why. */
   waits: { name: string; off: string } | null;
   /** Each place's own words, for the Runs on dialog. ok: it has them all, null: it may take the turn but hasn't said about some, false: it lacks one. */
@@ -221,7 +233,7 @@ export interface Met {
 }
 
 export function whereMet(needs: readonly string[], places: readonly PlaceSaid[], windows: boolean): Met {
-  const each = places.map((p) => ({ p, lack: lacks(p.needs ?? needs, p.has, { windows, mise: p.mise, unsaidOk: p.unsaidOk }) }));
+  const each = places.map((p) => ({ p, lack: lacks(p.needs ?? needs, p.has, { windows, mise: p.mise, unsaidOk: p.unsaidOk, sealed: p.sealed }) }));
   const yes = each.filter((e) => !e.lack);
   const met = yes.some((e) => !e.p.off) ? 'now' : yes.length ? 'later' : 'none';
   // Perigee (unsaidOk) may take a turn on needs it hasn't answered: say so rather than "has it all".
@@ -230,17 +242,19 @@ export function whereMet(needs: readonly string[], places: readonly PlaceSaid[],
     const { p, lack } = e;
     const open = unsaid(e);
     const all = open.length ? `hasn't said about ${words(open)}; its turn-start check asks` : 'has it all';
-    const said = lack ? [lack.missing.length ? `no ${words(lack.missing)}` : '', lack.unsaid.length ? `hasn't said about ${words(lack.unsaid)}` : ''].filter(Boolean).join(', ') : all;
+    const said = lack ? [lack.missing.length ? `no ${words(lack.missing)}${lack.sealed ? `: ${lack.sealed}` : ''}` : '', lack.unsaid.length ? `hasn't said about ${words(lack.unsaid)}` : ''].filter(Boolean).join(', ') : all;
     return p.off ? `${p.off}, last said ${lack || open.length ? said : 'it has it all'}` : said;
   };
-  const says = (p: PlaceSaid, n: string) => !(p.needs ?? needs).includes(n) || !lacks([n], p.has, { windows, mise: p.mise });
+  const says = (p: PlaceSaid, n: string) => !(p.needs ?? needs).includes(n) || !lacks([n], p.has, { windows, mise: p.mise, sealed: p.sealed });
   const later = yes.find((e) => e.p.off);
+  const sealed = each.find((e) => e.lack?.sealed)?.lack?.sealed;
   // One place's words may hold a "; " themselves, so the dialog gets them as a list.
   const list = each.map((e) => ({ name: e.p.name, said: line(e), ok: e.lack ? false : unsaid(e).length ? null : true }));
   return {
     met,
     text: list.length ? list.map((l) => `${l.name}: ${l.said}`).join('; ') : 'no place may run its turns',
     nobody: needs.filter((n) => !places.some((p) => says(p, n))),
+    ...(sealed ? { sealed } : {}),
     waits: met === 'later' && later?.p.off ? { name: later.p.name, off: later.p.off } : null,
     places: list,
   };
@@ -277,10 +291,10 @@ export function perigeeLack(n: RunnerNeeds, ticket: Pick<Ticket, 'id' | 'project
 }
 
 /** whereMet for one minion: perigee in its person's box, then `machines` (theirs that may run it, `block` why not now). */
-export function metWhere(n: RunnerNeeds, ticket: Pick<Ticket, 'id' | 'project_id'>, person: number | null, machines: readonly { id: number; name: string; block?: { why: string } | null }[], perigee = true) {
+export function metWhere(n: RunnerNeeds, ticket: Pick<Ticket, 'id' | 'project_id'>, person: number | null, machines: readonly { id: number; name: string; block?: { why: string } | null; sealed?: string | null }[], perigee = true) {
   const needs = n.of(ticket);
   if (!needs) return null;
-  const places: PlaceSaid[] = [...(perigee ? [{ name: 'perigee', needs: n.atPerigee(ticket) ?? needs, has: n.home(person).has, off: null, unsaidOk: true }] : []), ...machines.map((m) => ({ name: m.name, has: n.has(m.id), off: m.block?.why ?? null, mise: null }))];
+  const places: PlaceSaid[] = [...(perigee ? [{ name: 'perigee', needs: n.atPerigee(ticket) ?? needs, has: n.home(person).has, off: null, unsaidOk: true }] : []), ...machines.map((m) => ({ name: m.name, has: n.has(m.id), off: m.block?.why ?? null, mise: null, sealed: m.sealed }))];
   // windows() reads every machine's lend: only a minion that needs Windows pays for it.
   return whereMet(needs, places, needs.includes('windows') && n.windows(ticket.project_id, person));
 }

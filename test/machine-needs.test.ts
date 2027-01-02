@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { ASKED_MS, checkNeeds, type Has, lackedNote, lacks, MachineNeeds, metWhere, perigeeLack, type RunnerNeeds, MINION_NEEDS, NEEDS_MS, needKind, newer, ownNeeds, PerigeeNeeds, RepoNeedsCache, repoNeeds, SCHEME_NEEDS, setOwnNeeds, setSchemeNeeds, setWaivedNeeds, whereMet } from '../src/machine-needs.ts';
+import { noFolders } from '../src/host-reach.ts';
+import { blockedNote, needsCard } from '../src/needs-wait.ts';
 import { missingAtStart, NEEDS_SH, needsHere } from '../src/needs-probe.mjs';
 import { SUPERVISOR_FILES } from '../src/supervisor-client.ts';
 import { hostTurnEnv } from '../src/turn-launch.ts';
@@ -343,4 +345,27 @@ test('perigeeLack and metWhere read the Windows lend only for a minion that need
   assert.equal(yes.calls.windows, 1);
   metWhere(yes.n, t, 1, []);
   assert.equal(yes.calls.windows, 2);
+});
+
+test("a PC's own folder: a yes only for a minion set to run there, and the no says the way out", () => {
+  const need = '/host/workshop';
+  const has: Has = { [need]: { ok: true, at: 1 }, cargo: { ok: true, at: 1 } };
+  const sealed = noFolders('josh-desktop', false);
+  assert.equal(lacks([need], has, { sealed: null }), null, 'set to run there');
+  const no = lacks([need, 'cargo'], has, { sealed });
+  assert.deepEqual([no?.never, no?.missing], [true, [need]], 'cargo answers as before');
+  assert.equal(no?.why, 'it has no /host/workshop, which this minion needs: only minions set to run on josh-desktop see its folders, so set Runs on to it (runs_on)');
+  assert.equal(lacks([need], { [need]: { ok: false, at: 1 } }, { sealed })?.sealed, undefined, 'a PC without the folder: setting Runs on would not help');
+  const met = whereMet(
+    [need],
+    [
+      { name: 'perigee', has: { [need]: { ok: false, at: 1 } }, off: null, unsaidOk: true },
+      { name: 'josh-desktop', has, off: null, sealed },
+    ],
+    false,
+  );
+  assert.deepEqual([met.met, met.nobody], ['none', [need]]);
+  assert.match(met.text, /josh-desktop: no \/host\/workshop: only minions set to run on josh-desktop see its folders, so set Runs on to it/);
+  assert.match(needsCard(met, [need]).question, /set Runs on to it/);
+  assert.match(blockedNote(met, [need]), /^waits: no machine has \/host\/workshop: .*set Runs on to it/);
 });

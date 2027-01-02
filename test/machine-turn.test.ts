@@ -87,6 +87,33 @@ test("the server keeps whether a worker's turns have mise, and only a yes or a n
   assert.equal(workerInfo(9101)?.mise, null, 'an agent from before says nothing of it');
 });
 
+test("a /host path's answer is the PC's mounted folders', whichever container started last; the rest is asked in the box", async () => {
+  const src = join(root, 'pc-folder');
+  mkdirSync(join(src, 'inner'), { recursive: true });
+  let hostBox = false;
+  const boxed: string[][] = [];
+  const run = async (cmd: string, args: string[]) => {
+    if (args.includes('--version')) return { code: 0, out: '2.0.0 (Claude Code)\n', err: '' };
+    const needs = args.slice(args.indexOf('-c') + 3);
+    // Ours to look for outside podman: the real files.
+    if (cmd === 'env') return { code: 0, out: needs.map((n, i) => `need-${existsSync(n) ? 'yes' : 'no'} ${i}`).join('\n'), err: '' };
+    boxed.push(needs);
+    return { code: 0, out: needs.map((n, i) => `need-${n === 'cargo' || (hostBox && n.startsWith('/host/')) ? 'yes' : 'no'} ${i}`).join('\n'), err: '' };
+  };
+  const w = new Worker({ config: { root: join(root, 'w-host'), image: 'img' }, appUrl: 'http://127.0.0.1:9', token: 't', run });
+  w.poke = () => {};
+  w.cfg.host = [{ src, dst: '/host/workshop', ro: true }];
+  w.asked = ['cargo', '/host/workshop', '/host/workshop/inner', '/host/workshop/gone', '/host/other'];
+  const said = () => Object.fromEntries(Object.entries(w.facts().has as Record<string, { ok: boolean }>).map(([n, v]) => [n, v.ok]));
+  const want = { mise: false, cargo: true, '/host/workshop': true, '/host/workshop/inner': true, '/host/workshop/gone': false, '/host/other': false };
+  await w.version(['exec', 'citadel-worker']);
+  assert.deepEqual(said(), want, 'after a plain turn');
+  hostBox = true;
+  await w.version(['exec', 'citadel-worker-host']);
+  assert.deepEqual(said(), want, "after a marked minion's turn");
+  assert.deepEqual(boxed.at(-1), ['mise', 'cargo']);
+});
+
 test('the worker asks the needs it is sent where its turns run, mise always, and says each with its time (machine needs N1)', async () => {
   let said = (needs: string[]) => needs.map((n, i) => `need-${n === 'cargo' ? 'yes' : 'no'} ${i}`).join('\n');
   const seen: string[][] = [];

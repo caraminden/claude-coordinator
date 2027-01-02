@@ -67,7 +67,7 @@ import { ensureSupervisor, handTurn, supervisorSpec, type SupervisorSpec } from 
 import { awayLine, awayResume, nextMark } from './machine-away.ts';
 import { type AwayEnd, machineFollows, MachineTurn, unbegunNote } from './machine-turn.ts';
 import { lackedNote, type Met, metWhere, ownNeeds, perigeeLack, type RunnerNeeds, setOwnNeeds, setWaivedNeeds, waivedNeeds } from './machine-needs.ts';
-import { hostReach, writesLine } from './host-reach.ts';
+import { hostReach, noFolders, writesLine } from './host-reach.ts';
 import type { Block, MachineHost, MachinePools } from './machine-pools.ts';
 import { RunsOn, type runsOnCard } from './runs-on.ts';
 import { NeedsWait, type needsCard } from './needs-wait.ts';
@@ -2578,7 +2578,25 @@ export class Runner {
     // Its Runs on mark narrows the places: perigee alone, or that one machine alone.
     const mark = this.runsOn.get(ticketId);
     const lent = (this.pools?.machines() ?? []).filter((m) => (mark ? m.id === mark.machine : m.owner === person && !this.pools!.refuses(m.id, { project_id: project.id }, person)?.never));
-    return metWhere(this.needs, ticket, person, lent, !mark || mark.machine === null);
+    return metWhere(
+      this.needs,
+      ticket,
+      person,
+      lent.map((m) => ({ ...m, sealed: this.sealedAt(m.id, ticketId, person) })),
+      !mark || mark.machine === null,
+    );
+  }
+
+  /** Why its next turn on that machine, run for `person`, would see none of the machine's own folders (launchTurn's `reach`, asked ahead), or null. */
+  sealedAt(machineId: number, ticketId: number, person: number | null): string | null {
+    const mark = this.runsOn.get(ticketId);
+    const batch = this.queue.msgs(ticketId);
+    const resumed = !!this.queue.owed(ticketId);
+    // Nothing waiting: its person's own next ask. A turn someone else asked for doesn't reach, whoever's login it runs on.
+    const { asker } = batch.length || resumed ? turnAsk({ batch, resumed, keepalive: false, before: this.store.turnAsker(ticketId), person, relay: undefined, personOf: (author, from) => this.personOf?.(author, from) ?? null, isAdmin: (id) => this.store.isAdmin(this.store.getUser(id)) }) : { asker: person };
+    // Its `once` is a turn at perigee, never one there.
+    const marked = hostReach(mark && { machine: mark.machine }, this.store.getMachine(machineId) ?? null, person);
+    return marked && asker === person ? null : noFolders(this.pools?.nameOf(machineId) ?? `machine ${machineId}`, marked);
   }
 
   /** A cloud follow-up runs on the account its session was started on (#2153): another can't resume it. */

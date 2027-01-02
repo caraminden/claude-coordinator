@@ -111,6 +111,7 @@ export const WRITES = [
   'addSafeguard',
   'addSlowMoments',
   'recordGrunts',
+  'fillGrunts',
   'addHostSample',
   'addFlakeEvents',
   'updateFlakeFix',

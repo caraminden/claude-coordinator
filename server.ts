@@ -54,6 +54,7 @@ import { AGENT_NAME, Auth, type Nonces, type Session } from './src/auth.ts';
 import { GITHUB_NAME, GithubWatcher, githubRepo, originRepo } from './src/github.ts';
 import { githubSend } from './src/line-place.ts';
 import { ciFinished, postCard, registerCiArmed, tellTaskmaster } from './src/ci-armed.ts';
+import { fillGruntTokens } from './src/grunt-fill.ts';
 import { claudeConfigDir, lastEffortLater, storedDrops } from './src/sessions.ts';
 import { buildOwnerKey, SCHEMA_VERSION, Store, type Artifact, type CiNumberStep, type Project, type User } from './src/db.ts';
 import { moveEventsOffThread } from './src/events-db.ts';
@@ -1759,6 +1760,9 @@ if (!BOOT_CHECK && !PREVIEW) {
     15 * 60_000,
   );
 }
+
+// Past Grunts' tokens (#3254), once, from the transcripts still there, on a worker thread.
+if (!BOOT_CHECK) setTimeout(() => void safely("past Grunts' tokens", () => fillGruntTokens(store, [claudeConfigDir(process.env), ...store.listUsers().flatMap((u) => claudeLink.configDirs(u.id))])), 90_000).unref();
 
 // Steps' times from before step_times (#571), once, a minute after boot.
 if (!BOOT_CHECK) setTimeout(() => void safely('step times backfill', () => runner.backfillStepTimes()), 60_000).unref();

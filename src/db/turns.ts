@@ -1,7 +1,7 @@
 // Turns: what each cost, their steps' times, and spend by minion, day and payer (#1313: src/db.ts by area).
 import { API_ACCOUNT } from '../account-pick.ts';
 import { type FinishedStep, bookedSql, STEP_RATIO, type SpendRowRaw, type Turn, type TurnResult } from '../db-rows.ts';
-import type { GruntRow } from '../grunts.ts';
+import type { GruntRow, GruntTokens } from '../grunts.ts';
 import type { KeepaliveRow } from '../keepalive.ts';
 import type { PromptHashes } from '../prompt-hashes.ts';
 import { scoped } from '../read-scope.ts';
@@ -23,11 +23,20 @@ export const turnQueries = {
     return turnRow(this.db, ticketId, r);
   },
 
-  /** Keep a turn's Grunts (#948). A Grunt already kept (it was still running at an earlier turn's end) has its calls and cost refreshed, and stays under the turn that first saw it. */
+  /** Keep a turn's Grunts (#948). A Grunt already kept (it was still running at an earlier turn's end) has its calls, cost and tokens refreshed (known tokens never go back to unknown), and stays under the turn that first saw it. */
   recordGrunts(this: Store, turnId: number, rows: GruntRow[]) {
-    const put = this.db.prepare(`INSERT INTO turn_grunts (agent_id, turn_id, agent_type, model, effort, calls, cost_usd, request_shape, spawn_depth, description)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(agent_id) DO UPDATE SET calls = excluded.calls, cost_usd = excluded.cost_usd, model = excluded.model, effort = excluded.effort`);
-    for (const g of rows) put.run(g.agent_id, turnId, g.agent_type, g.model, g.effort, g.calls, g.cost_usd, g.request_shape, g.spawn_depth, g.description);
+    const put = this.db.prepare(`INSERT INTO turn_grunts (agent_id, turn_id, agent_type, model, effort, calls, cost_usd, request_shape, spawn_depth, description,
+        input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(agent_id) DO UPDATE SET calls = excluded.calls, cost_usd = excluded.cost_usd, model = excluded.model, effort = excluded.effort,
+        input_tokens = coalesce(excluded.input_tokens, input_tokens), output_tokens = coalesce(excluded.output_tokens, output_tokens),
+        cache_read_tokens = coalesce(excluded.cache_read_tokens, cache_read_tokens), cache_write_tokens = coalesce(excluded.cache_write_tokens, cache_write_tokens)`);
+    for (const g of rows) put.run(g.agent_id, turnId, g.agent_type, g.model, g.effort, g.calls, g.cost_usd, g.request_shape, g.spawn_depth, g.description, g.input_tokens, g.output_tokens, g.cache_read_tokens, g.cache_write_tokens);
+  },
+
+  /** Past Grunts' tokens, found in their transcripts (#3254, src/grunt-fill.ts): only into a row that has none, so a live refresh always wins. */
+  fillGrunts(this: Store, rows: (GruntTokens & { agent_id: string })[]) {
+    const put = this.db.prepare('UPDATE turn_grunts SET input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, cache_write_tokens = ? WHERE agent_id = ? AND input_tokens IS NULL');
+    for (const g of rows) put.run(g.input_tokens, g.output_tokens, g.cache_read_tokens, g.cache_write_tokens, g.agent_id);
   },
 
   /** Minions' turns that ended since `since`, oldest first, for the keepalive readout and its miss check (#862). */

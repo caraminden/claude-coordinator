@@ -3,7 +3,7 @@
 import { avatarsView } from '../avatar.ts';
 import { WARMER_SETTING } from '../db-warmer.ts';
 import { hashPassword, looksLikeUrl, NOT_PEOPLE, type Session } from '../auth.ts';
-import { costDays, FABLE_CAP_KEY, fableMeter, hostWeek, spendSplit, weekLimit, whereItWent } from '../costs.ts';
+import { accountTokens, costDays, FABLE_CAP_KEY, fableMeter, hostWeek, spendSplit, weekLimit, whereItWent } from '../costs.ts';
 import { scaleToAll } from '../account-pick.ts';
 import { sizeOf } from '../claude-link.ts';
 import { fallbacks } from '../fallbacks.ts';
@@ -306,7 +306,7 @@ export const appRoutes: Route[] = [
     method: 'GET',
     path: '/api/costs/mine',
     who: ['person', 'taskmaster'],
-    handler: ({ res, app: { store, runner, claude }, session, caller, url }) => {
+    handler: async ({ res, app: { store, runner, claude }, session, caller, url }) => {
       const uid = session.uid ?? (caller ? store.turnAsker(caller.id) : null);
       if (!uid) throw new HttpError(409, 'No person asked for this turn, so there is no one whose spend to show');
       const payer = runner.payerOf(uid);
@@ -330,6 +330,7 @@ export const appRoutes: Route[] = [
           url.searchParams.get('range') === 'all' ? 'all' : 'week',
         ),
         accounts,
+        tokens: await accountTokens(store, payer, usage),
         fable: fableMeter(store),
       });
     },

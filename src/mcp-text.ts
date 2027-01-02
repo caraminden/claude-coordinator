@@ -1,5 +1,6 @@
 // The pure text formatters for the MCP tools' answers, split out of mcp.ts: each turns data the server sent into the text a tool returns.
 // They hold no state of their own (no env, no API calls).
+import type { AccountTokens, TokenWindow } from './costs.ts';
 import { pacificDay } from './pacific.ts';
 
 interface Slice {
@@ -13,11 +14,32 @@ interface UsageSplit {
   lastWeek: number;
   weekUsd: number | null;
   accounts?: number;
+  tokens?: AccountTokens[];
   models: Slice[];
   schemes: Slice[];
   kinds: Slice[];
   top: { id: number; number: number | null; title: string; scheme: string; usd: number }[];
 }
+/** usage_split's tokens part (#3254): each Claude account's since its weekly window opened, its meter, and the full week that implies. */
+function tokenLines(accounts: AccountTokens[]): string[] {
+  const n = (x: number) => (x >= 1e9 ? `${(x / 1e9).toFixed(2)}B` : x >= 1e6 ? `${(x / 1e6).toFixed(1)}M` : `${Math.round(x / 1e3)}${x ? 'k' : ''}`);
+  const sum = (w: TokenWindow, k: 'output' | 'cacheRead' | 'rest') => w.turns[k] + w.grunts[k];
+  const total = (s: TokenWindow['turns']) => s.output + s.cacheRead + s.rest;
+  const all = (w: TokenWindow) => total(w.turns) + total(w.grunts);
+  const week = (w: TokenWindow) => (w.meter && all(w) ? `, ${Math.round(w.meter * 100)}% of its weekly meter, so a full week is about ${n(all(w) / w.meter)}` : '');
+  const missing = (w: TokenWindow) => {
+    const some = (k: number, what: string) => (k ? [`${k} ${what}${k === 1 ? '' : 's'}`] : []);
+    const m = [...some(w.grunts.unknown, 'Grunt'), ...some(w.turns.unknown, 'turn')];
+    return m.length ? ` (${m.join(' and ')} with no token count left out, so this is low)` : '';
+  };
+  return [
+    "Tokens by Claude account, turns and their Grunts together. The meter also counts app chats, reviews and anything run outside Citadel, which these tokens don't, so a real full week is a bit more:",
+    ...accounts.flatMap(({ label, now, before }) => [
+      `- ${label}: ${n(all(now))} since ${pacificDay(now.since)}${week(now) || ', no weekly meter to set it against yet'}${missing(now)}. ${n(sum(now, 'output'))} output, ${n(sum(now, 'cacheRead'))} cache reads, ${n(sum(now, 'rest'))} the rest; turns ${n(total(now.turns))}, Grunts ${n(total(now.grunts))}. The 7 days before: ${n(all(before))}${week(before)}${missing(before)}.`,
+    ]),
+  ];
+}
+
 /** usage_split's answer (#905): each slice as a share of the week (all accounts together) with its dollars, against last week. */
 export function usageSplitText(w: UsageSplit): string {
   const usd = money;
@@ -35,6 +57,7 @@ export function usageSplitText(w: UsageSplit): string {
   return [
     `Last 7 days: ${amount(w.total)}; the 7 before: ${amount(w.lastWeek)}. ${w.weekUsd ? `100% is the weekly limit of ${w.accounts! > 1 ? `all ${w.accounts} Claude accounts together` : 'the Claude account'}, about ${usd(w.weekUsd)} at API prices.` : 'No weekly meter can price a share yet, so dollars at API prices only.'}`,
     `Fable's share of spend: ${fable('usd', w.total)} this week, ${fable('lastWeek', w.lastWeek)} last week.`,
+    ...(w.tokens?.length ? tokenLines(w.tokens) : []),
     'By model:',
     ...w.models.map(line),
     'By scheme:',

@@ -94,6 +94,12 @@ export class StateDb {
     return this.db.prepare('SELECT data, mtime FROM claude_state WHERE path = ?').get(path) as { data: Uint8Array; mtime: number } | undefined;
   }
 
+  /** The stored Grunt transcripts' paths, from the path index alone. */
+  gruntPaths(): string[] {
+    const rows = this.db.prepare("SELECT path FROM claude_state WHERE path >= 'projects/' AND path < 'projects0' AND path GLOB '*/subagents/agent-*.jsonl'").all() as { path: string }[];
+    return rows.map((r) => r.path);
+  }
+
   /** As Store.putClaudeState, but never over a newer copy: another login's save may have landed since this one's check (#259). */
   put(row: Required<ClaudeStateRow>) {
     this.db.prepare(`${PUT_CLAUDE_STATE} WHERE excluded.mtime >= claude_state.mtime`).run(row.path, row.project_id, row.ticket_id, row.size, row.mtime, row.data);
@@ -239,6 +245,10 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   ['turns', 'keepalive', 'ALTER TABLE turns ADD COLUMN keepalive INTEGER'],
   ['turns', 'account', 'ALTER TABLE turns ADD COLUMN account INTEGER'],
   ['turns', 'side', 'ALTER TABLE turns ADD COLUMN side INTEGER'],
+  ['turn_grunts', 'input_tokens', 'ALTER TABLE turn_grunts ADD COLUMN input_tokens INTEGER'],
+  ['turn_grunts', 'output_tokens', 'ALTER TABLE turn_grunts ADD COLUMN output_tokens INTEGER'],
+  ['turn_grunts', 'cache_read_tokens', 'ALTER TABLE turn_grunts ADD COLUMN cache_read_tokens INTEGER'],
+  ['turn_grunts', 'cache_write_tokens', 'ALTER TABLE turn_grunts ADD COLUMN cache_write_tokens INTEGER'],
   ['contraption_users', 'hidden_at', 'ALTER TABLE contraption_users ADD COLUMN hidden_at INTEGER'],
   ['contraptions', 'relay_paths', "ALTER TABLE contraptions ADD COLUMN relay_paths TEXT NOT NULL DEFAULT '[]'"],
   ['contraptions', 'repo', 'ALTER TABLE contraptions ADD COLUMN repo TEXT'],
@@ -436,6 +446,7 @@ export const SCHEMA_HISTORY = [
   [160, 'slow_moments.refused_ms: the time a busy server refused the read, apart from the network (#3220)'],
   [161, 'contraption_users.hidden_at: an app someone took off their own rail (#3247)'],
   [162, 'schedule_runs.started_by: who pressed Run now, null for a run the calendar or a trigger started (#3246)'],
+  [163, "turn_grunts input_tokens, output_tokens, cache_read_tokens, cache_write_tokens: each Grunt's tokens, null when unknown (#3254)"],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 

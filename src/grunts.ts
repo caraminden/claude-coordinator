@@ -7,7 +7,15 @@ import { usageCost } from './spend-alert.ts';
 import { projectSlug, validSessionId } from './sessions.ts';
 import type { TokenUsage } from './claude-events.ts';
 
-export interface GruntRow {
+/** What a Grunt's messages used; all null when its transcript has no message to count (#3254): unknown, never 0. */
+export interface GruntTokens {
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cache_read_tokens: number | null;
+  cache_write_tokens: number | null;
+}
+
+export interface GruntRow extends GruntTokens {
   agent_id: string;
   agent_type: string | null;
   model: string | null;
@@ -28,12 +36,14 @@ interface RawUsage extends TokenUsage {
 }
 
 /** One Grunt from its transcript's lines: usage counts once per message id (the blocks of a message repeat it, the largest wins). */
-function oneGrunt(agentId: string, meta: Record<string, unknown>, transcript: string): GruntRow {
+export function oneGrunt(agentId: string, meta: Record<string, unknown>, transcript: string): GruntRow {
   const messages = new Map<string, { model: string; usage: RawUsage }>();
   let effort: string | null = null;
+  // A fork's transcript opens with its parent's message that started it, which the parent's turn counts already (#3254).
+  let parents: string | null = null;
   for (const line of transcript.split('\n')) {
     if (!line.includes('"usage"')) continue;
-    let o: { type?: string; effort?: unknown; message?: { id?: unknown; model?: unknown; usage?: RawUsage } } | null;
+    let o: { type?: string; effort?: unknown; message?: { id?: unknown; model?: unknown; usage?: RawUsage; content?: unknown } } | null;
     try {
       o = JSON.parse(line);
     } catch {
@@ -42,6 +52,7 @@ function oneGrunt(agentId: string, meta: Record<string, unknown>, transcript: st
     const m = o?.message;
     if (o?.type !== 'assistant' || !m?.usage || typeof m.id !== 'string') continue;
     effort ??= text(o.effort, 20);
+    if (meta?.toolUseId && Array.isArray(m.content) && m.content.some((b) => b?.type === 'tool_use' && b.id === meta.toolUseId)) parents = m.id;
     const was = messages.get(m.id);
     const usage: RawUsage = { ...(was?.usage ?? m.usage), ...m.usage };
     for (const f of FIELDS) usage[f] = Math.max(Number(was?.usage?.[f]) || 0, Number(m.usage[f]) || 0);
@@ -58,6 +69,9 @@ function oneGrunt(agentId: string, meta: Record<string, unknown>, transcript: st
     cost += usageCost(model, usage);
     byModel.set(model, (byModel.get(model) ?? 0) + 1);
   }
+  // shortcut: calls and cost_usd still count a fork's parent message (5 forks by 2027-01-01), until forks are common.
+  const own = [...messages].filter(([id]) => id !== parents).map(([, m]) => m.usage);
+  const sum = (f: (typeof FIELDS)[number]) => (own.length ? own.reduce((a, u) => a + (u[f] ?? 0), 0) : null);
   const model = [...byModel].sort((a, b) => b[1] - a[1])[0]?.[0] || null;
   return {
     agent_id: agentId,
@@ -66,6 +80,10 @@ function oneGrunt(agentId: string, meta: Record<string, unknown>, transcript: st
     effort: text(meta?.effort, 20) ?? effort,
     calls: messages.size,
     cost_usd: cost,
+    input_tokens: sum('input_tokens'),
+    output_tokens: sum('output_tokens'),
+    cache_read_tokens: sum('cache_read_input_tokens'),
+    cache_write_tokens: sum('cache_creation_input_tokens'),
     request_shape: text(meta?.requestShape, 40),
     spawn_depth: typeof meta?.spawnDepth === 'number' ? meta.spawnDepth : null,
     description: text(meta?.description),

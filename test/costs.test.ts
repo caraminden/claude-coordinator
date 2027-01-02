@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { costDays, FABLE_CAP_KEY, fableMeter, hostWeek, localDay, modelName, spendSplit, weekLimit, whereItWent } from '../src/costs.ts';
+import { accountTokens, costDays, FABLE_CAP_KEY, fableMeter, hostWeek, localDay, modelName, spendSplit, weekLimit, whereItWent } from '../src/costs.ts';
 import { Store } from '../src/db.ts';
 import { usageSplitText } from '../src/mcp.ts';
 
@@ -370,4 +370,49 @@ test("the Fable meter counts every payer's Fable dollars against a share of the 
   assert.equal(m.capUsd, 20);
   assert.equal(m.over, true);
   assert.equal(fableMeter(store, now + 8 * 86400_000).over, false, 'a week later it has dropped out');
+});
+
+test("tokens per account: a turn's and its Grunts' together, each once, by the account's own window, with the full week its meter implies (#3254)", async () => {
+  const { store, t } = setup('tokens');
+  const now = Date.now(),
+    day = 86400_000;
+  let agent = 0;
+  const turn = async (daysAgo: number, account: number | null, n: number, grunts: (number | null)[] = [], over: object = {}) => {
+    const row = await store.recordTurn(t.id, { session_id: 's', ended_at: now - daysAgo * day, session_cost_usd: 1, account, usage: { input_tokens: n, output_tokens: n, cache_read_input_tokens: 7 * n, cache_creation_input_tokens: n }, ...over });
+    const g = (v: number | null) => ({ agent_id: `g${++agent}`, agent_type: null, model: null, effort: null, calls: 1, cost_usd: 1, request_shape: null, spawn_depth: 1, description: null, input_tokens: v, output_tokens: v, cache_read_tokens: v && 7 * v, cache_write_tokens: v });
+    store.recordGrunts(row.id, grunts.map(g));
+  };
+  await turn(1, 1, 1e6, [2e6, 3e6, null]);
+  await turn(2, 1, 1e6);
+  await turn(2, null, 1e6, [], { keepalive: true }); // a ping keeps no account: account 1's
+  await turn(5, 1, 4e6, [5e6]); // the week before, for account 1
+  await turn(1, 2, 8e6);
+  await turn(1, 3, 1e6); // a second folder on account 2's allowance
+  await turn(1, null, 64e6); // no plan account (Codex): nobody's
+  await turn(1, 9, 64e6); // an API key's
+  await turn(1, 1, 64e6, [], { payer: 7 }); // someone else's
+  const meter = (utilization: number, resets: number) => ({ weekly: { utilization, resetsAt: now + resets * day } });
+  const accounts = [
+    { n: 1, label: 'one', usage: meter(0.5, 3) },
+    { n: 2, label: 'two', usage: meter(0.9, -3) }, // read last before its reset 3 days ago
+    { n: 3, label: 'three', same: 'two', usage: null },
+  ];
+  const got = await accountTokens(store, null, { weekly: null, accounts }, now);
+  const sum = (s: { output: number; cacheRead: number; rest: number }) => s.output + s.cacheRead + s.rest;
+  assert.deepEqual(
+    got.map((a) => [a.label, sum(a.now.turns), sum(a.now.grunts), a.now.grunts.unknown, a.now.meter, sum(a.before.turns), sum(a.before.grunts), a.before.meter]),
+    [
+      ['one', 30e6, 50e6, 1, 0.5, 40e6, 50e6, null],
+      ['two', 90e6, 0, 0, null, 0, 0, 0.9],
+    ],
+  );
+  assert.deepEqual(got[0].now.turns, { output: 3e6, cacheRead: 21e6, rest: 6e6, unknown: 0 });
+  const text = usageSplitText({ total: 1, lastWeek: 0, weekUsd: null, models: [], schemes: [], kinds: [], top: [], tokens: got });
+  assert.match(text, /- one: 80\.0M since \d{4}-\d\d-\d\d, 50% of its weekly meter, so a full week is about 160\.0M \(1 Grunt with no token count left out, so this is low\)\. 8\.0M output, 56\.0M cache reads, 16\.0M the rest; turns 30\.0M, Grunts 50\.0M\. The 7 days before: 90\.0M\./);
+  assert.match(text, /- two: 90\.0M since \S+, no weekly meter to set it against yet\. .*The 7 days before: 0\./);
+  // A single account's usage has no list, and one never read has no meter.
+  assert.deepEqual(
+    (await accountTokens(store, 7, null, now)).map((a) => [sum(a.now.turns), a.now.meter]),
+    [[640e6, null]],
+  );
 });

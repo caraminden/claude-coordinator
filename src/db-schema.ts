@@ -326,7 +326,11 @@ CREATE TABLE IF NOT EXISTS turn_grunts (
   cost_usd REAL NOT NULL,
   request_shape TEXT,
   spawn_depth INTEGER,
-  description TEXT
+  description TEXT,
+  input_tokens INTEGER, -- these four null when unknown (#3254)
+  output_tokens INTEGER,
+  cache_read_tokens INTEGER,
+  cache_write_tokens INTEGER
 );
 CREATE INDEX IF NOT EXISTS turn_grunts_turn ON turn_grunts(turn_id);
 CREATE TABLE IF NOT EXISTS instruction_history (

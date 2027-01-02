@@ -3,7 +3,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { gzipSync } from 'node:zlib';
 import { Store } from '../src/db.ts';
+import { fillGruntTokens, GRUNTS_FILLED_KEY } from '../src/grunt-fill.ts';
 import { readGrunts } from '../src/grunts.ts';
 import { projectSlug } from '../src/sessions.ts';
 
@@ -63,4 +65,60 @@ test('the store keeps them under the turn, and a later read updates a Grunt inst
     [turn.id, turn.id],
   );
   assert.ok(Math.abs(got[0].cost_usd - 6) < 1e-9);
+});
+
+const TOKENS = ['input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens'] as const;
+const tokensOf = (store: Store) => Object.fromEntries((store.db.prepare(`SELECT agent_id, ${TOKENS.join(', ')} FROM turn_grunts`).all() as ({ agent_id: string } & Record<(typeof TOKENS)[number], number | null>)[]).map((g) => [g.agent_id, TOKENS.map((f) => g[f])]));
+
+test('tokens are summed once per message, a fork leaves out the parent message it opens with, and no message means unknown (#3254)', async () => {
+  const s = '11111111-1111-2222-3333-444444444444';
+  const dir = join(root, 'projects', projectSlug(cwd), s, 'subagents');
+  mkdirSync(dir, { recursive: true });
+  const put = (id: string, meta: object, lines: string[]) => (writeFileSync(join(dir, `agent-${id}.meta.json`), JSON.stringify(meta)), writeFileSync(join(dir, `agent-${id}.jsonl`), lines.join('\n')));
+  const one = (id: string, usage: object, content: object[] = []) => JSON.stringify({ type: 'assistant', message: { id, model: 'claude-opus-5-6', usage, content } });
+  const u = (i: number, o: number, r: number, w: number) => ({ input_tokens: i, output_tokens: o, cache_read_input_tokens: r, cache_creation_input_tokens: w });
+  put('plain', {}, [one('m1', u(2, 1, 0, 50)), one('m1', u(2, 74, 0, 50)), one('m2', u(3, 6, 50, 5))]);
+  // Real numbers from a fork run on 2027-01-01: result.modelUsage less result.usage was 6, 67, 47956, 565.
+  put('fork', { agentType: 'fork', toolUseId: 'toolu_1' }, [one('p', u(2, 17, 21783, 1941), [{ type: 'tool_use', id: 'toolu_1' }]), one('f1', u(4, 49, 23724, 508), [{ type: 'tool_use', id: 'toolu_2' }]), one('f2', u(2, 18, 24232, 57))]);
+  put('empty', {}, []);
+  const rows = Object.fromEntries((await readGrunts(root, cwd, s)).map((r) => [r.agent_id, TOKENS.map((f) => r[f])]));
+  assert.deepEqual(rows, { plain: [5, 80, 50, 55], fork: [6, 67, 47956, 565], empty: [null, null, null, null] });
+});
+
+test('a later read refreshes the tokens, and one that finds nothing keeps them (#3254)', async () => {
+  const store = new Store(join(root, 'refresh.db'));
+  const p = store.createProject('P', null);
+  const t = store.createTicket({ project_id: p.id, kind: 'ticket', title: 'T', permission_mode: 'default', created_by: 'x' });
+  const turn = await store.recordTurn(t.id, { session_id: session, ended_at: 1, session_cost_usd: 1 });
+  const [a] = (await readGrunts(root, cwd, session)).filter((g) => g.agent_id === 'a1');
+  store.recordGrunts(turn.id, [a]);
+  assert.deepEqual(tokensOf(store), { a1: [1000000, 100000, 10000000, 400000] });
+  store.recordGrunts(turn.id, [{ ...a, output_tokens: 300000 }]);
+  assert.deepEqual(tokensOf(store), { a1: [1000000, 300000, 10000000, 400000] });
+  store.recordGrunts(turn.id, [{ ...a, input_tokens: null, output_tokens: null, cache_read_tokens: null, cache_write_tokens: null }]);
+  assert.deepEqual(tokensOf(store), { a1: [1000000, 300000, 10000000, 400000] });
+});
+
+test('past Grunts are filled from a transcript on disk or a stored session, the rest stay unknown, and it runs once (#3254)', async () => {
+  const home = join(root, 'fill');
+  mkdirSync(home);
+  const store = new Store(join(home, 'coordinator.db'));
+  const p = store.createProject('P', null);
+  const t = store.createTicket({ project_id: p.id, kind: 'ticket', title: 'T', permission_mode: 'default', created_by: 'x' });
+  const turn = await store.recordTurn(t.id, { session_id: session, ended_at: 1, session_cost_usd: 1 });
+  const none = { input_tokens: null, output_tokens: null, cache_read_tokens: null, cache_write_tokens: null };
+  const [a] = (await readGrunts(root, cwd, session)).filter((g) => g.agent_id === 'a1');
+  const old = (id: string, calls: number) => ({ ...a, ...none, agent_id: id, calls });
+  // a1 and b2 are on disk, but b2's file holds fewer calls than its row saw; s3 is only in state.db; gone is nowhere; known has its tokens.
+  store.recordGrunts(turn.id, [old('a1', 2), old('b2', 9), old('s3', 1), old('gone', 4), { ...a, agent_id: 'known', input_tokens: 7 }]);
+  const gz = (s: string) => gzipSync(Buffer.from(s));
+  store.putClaudeState({ path: `projects/x/${session}/subagents/agent-s3.jsonl`, project_id: p.id, ticket_id: t.id, size: 1, mtime: 1, data: gz(msg('m9', 'claude-opus-5-6', { input_tokens: 1, output_tokens: 2, cache_read_input_tokens: 3, cache_creation_input_tokens: 4 })) });
+  const want = { a1: [1000000, 100000, 10000000, 400000], b2: [null, null, null, null], s3: [1, 2, 3, 4], gone: [null, null, null, null], known: [7, 100000, 10000000, 400000] };
+  await fillGruntTokens(store, [root, root, join(root, 'no-such-folder')]);
+  assert.deepEqual(tokensOf(store), want);
+  const { at, ...done } = store.getSetting<Record<string, number>>(GRUNTS_FILLED_KEY)!;
+  assert.ok(at > 0);
+  assert.deepEqual(done, { empty: 4, seen: 3, filled: 2 });
+  await fillGruntTokens(store, [root]);
+  assert.equal(store.getSetting<Record<string, number>>(GRUNTS_FILLED_KEY)!.at, at, 'a second boot does not run it again');
 });

@@ -14,6 +14,10 @@ import { attachEventsIfThere } from './events-db.ts';
 import { ideaRows, type IdeasAsk } from './idea-rows.ts';
 import { replayPlan, type SavedPlan } from './history.ts';
 
+/** Tokens summed: `rest` is fresh input and cache writes; `unknown` rows had no count. */
+export type TokenSum = { output: number; cacheRead: number; rest: number; unknown: number };
+export type TokenSums = { turns: TokenSum; grunts: TokenSum };
+
 export type SendRow = { ticket: number; data: string; number: number | null; kind: string };
 
 const reads = {
@@ -146,6 +150,23 @@ const reads = {
   /** The judges a card or a reply is checked against (src/judge-gate.ts). */
   judgeRuns(db: DatabaseSync, { ticket }: { ticket: Parameters<typeof judgeRuns>[1] }): ReturnType<typeof judgeRuns> {
     return judgeRuns({ db }, ticket);
+  },
+
+  /**
+   * What a payer's turns used on `accounts` in each window [since, until), main turns and their Grunts apart (#3254). A
+   * Grunt counts once, in the window of the turn that started it. An API key's, Codex's and Gemini's turns have no such account.
+   */
+  accountTokens(db: DatabaseSync, { payer, windows }: { payer: number | null; windows: { accounts: number[]; since: number; until: number }[] }): TokenSums[] {
+    const sums = (t: string) => `coalesce(sum(${t}.output_tokens), 0) AS output, coalesce(sum(${t}.cache_read_tokens), 0) AS cacheRead,
+        coalesce(sum(${t}.input_tokens), 0) + coalesce(sum(${t}.cache_write_tokens), 0) AS rest, count(*) - count(${t}.input_tokens) AS unknown`;
+    // Keepalive pings keep no account: they count under the first, as in accountSpend.
+    const where = `t.payer IS ? AND t.ended_at >= ? AND t.ended_at < ? AND coalesce(t.account, iif(t.keepalive, 1, NULL)) IN (SELECT value FROM json_each(?))`;
+    const turns = db.prepare(`SELECT ${sums('t')} FROM turns t WHERE ${where}`);
+    const grunts = db.prepare(`SELECT ${sums('g')} FROM turns t JOIN turn_grunts g ON g.turn_id = t.id WHERE ${where}`);
+    return windows.map(({ accounts, since, until }) => {
+      const args = [payer, since, until, JSON.stringify(accounts)] as const;
+      return { turns: turns.get(...args) as TokenSum, grunts: grunts.get(...args) as TokenSum };
+    });
   },
 
   /** Minions' task lists replayed from all their events, for rebuildPlans (src/turn-progress.ts). */

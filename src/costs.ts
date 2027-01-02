@@ -2,6 +2,7 @@
 import { APP_NAME } from './appname.ts';
 import type { SpendRowRaw, Store } from './db.ts';
 import { weights } from './account-pick.ts';
+import { readOff, type TokenSums } from './off-thread-reads.ts';
 
 /** How many days the summary covers, today included. */
 export const COST_DAYS = 7;
@@ -234,6 +235,50 @@ export function weekLimit(store: Store, payer: number | null, usage: { weekly: {
   const usd = spent / w.utilization;
   if (usd !== last) store.setSetting(key, usd);
   return usd;
+}
+
+/** Tokens in one stretch of an account's time; `meter` is its weekly meter's share for that stretch, null when none is known. */
+export interface TokenWindow extends TokenSums {
+  since: number;
+  until: number;
+  meter: number | null;
+}
+export interface AccountTokens {
+  label: string;
+  now: TokenWindow;
+  before: TokenWindow;
+}
+
+/**
+ * Tokens per Claude account of a payer (#3254), main turns and Grunts: since its weekly window opened, and the 7 days
+ * before. A meter last read before its reset belongs to the week that closed. `usage` is runner.usageOf's.
+ */
+export async function accountTokens(store: Store, payer: number | null, usage: (Meter & { accounts?: { n: number; label: string; same?: string; usage: Meter | null }[] }) | null | undefined, now = Date.now()): Promise<AccountTokens[]> {
+  const week = 7 * 86400_000;
+  const list: { n: number; label: string; same?: string; usage?: Meter | null }[] = usage?.accounts ?? [{ n: 1, label: 'The Claude account', usage }];
+  // Folders signed in to one Claude organization share an allowance (`same`), so they count as one account.
+  const own = list.filter((a) => !a.same);
+  const spans = own.map((a) => {
+    const weekly = a.usage?.weekly;
+    // A reading whose next week has closed too (an idle account) says nothing about either window.
+    const resets = weekly?.resetsAt && weekly.resetsAt > now - week ? weekly.resetsAt : null;
+    const since = resets === null ? now - week : resets > now ? resets - week : resets;
+    const accounts = list.filter((b) => b === a || b.same === a.label).map((b) => b.n);
+    const meter = weekly && resets !== null && weekly.utilization >= MIN_UTILIZATION ? weekly.utilization : null;
+    return { label: a.label, accounts, since, meter, closed: resets !== null && resets <= now };
+  });
+  const sums = await readOff(store.db, 'accountTokens', {
+    payer,
+    windows: spans.flatMap(({ accounts, since }) => [
+      { accounts, since, until: now + 1 },
+      { accounts, since: since - week, until: since },
+    ]),
+  });
+  return spans.map(({ label, since, meter, closed }, i) => ({
+    label,
+    now: { ...sums[2 * i], since, until: now, meter: closed ? null : meter },
+    before: { ...sums[2 * i + 1], since: since - week, until: since, meter: closed ? meter : null },
+  }));
 }
 
 /** Settings key of the weekly Fable cap: a share of the weekly plan, in percent (#1061). */

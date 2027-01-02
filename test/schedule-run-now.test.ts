@@ -254,14 +254,15 @@ test('over HTTP: the run is in the history with who started it, and a second pre
 test("over HTTP: a member's press on a missed slot, and over a card, is saved as theirs, not the maker's", async () => {
   const srv = await bootServer({ root: scratch.dir });
   scratch.track(srv.proc);
-  const { data: p } = await srv.call('/api/projects', { name: 'Genesis Tree' });
+  const { data: p } = await srv.call('/api/projects', { name: 'Two people' });
   const { data: made } = await srv.call('/api/people', { name: 'Josh' });
   const invited = await fetch(`${srv.base}/api/invite/${made.token}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'a-long-password' }) });
   const josh = srv.as({ cookie: invited.headers.get('set-cookie')!.split(';')[0] });
   await srv.call(`/api/projects/${p.id}/members`, { person: made.person.id });
   for (const body of [undefined, { anyway: true }]) {
     const { data: s } = await srv.call(`/api/projects/${p.id}/schedules`, { name: `Clip triage ${!!body}`, cron: '0 3 * * *', brief: 'Look at the flags.' });
-    assert.equal((await josh(`/api/schedules/${s.id}/run`, body, 'POST')).status, 200);
+    const pressed = await josh(`/api/schedules/${s.id}/run`, body, 'POST');
+    assert.equal(pressed.status, 200, JSON.stringify(pressed.data));
     const now = (await srv.call(`/api/projects/${p.id}/schedules`)).data.schedules.find((x: { id: number }) => x.id === s.id);
     // The server's own look may have started it already: then the history says whose it is.
     assert.ok(now.pressed_by === made.person.id || now.runs[0]?.started_by === 'Josh', JSON.stringify([now.pressed_by, now.runs]));

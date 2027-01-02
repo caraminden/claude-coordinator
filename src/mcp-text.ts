@@ -1,6 +1,5 @@
 // The pure text formatters for the MCP tools' answers, split out of mcp.ts: each turns data the server sent into the text a tool returns.
 // They hold no state of their own (no env, no API calls).
-import type { AccountTokens, TokenWindow } from './costs.ts';
 import { pacificDay } from './pacific.ts';
 
 interface Slice {
@@ -8,6 +7,19 @@ interface Slice {
   usd: number;
   lastWeek: number;
   estimated: number;
+}
+/** As src/costs.ts's accountTokens sends them: every turn gets a copy of this file and all it names in an import, types too, so it imports none of the server's. */
+type TokenSum = Record<'output' | 'cacheRead' | 'rest' | 'unknown', number>;
+interface TokenWindow {
+  since: number;
+  meter: number | null;
+  turns: TokenSum;
+  grunts: TokenSum;
+}
+interface AccountTokens {
+  label: string;
+  now: TokenWindow;
+  before: TokenWindow;
 }
 interface UsageSplit {
   total: number;
@@ -24,7 +36,7 @@ interface UsageSplit {
 function tokenLines(accounts: AccountTokens[]): string[] {
   const n = (x: number) => (x >= 1e9 ? `${(x / 1e9).toFixed(2)}B` : x >= 1e6 ? `${(x / 1e6).toFixed(1)}M` : `${Math.round(x / 1e3)}${x ? 'k' : ''}`);
   const sum = (w: TokenWindow, k: 'output' | 'cacheRead' | 'rest') => w.turns[k] + w.grunts[k];
-  const total = (s: TokenWindow['turns']) => s.output + s.cacheRead + s.rest;
+  const total = (s: TokenSum) => s.output + s.cacheRead + s.rest;
   const all = (w: TokenWindow) => total(w.turns) + total(w.grunts);
   const week = (w: TokenWindow) => (w.meter && all(w) ? `, ${Math.round(w.meter * 100)}% of its weekly meter, so a full week is about ${n(all(w) / w.meter)}` : '');
   const missing = (w: TokenWindow) => {

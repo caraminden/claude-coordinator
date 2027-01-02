@@ -53,9 +53,8 @@ function searchedDecisions(text: string): boolean {
   });
 }
 
-/** "ruled out by the Taskmaster", "I ruled that out", "ruled out (Taskmaster…", "my ruling": the writer's own ruling, stated as settled. */
-const OWN_RULING =
-  /\brul(?:ed|es|ing)(?:\s+(?:it|this|that|them))?(?:\s+(?:out|off))?\b[^.;]{0,30}?\bby (?:the |a )?(?:taskmaster|coordinator|writer|me)\b|\b(?:taskmaster|coordinator|I)(?:'ve| have| has)?\s+(?:already )?rul(?:ed|es|e)\b[^.;]{0,40}?\bout\b|\bmy ruling\b|\bruled out\s*\((?:by )?(?:the )?(?:taskmaster|me)\b/i;
+/** "ruled out by the Taskmaster", "ruled out (Taskmaster…", "my ruling": the writer's own ruling, stated as settled. Passive only: "I ruled out a stale cache" is a diagnosis. */
+const OWN_RULING = /(?<!\b(?:not|nothing was) )\bruled(?:\s+(?:out|off)\b[^.;]{0,30}?\bby (?:the |a )?(?:taskmaster|coordinator|writer|me)\b|\s+out\s*\((?:by )?(?:the )?(?:taskmaster|me)\b)|\bmy ruling\b/i;
 
 /** Whether a line says the writer ruled something out (#3258). Quoting the phrase doesn't, nor does a line that carries a person's dated quote. */
 function ownRuling(text: string): boolean {

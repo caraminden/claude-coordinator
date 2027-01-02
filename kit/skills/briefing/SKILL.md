@@ -245,7 +245,7 @@ constraints that matter most first and again at the end.
 
 create_ticket, and a person's Start on a handoff, warn when the brief (with any handoff file it
 names) has no quoted words from a person, no "Done when", no "Already shipped on this" or no "Leave alone", or says the
-writer ruled something out ("ruled out by the Taskmaster", "I ruled it out"; part 6), or, for a
+writer ruled something out ("ruled out by the Taskmaster", "my ruling"; part 6), or, for a
 feature or design, no sign past decisions were searched (part 6: a quoted, dated decision or "searched, none"), or, for a
 feature, design, art or research minion, no `Existing software:` line (part 6; a bare label or "none" with no reason
 doesn't count). The minion is still created: add the

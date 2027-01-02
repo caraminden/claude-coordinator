@@ -57,7 +57,6 @@ test("a ruling of the writer's own stated as settled is warned about (#3258)", (
     // TWIReader #179's line, which its choices page then stated as settled.
     'Drawing it into the film is ruled out by the Taskmaster: the app can do it for finished films too.',
     'A per-person toggle: ruled out by me.',
-    'I ruled out drawing it into the film.',
     'Ruled out (Taskmaster): a second export.',
     'My ruling: no second export.',
   ];
@@ -69,6 +68,12 @@ test("a ruling of the writer's own stated as settled is warned about (#3258)", (
     'My recommendation, put it to them: draw it over the film; exports would lack it.',
     'Out of scope and ruled out: a second export. Already diagnosed by the Taskmaster.',
     '## Ruled out or tried\n\nNothing yet.',
+    // A diagnosis, a negation and "rules" the noun aren't rulings.
+    'I ruled out a stale cache: restarted, still red.',
+    'The Taskmaster ruled out the database as the cause by restarting it.',
+    'Nothing was ruled out by the Taskmaster.',
+    'Read the house rules written by the Taskmaster.',
+    'The scheme rules are edited by me and Josh.',
   ];
   for (const line of passes) assert.equal(briefWarning(`${complete}\n\n${line}`), null, line);
 });

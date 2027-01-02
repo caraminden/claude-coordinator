@@ -51,7 +51,8 @@ export function markSeen(ticketId) {
     scheduleSidebar();
   }
   if (seenTimers.has(ticketId)) return;
-  const at = Date.now();
+  // A look from before you marked it unread in another tab doesn't undo that (#3259); opening it while marked does, whenever this lands.
+  const body = reopened === ticketId ? {} : { at: Date.now() };
   const answered = setHere(ticketId);
   /** @param {boolean} [drop] */
   const send = async (drop) => {
@@ -59,8 +60,6 @@ export function markSeen(ticketId) {
     seenTimers.delete(ticketId);
     if (drop || !me) return void answered();
     try {
-      // A look from before you marked it unread in another tab doesn't undo that (#3259); opening it while marked does, whenever this lands.
-      const body = reopened === ticketId ? {} : { at };
       const { seen_at } = await api(`api/tickets/${ticketId}/seen`, { method: 'POST', body });
       if (reopened === ticketId) reopened = 0;
       if (!answered() || view?.kind !== 'project') return;

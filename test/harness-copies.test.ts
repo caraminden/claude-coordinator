@@ -67,7 +67,7 @@ const KEPT: Record<string, Record<string, number>> = {
     'test/claude-link.test.ts': 1,
     'test/claude-pace.test.ts': 1,
     'test/close-self.test.ts': 1,
-    'test/cloud-helper.test.ts': 3,
+    'test/cloud-helper.test.ts': 5, // two are git hooks that refuse a push (pre-push, pre-receive), not a fake Claude
     'test/cloud-runner.test.ts': 1,
     'test/cloud-turn.test.ts': 1,
     'test/codex-lock.test.ts': 1,

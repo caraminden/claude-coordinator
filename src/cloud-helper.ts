@@ -613,7 +613,7 @@ export async function collect(out: string): Promise<number> {
     line.set("the cloud session didn't deliver, so it runs here", why);
     line.at('home');
     const cost = planCost(Date.now() - h.began);
-    const code = await heavy('home', h.job, line.set);
+    const code = await heavy('home', h.job, withWhy(line.set, oneLine(why)));
     await line.done();
     if (h.book) await io.step(h.book, { state: 'ended', code, ran: { place: 'home', from: 'cloud', why: oneLine(why), seconds: Math.round((Date.now() - h.began) / 1000), cost, what: what(h.job) } });
     return collected(out, code);
@@ -736,7 +736,7 @@ export async function helper(job: Job): Promise<number> {
     line.at('home');
     ran = 'home';
     from = 'cloud';
-    return heavy('home', job, (state, detail = '') => line.set(state, [left, detail].filter(Boolean).join('\n')));
+    return heavy('home', job, withWhy(line.set, left));
   })();
   await line.done();
   // A step on its own: collect rewrites the same line, and sends its record.
@@ -752,6 +752,8 @@ export async function helper(job: Job): Promise<number> {
 /** What a step is in its books row: the command as the history names it, or "a brief". */
 const what = (job: Job) => (job.kind === 'run' ? whatOf(job.cmd) : 'a brief');
 
+/** A chat line's setter that keeps why the step left the cloud under each state's detail, last: a long detail is cut from its start. */
+const withWhy = (set: (state: string, detail?: string) => void, why: string | null) => (state: string, detail?: string) => set(state, [detail, why && `Why it left the cloud: ${why}`].filter(Boolean).join('\n'));
 /** The words without a login a URL in them carries. */
 const noLogin = (s: string) => s.replace(/\/\/[^/\s@]+@/g, '//');
 /** Why the last step to leave the cloud did, for its record (`StepRan.why`): one line, cut. */

@@ -543,7 +543,7 @@ test("a step's record says why it isn't in the cloud: what git said of a refused
   }
   assert.match(why[0] ?? '', /^couldn't push your commit for the session: .*this repo is read-only today/);
   assert.ok(!/\n|Command failed|failed to push|remote:/.test(why[0] ?? ''), why[0] ?? '');
-  assert.match(lastDetail, /read-only today/, 'the finished line in the chat keeps it');
+  assert.match(lastDetail, /Why it left the cloud: couldn't push.*read-only today/, 'the finished line in the chat keeps it');
   git(work, 'remote', 'set-url', 'origin', 'https://me:SECRET@gitlab.invalid/a/b.git');
   try {
     assert.equal(await helper(job('echo hi')), 0);
@@ -732,6 +732,7 @@ test('check: a step on its own that goes quiet or passes its limit is due; colle
       ["here, in perigee's heavy-job slot · ✔ done after 0 min", 9],
     ],
   );
+  assert.match(lastDetail, /Why it left the cloud: the session didn't deliver a result: it passed its time limit/);
   assert.equal(cloudBranches(), '', 'its beat branch deleted');
   process.env.FAKE_HEAVY_CODE = '5';
   assert.equal(due(out), 'it is already collected');

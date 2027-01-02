@@ -227,8 +227,8 @@ test('a press survives an edit, and a Run now still starting when it came', asyn
   const s = w.schedule();
   const open = w.hold();
   const byHand = w.runs.runNow(s.id, w.store.findUser('name', 'Cara')!, NOW);
-  w.store.schedules.runSoon(s.id, w.josh.id, NOW);
-  w.store.schedules.update(s.id, { brief: 'Look again.' }, NOW + 500);
+  w.store.schedules.runSoon(s.id, w.josh.id, NOW + 500);
+  w.store.schedules.update(s.id, { brief: 'Look again.' }, NOW + 600);
   open();
   await byHand;
   w.store.updateTicket(w.sends[0].id, { status: 'idle' });
@@ -237,6 +237,25 @@ test('a press survives an edit, and a Run now still starting when it came', asyn
     w.sends.map((x) => w.store.getTicket(x.id)!.person_id),
     [w.store.findUser('name', 'Cara')!.id, w.josh.id],
   );
+});
+
+test("a Run anyway kept through a pause or a new time, then used up by someone's Run now, leaves the next slot the maker's", async () => {
+  const moved: Record<string, (w: ReturnType<typeof setup>, id: number) => unknown> = {
+    'the scheme was paused and resumed': (w) => w.store.schedules.passPause(w.project.id, 60_000, NOW + 1000),
+    'it got a new time': (w, id) => w.store.schedules.update(id, { cron: '0 5 * * *' }, NOW + 1000),
+  };
+  for (const [how, move] of Object.entries(moved)) {
+    const w = setup();
+    const cara = w.store.findUser('name', 'Cara')!;
+    const s = w.schedule({ over_card: 0 });
+    w.store.schedules.runAnyway(s.id, w.josh.id, NOW);
+    await move(w, s.id);
+    assert.equal(w.store.schedules.get(s.id)!.pressed_by, w.josh.id, `${how}: the press still counts`);
+    await w.runs.runNow(s.id, cara, NOW + 2000);
+    w.store.updateTicket(w.sends[0].id, { status: 'idle' });
+    await w.runs.runDue(w.store.schedules.get(s.id)!.next_run_at!);
+    assert.deepEqual([w.store.getTicket(w.sends[1].id)!.person_id, w.store.schedules.runs(s.id)[0].started_by], [cara.id, null], how);
+  }
 });
 
 test('over HTTP: the run is in the history with who started it, and a second press is told why not', async () => {

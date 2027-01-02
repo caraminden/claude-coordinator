@@ -769,7 +769,9 @@ export class Schedules {
         // Never earlier than it was: a triggered run's error keeps the slot that run took.
         this.db.prepare('UPDATE schedules SET last_error = ?, next_run_at = ? WHERE id = ?').run(outcome.error, next == null ? null : Math.max(next, s.next_run_at ?? 0), id);
       }
-      if (!('ticketId' in outcome && outcome.byHand)) this.db.prepare('UPDATE schedules SET pressed_by = NULL WHERE id = ?').run(id);
+      // A Run now leaves a press for a slot due before the calendar's next one, which still starts its own run; any other press is used up.
+      const stillDue = 'ticketId' in outcome && outcome.byHand && s.next_run_at !== null && next !== null && s.next_run_at < next;
+      if (!stillDue) this.db.prepare('UPDATE schedules SET pressed_by = NULL WHERE id = ?').run(id);
       if (s.over_card === 2) this.db.prepare('UPDATE schedules SET over_card = 0 WHERE id = ?').run(id); // a Run anyway counts for this slot alone
       this.db.exec('COMMIT');
     } catch (err) {

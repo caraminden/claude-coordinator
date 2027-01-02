@@ -113,6 +113,38 @@ Ask one question: will the session need what this step reads, or only what it co
   then, a subagent can run the check and return the exact failing lines rather than just "it
   failed".
 
+## One message, many asks
+
+A message holding about five or more unrelated asks (feedback on a film, a playtest, a list of fixes)
+is split, so the person gets each result when it's ready (Cara, 2027-01-02: "answer the quick ones
+first, split the rest by area, and ship each part when it's ready"). A shorter list, or notes that
+all have one cause or sit in the same files, are one job: do them as usual.
+
+1. **Number every note** in their order, one line each. This list is yours until every number has a
+   home, whoever does the work.
+2. **Answer the quick ones first.** A note one look settles, often a question, gets its answer in
+   chat before any long work starts, and again in your last reply (earlier text collapses). A
+   question that needs real digging is sorted with the rest.
+3. **Sort the rest into parts by cause, then area.** Notes that read differently may be one bug, so
+   look for the cause before dividing; a part is the notes one change fixes, or that share files.
+4. **Give each part a place:**
+   - **Here**, the default: small parts, and anything that needs this chat or another part's files.
+   - **A Grunt**: a lookup, a check or a noisy read, by the table above. One Grunt or you edits the
+     worktree at a time.
+   - **A fresh minion**: a part that is a job of its own (another area, more than a small fix) and
+     can ship alone; its first turn costs about $4, so a small note is not one. Write the handoff
+     (`citadel:briefing`) into the shared folder and send it before your own long work:
+     `message_coordinator`, `need: start`, quoting their words and date and naming any file of yours
+     it touches. Their note is the ask, so it takes no start card. An idea of your own, or a fork their words leave open, takes a card as
+     usual.
+5. **Post the sorting** (each number and its place), with one plan step per part.
+6. **Ship each part when it is ready**, quickest first, and parts that finish together in one go:
+   `hand_off_land` with `stay_open: true` and `waiting_on` naming your parts left, on all but the last.
+   Without `waiting_on` nothing wakes you for the rest. The ship takes the whole branch, so the next
+   part's edits start after it.
+7. **End with the whole list:** every number as answered, shipped, with #N, on a card, or not done
+   and why.
+
 ## Briefing a worker for a heavy step
 
 A long-lived session that owns a branch (a build, a big feature) hands each heavy step to a fresh

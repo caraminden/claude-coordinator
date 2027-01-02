@@ -15,6 +15,7 @@ goes on working out what was meant. Eight parts, in this order, cut that down.
    minions (a chain only when the second needs the first's code), above all when only one waits on a
    person's card: a read-only Flow tab and a saved closing word whose word list a person picks were
    one brief, and should have been two.
+   (A person's one message of many small asks: `citadel:subagents`, "One message, many asks".)
    A sweep split across several minions is split from the tool's per-file list (a baseline,
    `git ls-files`, a report's per-file counts), never from name patterns: every file goes to exactly
    one brief, and the leftovers are a round of their own, named. When several of them add to one

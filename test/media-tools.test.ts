@@ -137,6 +137,19 @@ test("runner_probe's image check, once allowed, runs Gemini's driver into the mi
   assert.match(ran.stdin, /red circle/);
 });
 
+test("on a lent computer with no Codex flag, runner_probe's allowed Codex image check still runs the driver (#3270)", async (t) => {
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ output: 'allowed', go: true }));
+  });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  t.after(() => server.close());
+  const env = { COORDINATOR_API: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, COORDINATOR_FILES_DIR: root };
+  const probe = (over: Record<string, string>) => mcp({ ...env, ...over }, 'tools/call', { name: 'runner_probe', arguments: { runner: 'codex', check: 'image' } });
+  assert.match((await probe({ COORDINATOR_MACHINE_TURN: '1' })).content[0].text, /^Wrote \/w\/art\/cat\.png with Codex/);
+  assert.match((await probe({})).content[0].text, /^No Codex image driver on this turn/);
+});
+
 // #3213: a turn on a lent computer where Codex can't run. The real route, on a stand-in podman that plays the driver in the person's container.
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('drawn')]);
 const podmanLog = join(root, 'podman.json');
@@ -165,10 +178,10 @@ test("on a lent computer with no Codex sign-in, generate_image_codex is made in 
   const turnDir = join(root, 'turn');
   mkdirSync(turnDir, { recursive: true });
   writeFileSync(join(turnDir, 'machine'), JSON.stringify({ id: 7, name: 'cara-desktop', wrapper: [], cwd: null, home: '/h', roots: [] }));
-  const state = { why: null as string | null, past: null as string | null, person: 3 as number | null };
+  const state = { why: null as string | null, past: null as string | null, person: 3 as number | null, running: true };
   const asked: number[] = [];
   const app = fake<App>({
-    runner: fake<App['runner']>({ isRunning: () => true, turnDir: () => turnDir, codexWhy: () => state.why, planUsage: fake<App['runner']['planUsage']>({ altPast: () => state.past }) }),
+    runner: fake<App['runner']>({ isRunning: () => state.running, turnDir: () => turnDir, codexWhy: () => state.why, planUsage: fake<App['runner']['planUsage']>({ altPast: () => state.past }) }),
     // The ticket's own person is 9: the picture must go by the running turn's record.
     store: fake<App['store']>({ getSetting: <T>(k: string) => (k.startsWith('ai-use:') ? { codex: { session: 60 } } : { person: state.person }) as T, getUser: (id: number) => (id ? fake<User>({ id, name: 'Cara', login: 'cara' }) : undefined) }),
     claude: fake<App['claude']>({
@@ -243,6 +256,15 @@ test("on a lent computer with no Codex sign-in, generate_image_codex is made in 
   state.person = null;
   assert.match((await call({ prompt: 'a cat', out: join(files, 'n.png') })).content[0].text, /runs for nobody's own login/);
   state.person = 3;
+
+  // The route's own input checks, whatever the caller sent: an ext goes into a file name.
+  const status = async (body: object) => (await fetch(`${env.COORDINATOR_API}/`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).status;
+  const ref = { ext: '.png', data: '' };
+  assert.equal(await status({ prompt: 'a cat', refs: [{ ext: '/../x', data: '' }] }), 400);
+  assert.equal(await status({ prompt: 'a cat', refs: Array(6).fill(ref) }), 400);
+  state.running = false;
+  assert.equal(await status({ prompt: 'a cat', refs: [] }), 409);
+  state.running = true;
 
   // The driver's own path rules, before anything is sent.
   posts = 0;

@@ -444,7 +444,8 @@ export async function runShipTool(name: string, args: Record<string, unknown>): 
       if (!r.go) return r.output;
       // image: allowed, so the turn's own image driver makes one PNG, as generate_image_codex or generate_image_gemini do.
       const codex = args.runner === 'codex';
-      if (!(codex ? C().CODEX_IMAGES : C().GEMINI_IMAGES)) return `No ${codex ? 'Codex' : 'Gemini'} image driver on this turn, so no image ran: either the person isn't signed in where a turn can reach it (check signin), or this turn runs on Codex or Gemini itself, which makes images its own way.`;
+      // A lent computer's own sign-in may serve Codex, as for generate_image_codex (#3213).
+      if (!(codex ? C().CODEX_IMAGES || C().MACHINE_TURN : C().GEMINI_IMAGES)) return `No ${codex ? 'Codex' : 'Gemini'} image driver on this turn, so no image ran: either the person isn't signed in where a turn can reach it (check signin), or this turn runs on Codex or Gemini itself, which makes images its own way.`;
       // The drivers write only inside the worktree or the shared folders: the minion's files folder keeps it out of a commit.
       const dir = callEnv().COORDINATOR_FILES_DIR;
       if (!dir) return 'This turn has no files folder to write the test image to, so no image ran.';

@@ -52,6 +52,10 @@ const ANSI = /\x1b\[[0-9;?<>]*[a-zA-Z~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[=>7
 /** A terminal's output as text: escapes gone. @param {string} s */
 export const plain = (s) => s.replace(ANSI, '');
 
+/** The same with its words apart: Claude Code draws a space as a cursor move, to a column or forward (#2645). @param {string} s */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: terminal escapes are what it reads
+const spaced = (s) => plain(s.replace(/\x1b\[\d*[GC]/g, ' '));
+
 /** The session's id (and link) in a start's screen, once it shows. @param {string} screen */
 export function sessionIn(screen) {
   const text = plain(screen);
@@ -122,11 +126,9 @@ export function questionsIn(screen) {
 
 /** The result a session printed between the markers (the teleport read-back), or null. @param {string} screen */
 export function printedResult(screen) {
-  // Claude Code draws a space as a cursor move (to a column, or forward) and wraps a long line with a carriage return: both read
-  // as one space, or the JSON comes back with its words run together and a control character inside a string (#2645).
+  // It wraps a long line with a carriage return, a control character inside a string: read as one space below (#2645).
   // shortcut: a line wrapped inside a word gains a space there; a result's own fields are short, upgrade if a long token breaks.
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal escapes are what it reads
-  const text = plain(screen.replace(/\x1b\[\d*[GC]/g, ' '));
+  const text = spaced(screen);
   // The last block that is a JSON object: the prompt names both markers too ("repeat everything from that line to ..."), and
   // taking its words for the result ended the read before the real one was drawn (#2645).
   for (let at = text.lastIndexOf(BEGIN); at >= 0; at = at ? text.lastIndexOf(BEGIN, at - 1) : -1) {
@@ -245,12 +247,13 @@ async function underPty(job, flag, value, cwd, ms, done, more = {}) {
 
 /** Claude Code's question whether to upload the checkout, asked when its history isn't one GitHub has for origin (#3257). @param {string} screen */
 const asksUpload = (screen) => /Uploadthisrepository/i.test(plain(screen).replace(/\s+/g, ''));
-/** A screen's last words, to say why a start went nowhere. @param {string} screen */
+/** A screen's last words, to say why a start went nowhere: others read them, so without the login's address. @param {string} screen */
 const lastWords = (screen) =>
-  plain(screen)
-    .replace(/[^\S\n]+/g, ' ')
+  spaced(screen)
+    .replace(/\s+/g, ' ')
+    .replace(/[^\s@]+@[^\s@]+\.\w+/g, '(an address)')
     .trim()
-    .slice(-400);
+    .slice(-200);
 
 /** Whether a follow-up's answer says the session refused it (`{"ok":false,...}`); anything else is taken as sent. @param {string} out */
 function refused(out) {

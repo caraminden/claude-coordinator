@@ -186,7 +186,7 @@ export function sessionText(job: Job, branch: string, ref: string, beat: string,
       job.brief.trim(),
       '--- End of the brief ---',
       '',
-      `When it's done: write .citadel/result.json as {"job": "${branch}", "reply": "<your answer, markdown>", "files": ["<paths under .citadel/out/>"]} (at most 20 files of 5 MB each in .citadel/out/), commit them and run \`git push --no-verify origin HEAD:refs/heads/${branch}\`. A hook may also ask you to push your own working branch: do both, but this push is the one Citadel reads. ${SKIP} goes in the commit message.`,
+      `When it's done: write .citadel/result.json as {"job": "${branch}", "reply": "<your answer, markdown>", "files": ["<paths under .citadel/out/>"]} (at most 20 files of 5 MB each in .citadel/out/), commit them and run \`git push origin HEAD:refs/heads/${branch}\`. A hook may also ask you to push your own working branch: do both, but this push is the one Citadel reads. ${SKIP} goes in the commit message.`,
     ].join('\n');
   const vm = { ref, branch, beat, cmd: job.cmd, minutes: job.minutes, files: job.files };
   const arg = Buffer.from(JSON.stringify(vm)).toString('base64');
@@ -757,7 +757,7 @@ const oneLine = (why: string) =>
     .replace(/[\x00-\x20]+/g, ' ')
     .replace(/\/\/[^/\s@]+@/g, '//')
     .trim()
-    .slice(0, 300);
+    .slice(0, 400);
 
 /** The cloud can't take this step: say why, and that it runs at home. */
 function home(why: string): number {

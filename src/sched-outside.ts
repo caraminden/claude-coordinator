@@ -239,7 +239,7 @@ function readRan(r: unknown): StepRan | string {
   if (!Number.isInteger(o.seconds) || (o.seconds as number) < 0 || (o.seconds as number) > 86_400) return 'ran.seconds is whole seconds, at most a day';
   if (o.cost !== null && (typeof o.cost !== 'number' || !Number.isFinite(o.cost) || o.cost < 0 || o.cost > 1000)) return 'ran.cost is dollars or null';
   if (typeof o.what !== 'string' || !o.what.trim() || o.what.length > 200) return 'ran.what is the command, at most 200 characters';
-  return { place: o.place as StepPlace | null, from: o.from as StepPlace | null, why: o.why ? (o.why as string).slice(0, 300) : null, seconds: o.seconds as number, cost: o.cost as number | null, what: o.what };
+  return { place: o.place as StepPlace | null, from: o.from as StepPlace | null, why: o.why ? (o.why as string).slice(0, 400) : null, seconds: o.seconds as number, cost: o.cost as number | null, what: o.what };
 }
 
 /**

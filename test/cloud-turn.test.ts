@@ -103,7 +103,7 @@ if (args[0] === '-p') {
     process.stdin.on('data', () => appendFileSync(${JSON.stringify(log)}, '"a key on the upload screen"\\n'));
     return;
   }
-  if (mode === 'hold') { process.stdout.write('Checking your plan\\n'); setInterval(() => {}, 1000); return; }
+  if (mode === 'hold') { process.stdout.write('Welcome, someone@example.com\\n' + 'x'.repeat(500) + '\\nsomeone@example.com:\\x1b[22Gplan\\x1b[27Glimit\\x1b[33Greached\\n'); setInterval(() => {}, 1000); return; }
   if (mode === 'swallow') {
     // A key that lands while it is busy is lost, and nothing is drawn again.
     process.stdout.write('Press Enter to continue\\n');
@@ -345,7 +345,9 @@ test('a start never agrees to upload the checkout: it ends at once, saying why, 
 
 test('a start whose id never showed says what was on its screen when it gives up', async () => {
   const evs = await drive({ branch: 'cloud/t7-held', text: 'x', startMs: 1500, beat: 'cloud/t7-held-beat', quietMs: 1500 }, { FAKE_MODE: 'hold' });
-  assert.match((evs.at(-1) as { result: string }).result, /its id never showed[\s\S]*Checking your plan/);
+  const { result } = evs.at(-1) as { result: string };
+  assert.match(result, /its id never showed[\s\S]*\(an address\): plan limit reached$/);
+  assert.ok(result.length < 400, `the job log keeps 400 characters, and the end says most: ${result.length}`);
 });
 
 test('a start whose id never shows still reads its result off the branch, so perigee does not redo the job', async () => {

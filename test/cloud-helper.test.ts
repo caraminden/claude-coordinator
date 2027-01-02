@@ -266,7 +266,7 @@ test("a command job's session text carries the runner whole and its job; a brief
   const vm = JSON.parse(Buffer.from(/node \/tmp\/citadel-run\.mjs (\S+)/.exec(text)![1], 'base64').toString());
   assert.deepEqual(vm, { ref: 'cloud/src-t7-x', branch: 'cloud/t7-x', beat: 'cloud/t7-x-beat', cmd: 'npm test', minutes: 5, files: [] });
   const brief = sessionText(job('', { kind: 'brief', brief: 'Look into X.' }), 'cloud/t7-y', '', '', 7);
-  assert.match(brief, /Look into X\.[\s\S]*"job": "cloud\/t7-y"[\s\S]*git push --no-verify origin HEAD:refs\/heads\/cloud\/t7-y/);
+  assert.match(brief, /Look into X\.[\s\S]*"job": "cloud\/t7-y"[\s\S]*git push origin HEAD:refs\/heads\/cloud\/t7-y/);
 });
 
 test("pickPlace: Cara's order, a PC with room, GitHub on a public repo, the cloud unless WAY slower, else perigee; with helpers off, perigee for all", () => {

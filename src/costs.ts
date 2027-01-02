@@ -93,7 +93,7 @@ const MIN_UTILIZATION = 0.03;
 /** The server login's last priced estimate from before accounts were split (now each account keeps week_usd:host…). */
 const LAST_BUDGET = 'day_budget';
 
-type Meter = { weekly: { utilization: number; resetsAt: number | null } | null };
+type Meter = { weekly: { utilization: number; resetsAt: number | null } | null; updatedAt?: number };
 export interface WeekPart {
   n: number;
   label: string;
@@ -260,11 +260,16 @@ export async function accountTokens(store: Store, payer: number | null, usage: (
   // Folders signed in to one Claude organization share an allowance (`same`), so they count as one account.
   const own = list.filter((a) => !a.same);
   const spans = own.map((a) => {
-    const weekly = a.usage?.weekly;
+    const group = list.filter((b) => b === a || own.find((o) => o.label === b.same) === a);
+    // One allowance, read by whichever folder ran last.
+    const weekly = group
+      .map((b) => b.usage)
+      .sort((x, y) => (y?.updatedAt ?? 0) - (x?.updatedAt ?? 0))
+      .find((u) => u?.weekly)?.weekly;
     // A reading whose next week has closed too (an idle account) says nothing about either window.
     const resets = weekly?.resetsAt && weekly.resetsAt > now - week ? weekly.resetsAt : null;
     const since = resets === null ? now - week : resets > now ? resets - week : resets;
-    const accounts = list.filter((b) => b === a || own.find((o) => o.label === b.same) === a).map((b) => b.n);
+    const accounts = group.map((b) => b.n);
     const meter = weekly && resets !== null && weekly.utilization >= MIN_UTILIZATION ? weekly.utilization : null;
     return { label: a.label, accounts, since, meter, closed: resets !== null && resets <= now };
   });

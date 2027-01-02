@@ -31,10 +31,10 @@ export async function fillGruntTokens(store: Store, configDirs: string[]): Promi
   const job: Job = { db: store.path, state: store.statePath, configDirs };
   const done = await new Promise<object>((resolve, reject) => {
     const worker = new Worker(new URL(import.meta.url), { workerData: { gruntFill: job } });
-    worker.unref();
     worker.on('message', (m: Message) => ('rows' in m ? store.fillGrunts(m.rows) : resolve(m.done)));
     worker.once('error', reject);
     worker.once('exit', (code) => reject(new Error(`the Grunt token fill stopped (exit code ${code}) before it finished`)));
+    worker.unref(); // after the listeners: adding one refs the worker again
   });
   store.setSetting(GRUNTS_FILLED_KEY, { at: Date.now(), ...done });
   console.log(`[grunts] past Grunts' tokens filled: ${JSON.stringify(done)}`);

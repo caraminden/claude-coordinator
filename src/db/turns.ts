@@ -36,7 +36,14 @@ export const turnQueries = {
   /** Past Grunts' tokens, found in their transcripts (#3254, src/grunt-fill.ts): only into a row that has none, so a live refresh always wins. */
   fillGrunts(this: Store, rows: (GruntTokens & { agent_id: string })[]) {
     const put = this.db.prepare('UPDATE turn_grunts SET input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, cache_write_tokens = ? WHERE agent_id = ? AND input_tokens IS NULL');
-    for (const g of rows) put.run(g.input_tokens, g.output_tokens, g.cache_read_tokens, g.cache_write_tokens, g.agent_id);
+    this.db.exec('BEGIN');
+    try {
+      for (const g of rows) put.run(g.input_tokens, g.output_tokens, g.cache_read_tokens, g.cache_write_tokens, g.agent_id);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
   },
 
   /** Minions' turns that ended since `since`, oldest first, for the keepalive readout and its miss check (#862). */

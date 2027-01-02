@@ -410,6 +410,15 @@ test("tokens per account: a turn's and its Grunts' together, each once, by the a
   const text = usageSplitText({ total: 1, lastWeek: 0, weekUsd: null, models: [], schemes: [], kinds: [], top: [], tokens: got });
   assert.match(text, /- one: 80\.0M since \d{4}-\d\d-\d\d, 50% of its weekly meter, so a full week is about 160\.0M \(1 Grunt with no token count left out, so this is low\)\. 8\.0M output, 56\.0M cache reads, 16\.0M the rest; turns 30\.0M, Grunts 50\.0M\. The 7 days before: 90\.0M\./);
   assert.match(text, /- two: 90\.0M since \S+, no weekly meter to set it against yet\. .*The 7 days before: 0\./);
+  // Two folders on one allowance: the meter is the one read last, whichever folder that was.
+  const read = [
+    { n: 2, label: 'two', usage: { ...meter(0.2, 3), updatedAt: now - day } },
+    { n: 3, label: 'three', same: 'two', usage: { ...meter(0.8, 3), updatedAt: now } },
+  ];
+  assert.deepEqual(
+    (await accountTokens(store, null, { weekly: null, accounts: read }, 1, now)).map((c) => [c.label, sum(c.now.turns), c.now.meter]),
+    [['two', 90e6, 0.8]],
+  );
   // A single account's usage has no list, and one never read has no meter.
   assert.deepEqual(
     (await accountTokens(store, 7, null, 1, now)).map((a) => [sum(a.now.turns), a.now.meter]),

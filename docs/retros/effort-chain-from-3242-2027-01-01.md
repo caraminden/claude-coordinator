@@ -16,10 +16,11 @@ card, was the right split. But three of the four minions had a ship refused firs
    Dec 29, hours after that test was added[^registry]. #3247 blamed the quick test pick, but neither it nor #3246 ran the pick: both named test files by hand[^pick].
    #3246 met the same check in its own run only because it happened to name that file.
    - **Fix (here):** the test is now pinned to `src/routes/`, so the quick pick runs it, the check before the line runs it, and a hand-named run lists it
-     among the tests it skipped. A new test fails if any test that reads the whole route table isn't picked for a route change.
+     among the tests it skipped. A new test fails if a quick test that reads the whole route table isn't picked for a route
+     change. `list-bounds` reads it too, but takes 45 s in a browser, so only the wide pick and CI run it.
 2. **Three handoffs shared a file and none said so (ledger repeat).** All three named `public/context-menu.js`. Mark unread and Hide an app each said nobody else
    was changing their files, which stopped being true when Cara picked all three. #3246 was then refused on two import lines.
-   - `handoff-overlap` prints exactly that file. `citadel:briefing` says to run it before the card, and #3242 had that skill open but didn't. 49 of 100 minions
+   - `handoff-overlap` prints exactly that file. `citadel:briefing` says to run it before the card, and #3242 had that skill open but didn't. 43 of 94 minions
      that posted such a card since Dec 1 didn't either[^overlap].
    - Starting them together was still right: the conflict cost two short turns, $0.34.
    - **Handoff:** `handoff-citadel-chain-from-3242.md`: the card itself says which files overlap.
@@ -33,7 +34,7 @@ card, was the right split. But three of the four minions had a ship refused firs
   before the hand-off; only #3242 did one, and only after the refusal. The ship does that run anyway, and it refused 11 ships in two weeks against
   477 that landed[^burn], so I didn't add a check for it.
 - **#3246 lost about 12 minutes** when a shared ship went red: its test server was stopped while still compiling a helper. #3248 made every test server finish
-  the programs it started 3 minutes after #3246 went live. That this covers it is my reading of the code, not a rerun.
+  the programs it started, live 18 minutes after #3246. That this covers it is my reading of the code, not a rerun.
 - **The warning to prepare #3246's conflict came 12 seconds before the refusal.** That close together happened in 2 of 18 such warnings in two weeks[^prep].
 - **Small facts the handoffs missed:** idle minions never show a dot (#3245), a hand-started run counts as the last run (#3246). Each minion found its own.
 
@@ -58,6 +59,6 @@ All run Jan 1, 2027. `LAND` is `retro-log/<date>/land.md` in the shared folder.
 [^ships]: `grep -E 'timing · ticket/(3242|3245|3246|3247)-' LAND` for 2027-01-01: 5 "landed", 3 "refused". The pull: the `ship train suspects` line for #3246.
 [^registry]: `grep -l 'settings-registry.test.ts' ~/.local/share/claude-coordinator/run/landings/*/*.log`, then read: `6289` is #3125, `6522.tries` is #3247. The test came in with 48b3aacf8, Dec 29 4:30 PM.
 [^pick]: `citadel-db "select count(*) from events where ticket_id in (6521,6522) and kind='claude' and data like '%\"name\":\"Bash\"%' and data like '%citadel-test --affected%'"`: 0.
-[^overlap]: `handoff-overlap` on the three files in `handoffs/shipped/`. The count: minions with a `question` event since 7fc117693 whose options start two or more handoff files (100), and of those, the ones with a Bash call naming `handoff-overlap` (51). Every scheme.
+[^overlap]: `handoff-overlap` on the three files in `handoffs/shipped/`. The count: minions with a `question` event since 7fc117693 whose options start two or more different handoff files (94), and of those, the ones with a Bash call naming `handoff-overlap` (51). Every scheme.
 [^burn]: `LAND` for 2026-12-19 to 2027-01-01: lines of kind `burn-in red` (11), and `timing` lines with "landed" (477).
 [^prep]: Same files: `train prep conflict` lines (18), and those with a `land conflict` line for the same branch within a minute (2).

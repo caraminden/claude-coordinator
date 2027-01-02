@@ -365,9 +365,12 @@ test("Citadel's map: a change to runner.ts or db.ts runs the slow pinning tests 
 });
 
 // Effort retro "chain from #3242": #3125 and #3247 each added a route and met test/settings-registry only on CI.
-test('a changed route makes the narrow pick run every test that reads the whole route table', () => {
-  const readers = tracked.filter((t) => /^test\/[^/]+\.test\.(ts|js)$/.test(t) && /routes\/all\.ts'/.test(readFileSync(join(repo, t), 'utf8')));
-  assert.ok(readers.includes('test/settings-registry.test.ts'), 'the scan finds the one known reader');
+// list-bounds reads it too, but opens every page in a browser (45 s): the wide pick and CI run it.
+test('a changed route makes the narrow pick run every quick test that reads the whole route table', () => {
+  const reads = (t: string) => /(routes\/all|\/mounted-routes)\.ts'/.test(readFileSync(join(repo, t), 'utf8'));
+  const found = tracked.filter((t) => /^test\/[^/]+\.test\.(ts|js)$/.test(t) && reads(t));
+  for (const t of ['access-matrix', 'list-bounds', 'settings-registry']) assert.ok(found.includes(`test/${t}.test.ts`), `the scan finds ${t}`);
+  const readers = found.filter((t) => t !== 'test/list-bounds.test.ts');
   const picked = affected(map, ['src/routes/x.ts'], tracked, repo, true).run.map((r) => r.test);
   for (const t of readers) assert.ok(picked.includes(t), `src/routes/** picks ${t}: add it to that rule and to @pinned in tools/affected-map.txt`);
 });

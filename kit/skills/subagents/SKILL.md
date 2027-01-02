@@ -115,7 +115,7 @@ Ask one question: will the session need what this step reads, or only what it co
 
 ## One message, many asks
 
-A message holding about five or more unrelated asks (feedback on a film, a playtest, a list of fixes)
+A person's message holding about five or more unrelated asks (feedback on a film, a playtest, a list of fixes)
 is split, so the person gets each result when it's ready (Cara, 2027-01-02: "answer the quick ones
 first, split the rest by area, and ship each part when it's ready"). A shorter list, or notes that
 all have one cause or sit in the same files, are one job: do them as usual.
@@ -132,16 +132,19 @@ all have one cause or sit in the same files, are one job: do them as usual.
    - **A Grunt**: a lookup, a check or a noisy read, by the table above. One Grunt or you edits the
      worktree at a time.
    - **A fresh minion**: a part that is a job of its own (another area, more than a small fix) and
-     can ship alone; its first turn costs about $4, so a small note is not one. Write the handoff
+     can ship alone; its first turn costs about $4
+     (`citadel:briefing`), so a small note is not one. Write the handoff
      (`citadel:briefing`) into the shared folder and send it before your own long work:
      `message_coordinator`, `need: start`, quoting their words and date and naming any file of yours
      it touches. Their note is the ask, so it takes no start card. An idea of your own, or a fork their words leave open, takes a card as
      usual.
 5. **Post the sorting** (each number and its place), with one plan step per part.
-6. **Ship each part when it is ready**, quickest first, and parts that finish together in one go:
-   `hand_off_land` with `stay_open: true` and `waiting_on` naming your parts left, on all but the last.
-   Without `waiting_on` nothing wakes you for the rest. The ship takes the whole branch, so the next
-   part's edits start after it.
+6. **Ship each part when it is ready**, quickest first, and parts that finish together in one go,
+   the way your Shipping line says. The ship takes the whole branch, so the next part's edits start
+   after it.
+   - With `hand_off_land`: on all but the last, `stay_open: true` and `waiting_on` naming your parts
+     left. Without `waiting_on` nothing wakes you for the rest.
+   - By pull request: one per part, the next once the last has merged.
 7. **End with the whole list:** every number as answered, shipped, with #N, on a card, or not done
    and why.
 

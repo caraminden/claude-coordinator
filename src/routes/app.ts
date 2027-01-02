@@ -330,7 +330,7 @@ export const appRoutes: Route[] = [
           url.searchParams.get('range') === 'all' ? 'all' : 'week',
         ),
         accounts,
-        tokens: await accountTokens(store, payer, usage, list[0]?.n ?? 1),
+        tokens: await accountTokens(store, payer, usage, claude.accounts(uid)?.accounts[0]?.n ?? 1),
         fable: fableMeter(store),
       });
     },

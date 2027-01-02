@@ -151,7 +151,8 @@ function sharedFiles(questions: { multiSelect?: boolean; options: { start?: Card
   const starts = asked.flatMap((q) => q.options.flatMap((o) => o.start ?? []));
   const files = [...new Set(starts.map((s) => s.handoff))];
   if (!repo || files.length < 2) return Promise.resolve(null);
-  const chained = starts.flatMap((s) => (s.after ? ['--after', s.handoff, s.after] : []));
+  // A handoff also offered unchained can start with nothing before it.
+  const chained = starts.flatMap((s) => (s.after && starts.every((x) => x.handoff !== s.handoff || x.after) ? ['--after', s.handoff, s.after] : []));
   return new Promise((done) =>
     execFile(process.execPath, [OVERLAP, ...files, ...chained], { cwd: repo, timeout: 10_000 }, (err, out) =>
       // Exit 1 with a report is a find; a crash exits 1 too, and prints nothing here.

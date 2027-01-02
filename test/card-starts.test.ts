@@ -100,6 +100,7 @@ test("a plain pick of a start option starts that minion as the picker's; a typed
     assert.equal(await warns([opt('s1', {}, true), { ...opt('s1', { model: 'claude-sonnet-5-6', effort: 'medium' }), label: 'Start s1 on Sonnet' }, none]), '', 'one handoff, twice');
     assert.equal(await warns([], { questions: [{ question: 'Which one?', options: [opt('s1', {}, true), opt('s2', {}), none] }] }), '', 'either/or: only one starts');
     assert.equal(await warns([opt('s1', {}, true), opt('s2', { after: 'Start s1' }), opt('s3', { after: 'Start s2' }), none]), '', 'a chain is an order');
+    assert.match(await warns([opt('s1', {}, true), opt('s2', { after: 'Start s1' }), { ...opt('s2', {}), label: 'Start s2 now' }, none]), /s1\.md, s2\.md$/m, 'also offered unchained');
     setRepo(join(s.data, 'no-such-repo'));
     assert.equal(await warns([opt('s1', {}, true), opt('s2', {}), none]), '', 'the check fails, the card posts');
     setRepo(null);

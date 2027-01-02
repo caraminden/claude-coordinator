@@ -293,6 +293,8 @@ export async function fetchCopy(app: string, dir: string): Promise<void> {
     if (err.code !== 'EEXIST') throw failed(err.message);
   });
   try {
+    // First: a failed ask must not leave an older copy to be read as this one.
+    await rm(dir, { recursive: true, force: true });
     await mkdir(part, { mode: 0o700 });
     const res = await fetch(`${C().API}/api/app-copy/${encodeURIComponent(app)}`, { headers: { Authorization: `Bearer ${C().TOKEN}` } });
     if (!res.ok || !res.body) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${res.status}`);
@@ -305,7 +307,6 @@ export async function fetchCopy(app: string, dir: string): Promise<void> {
     const [sent, unpacked] = await Promise.allSettled([pipeline(Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]), tar.stdin), done]);
     if (sent.status === 'rejected' && !['EPIPE', 'ERR_STREAM_PREMATURE_CLOSE'].includes(sent.reason.code)) throw new Error('the connection was cut off. Ask again');
     if (unpacked.status === 'rejected') throw unpacked.reason;
-    await rm(dir, { recursive: true, force: true });
     await rename(part, dir);
   } catch (err) {
     await rm(part, { recursive: true, force: true });

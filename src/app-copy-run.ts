@@ -96,17 +96,16 @@ async function find(root: string, out: string[], only?: string[]): Promise<Found
     }
     for (const rel of rels) {
       if ([...rels].some((o) => rel.startsWith(o + sep))) continue;
-      const had = found.length;
       if ((await lstat(join(root, rel))).isDirectory()) await walk(rel);
       // A log named without its database would otherwise be copied raw.
       else if (SIDE.test(rel) && (await isDatabase(join(root, rel.replace(SIDE, ''))).catch(() => false))) bad.push(`${rel} is part of a database: name ${rel.replace(SIDE, '')}`);
       else {
         await file(rel);
+        if (found.at(-1)?.name === rel && !found.at(-1)!.db && isSecret(rel)) bad.push(`${rel} is always left out (named like a key or a secret)`);
         // Its log counts toward the size, as in a folder that holds both.
         const wal = found.at(-1)?.name === rel && found.at(-1)!.db ? await lstat(join(root, `${rel}-wal`)).catch(() => null) : null;
         if (wal?.isFile()) found.push({ name: `${rel}-wal`, bytes: wal.size, db: false });
       }
-      if (found.length > had && !found.slice(had).some((f) => f.db || !isSecret(f.name))) bad.push(`${rel} is always left out (named like a key or a secret)`);
     }
     if (bad.length) throw new Error(`${bad.join('; ')}. Fix the list and ask again`);
   }
@@ -144,6 +143,7 @@ export async function copyData({ from, to, files: all, paths, cap, spare, there 
   const rest = found.filter((f) => !f.db && !(SIDE.test(f.name) && side.has(f.name)));
   left_out.push(...rest.filter((f) => isSecret(f.name)).map((f) => f.name));
   const plain = files ? rest.filter((f) => !isSecret(f.name)) : [];
+  if (paths && !dbs.length && !plain.length) throw new Error(`Nothing in those paths can be copied: they are empty${left_out.length ? `, or hold only what is always left out (${left_out.slice(0, 20).join(', ')})` : ''}`);
   // A database's WAL can hold as much again as its file.
   const counted = [...dbs, ...plain, ...found.filter((f) => f.name.endsWith('-wal') && side.has(f.name))];
   const bytes = counted.reduce((n, f) => n + f.bytes, 0);

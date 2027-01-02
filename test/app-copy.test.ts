@@ -201,6 +201,12 @@ test('a path that is missing, absolute, leads out or is always left out is named
     await assert.rejects(copy({ from: parts, to, paths: ['cast.json', path] }), why);
     assert.equal(existsSync(to), false, path);
   }
+  // A folder with only such files in it is named as a full copy names them, and holds nothing else back.
+  mkdirSync(join(parts, 'conf'));
+  writeFileSync(join(parts, 'conf', '.env'), 'x');
+  const r = await copy({ from: parts, paths: ['cast.json', 'conf'] });
+  assert.deepEqual([r.files, r.left_out], [1, ['conf/.env']]);
+  await assert.rejects(copy({ from: parts, paths: ['conf'] }), /Nothing in those paths can be copied: they are empty, or hold only what is always left out \(conf\/\.env\)/);
   await assert.rejects(copy({ from: parts, paths: ['nope', '.env'] }), /nope isn't .*; \.env is always/, 'all the bad ones at once');
 });
 
@@ -440,7 +446,7 @@ test('on a turn on another computer the copy is brought to the same path there, 
   await bring({ api: `http://127.0.0.1:${(late.address() as AddressInfo).port}` });
   late.close();
   assert.equal(rows(join(dir, 'trips.db')), 2);
-  // Cut off half way: the copy it had stays, and no part of the new one.
+  // Cut off half way: no part of it, nor an older copy that would be read as this one.
   const cut = createServer((_req, res) => {
     res.writeHead(200);
     res.write(Buffer.alloc(512), () => res.destroy());
@@ -448,7 +454,7 @@ test('on a turn on another computer the copy is brought to the same path there, 
   await once(cut, 'listening');
   await assert.rejects(bring({ api: `http://127.0.0.1:${(cut.address() as AddressInfo).port}` }), /did not reach this computer.*cut off/);
   cut.close();
-  assert.deepEqual(readdirSync(join(there, 'app-copy')), ['trips']);
+  assert.deepEqual(readdirSync(join(there, 'app-copy')), []);
   // A turn that ended meanwhile: its folder is gone there and isn't made again, and the server sends nothing more.
   await assert.rejects(bring({ dir: join(root, 'ended', 'app-copy', 'trips') }), /did not reach/);
   assert.equal(existsSync(join(root, 'ended')), false);
@@ -479,7 +485,10 @@ test('the tool, on a turn on another computer, says what it can take before a co
   assert.ok(r.content[0].text.includes(`is in ${join(away, 'app-copy', 'trips')}: trips.db (`), r.content[0].text);
   assert.deepEqual(tree(away), ['app-copy/trips/trips.db']);
   const disk = statfsSync(root);
-  assert.ok(asked[0].there <= disk.blocks * disk.bsize - 10 * 1024 ** 3, String(asked[0].there));
+  // 10 GB less than is free, give or take what else writes here; and the server holds the copy to it.
+  assert.ok(asked[0].there < disk.bavail * disk.bsize - 8 * 1024 ** 3, String(asked[0].there));
+  const full = await fetch(srv.base + '/api/app-copy/trips', { method: 'POST', body: JSON.stringify({ there: 1 }), headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' } });
+  assert.match(((await full.json()) as { error: string }).error, /No copy was made\. Not enough disk on the computer this turn runs on/);
   await srv.call(`/api/tickets/${mine.id}/stop`, {});
   await idle(mine.id);
 });

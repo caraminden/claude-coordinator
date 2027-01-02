@@ -252,6 +252,43 @@ exec ${realGit} "$@"
   assert.equal(cloudBranches(), '', 'the beat pushed after the delete is deleted again, and nothing else is left');
 });
 
+// A stand-in for nodejs.org: one release, a `node` that says its version, as this machine's tar.xz is named.
+const dist = join(root, 'dist');
+function release(v: string) {
+  const name = `node-${v}-linux-${process.arch}`;
+  mkdirSync(join(dist, v, name, 'bin'), { recursive: true });
+  writeFileSync(join(dist, v, name, 'bin/node'), `#!/bin/sh\necho ${v}\n`, { mode: 0o755 });
+  execFileSync('tar', ['-cJf', join(dist, v, `${name}.tar.xz`), '-C', join(dist, v), name]);
+}
+
+test("a step runs on home's Node when the cloud machine has another major, and says which (Peek asks for 26, a session has 22)", async (t) => {
+  process.env.CITADEL_RUN_NODE_DIST = `file://${dist}`;
+  t.after(() => delete process.env.CITADEL_RUN_NODE_DIST);
+  release('v99.1.0');
+  io.node = () => 'v99.1.0';
+  assert.equal(await cloud(job('node -v')), 0);
+  assert.match(said.join('\n'), new RegExp(`Node v99\\.1\\.0, as at home \\(the cloud machine came with ${process.version}\\)`));
+  assert.match(said.join('\n'), /```\n[^`]*^v99\.1\.0$/m, 'the command itself got it');
+});
+
+test("a step whose Node can't be had there still runs, with a warning naming both versions", async (t) => {
+  process.env.CITADEL_RUN_NODE_DIST = `file://${dist}`;
+  t.after(() => delete process.env.CITADEL_RUN_NODE_DIST);
+  io.node = () => 'v98.0.0';
+  assert.equal(await cloud(job('node -v')), 0);
+  assert.match(said.join('\n'), new RegExp(`⚠ Node ${process.version}, not home's v98\\.0\\.0: getting that failed`));
+});
+
+test("home's Node is asked for only where the repo has a package.json", () => {
+  const repo = mkdtempSync(join(root, 'node-repo-'));
+  git(repo, 'init', '-q');
+  assert.equal(kept.node(repo), null, 'nothing here uses Node');
+  mkdirSync(join(repo, 'companion'));
+  writeFileSync(join(repo, 'companion/package.json'), '{}');
+  git(repo, 'add', '.');
+  assert.equal(kept.node(repo), execFileSync('node', ['-v'], { encoding: 'utf8' }).trim(), 'one in a subfolder counts');
+});
+
 test('parse: the two kinds, and a bad call is a usage error', () => {
   const r = parse(['run', '--minutes', '40', '--files', 'a,b', '--', 'npm', 'test']);
   assert.equal(typeof r, 'object');
@@ -265,7 +302,7 @@ test("a command job's session text carries the runner whole and its job; a brief
   const text = sessionText(job('npm test'), 'cloud/t7-x', 'cloud/src-t7-x', 'cloud/t7-x-beat', 7);
   assert.equal(Buffer.from(/echo (\S+) \| base64 -d/.exec(text)![1], 'base64').toString(), readFileSync(join(import.meta.dirname, '../src/cloud-run-vm.mjs'), 'utf8'));
   const vm = JSON.parse(Buffer.from(/node \/tmp\/citadel-run\.mjs (\S+)/.exec(text)![1], 'base64').toString());
-  assert.deepEqual(vm, { ref: 'cloud/src-t7-x', branch: 'cloud/t7-x', beat: 'cloud/t7-x-beat', cmd: 'npm test', minutes: 5, files: [] });
+  assert.deepEqual(vm, { ref: 'cloud/src-t7-x', branch: 'cloud/t7-x', beat: 'cloud/t7-x-beat', cmd: 'npm test', minutes: 5, files: [], node: null }, 'no package.json in this repo, so no Node is asked for');
   const brief = sessionText(job('', { kind: 'brief', brief: 'Look into X.' }), 'cloud/t7-y', '', '', 7);
   assert.match(brief, /Look into X\.[\s\S]*"job": "cloud\/t7-y"[\s\S]*git push origin HEAD:refs\/heads\/cloud\/t7-y/);
 });

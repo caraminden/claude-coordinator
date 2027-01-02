@@ -81,6 +81,7 @@ export const io = {
   /** A step's news for its books row; true when the server took it. */
   step: (key: string, news: { state: 'started' } | { state: 'ended'; code: number; ran?: StepRan }) => stepNews(key, news),
   isPublic: (cwd: string) => isPublic(cwd),
+  node: (cwd: string) => nodeHere(cwd),
   heavy: 'citadel-heavy',
   line: (text: string, detail: string, event: number | null) => postLine(text, detail, event),
   lineMs: 120_000,
@@ -175,6 +176,13 @@ export function noCloud(cwd: string, claude: string): string | null {
 /** The runner, sent in the brief so it works in any scheme's repo. */
 const runner = () => readFileSync(join(import.meta.dirname, 'cloud-run-vm.mjs'));
 
+/** The Node a step gets here, so it gets the same in the cloud whichever folder it runs in; null in a repo with no package.json, or with no released Node here. */
+function nodeHere(cwd: string): string | null {
+  if (!spawnSync('git', ['-C', cwd, 'ls-files', 'package.json', '*/package.json'], { encoding: 'utf8' }).stdout?.trim()) return null;
+  const v = spawnSync('node', ['-v'], { cwd, encoding: 'utf8' }).stdout?.trim() ?? '';
+  return /^v\d+\.\d+\.\d+$/.test(v) ? v : null;
+}
+
 /** What the session is told. A command job: only run the runner until it says DONE. A brief: the work, then the result's shape. */
 export function sessionText(job: Job, branch: string, ref: string, beat: string, ticket: number): string {
   if (job.kind === 'brief')
@@ -188,7 +196,7 @@ export function sessionText(job: Job, branch: string, ref: string, beat: string,
       '',
       `When it's done: write .citadel/result.json as {"job": "${branch}", "reply": "<your answer, markdown>", "files": ["<paths under .citadel/out/>"]} (at most 20 files of 5 MB each in .citadel/out/), commit them and run \`git push origin HEAD:refs/heads/${branch}\`. A hook may also ask you to push your own working branch: do both, but this push is the one Citadel reads. ${SKIP} goes in the commit message.`,
     ].join('\n');
-  const vm = { ref, branch, beat, cmd: job.cmd, minutes: job.minutes, files: job.files };
+  const vm = { ref, branch, beat, cmd: job.cmd, minutes: job.minutes, files: job.files, node: io.node(io.cwd()) };
   const arg = Buffer.from(JSON.stringify(vm)).toString('base64');
   return [
     `Citadel's cloud helper for minion #${ticket}: run one command job, its result to ${branch}. Do nothing else: don't read or change the repo, don't commit or push anything yourself, and ask nobody anything.`,

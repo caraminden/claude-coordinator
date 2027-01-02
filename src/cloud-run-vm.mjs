@@ -11,7 +11,8 @@
 // the job's own process pushes a progress commit every BEAT_MS to the beat branch, and pushes the result itself when it ends.
 // Stop: the helper deletes `ref` when it's stopped, and the next beat that finds it gone kills the job and pushes nothing.
 //   job: { ref: the branch with the minion's commit, branch: the result branch, beat: the progress branch, cmd: the command
-//   (bash), minutes: its time limit, files: paths it makes that come home (each at most 5 MB, at most 19) }.
+//   (bash), minutes: its time limit, files: paths it makes that come home (each at most 5 MB, at most 19), node: the Node
+//   version the step has at home, or null when its repo uses none }.
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs';
 import { constants } from 'node:os';
@@ -27,7 +28,7 @@ const LOG = join(DIR, 'output.log');
 const CODE = join(DIR, 'code');
 const SKIP = '[skip ci]';
 
-/** @typedef {{ ref: string, branch: string, beat: string, cmd: string, minutes: number, files: string[] }} VmJob */
+/** @typedef {{ ref: string, branch: string, beat: string, cmd: string, minutes: number, files: string[], node?: string | null }} VmJob */
 
 /** @param {string[]} args @param {Record<string, string>} [env] */
 const git = (args, env = {}) =>
@@ -77,8 +78,23 @@ function commitOf(files, message) {
 /** --no-verify: a cloud session turns the repo's push hook on, and Peek's refuses any commit but HEAD (#3257). @param {string} sha @param {string} branch */
 const push = (sha, branch) => git(['push', '-q', '--no-verify', '-f', 'origin', `${sha}:refs/heads/${branch}`]);
 
-/** The result the helper reads: a reply with the exit code and the output's end, the whole output, and the files asked for. @param {VmJob} job @param {number} code @param {number} minutes */
-export function resultFiles(job, code, minutes) {
+/**
+ * Home's Node for the step when this machine has another major (#3257: a session had 22, Peek's tests need 26): downloaded from
+ * nodejs.org into DIR. Its bin folder, or null to use what is here. Throws when it can't be had. @param {VmJob} job
+ */
+function homeNode(job) {
+  if (!job.node || job.node.split('.')[0] === process.version.split('.')[0]) return null;
+  const at = join(DIR, 'node');
+  mkdirSync(at, { recursive: true });
+  const url = `${process.env.CITADEL_RUN_NODE_DIST || 'https://nodejs.org/dist'}/${job.node}/node-${job.node}-linux-${process.arch}.tar.xz`;
+  const r = spawnSync('bash', ['-c', 'set -o pipefail; curl -fsS --retry 2 --max-time 60 "$0" | tar -xJ -C "$1" --strip-components=1', url, at], { encoding: 'utf8', timeout: 200_000 });
+  const got = r.status === 0 ? spawnSync(join(at, 'bin/node'), ['-v'], { encoding: 'utf8' }).stdout?.trim() : '';
+  if (got !== job.node) throw new Error((r.stderr || r.error?.message || 'it does not start here').trim().slice(-200));
+  return join(at, 'bin');
+}
+
+/** The result the helper reads: a reply with the exit code and the output's end, the whole output, and the files asked for. @param {VmJob} job @param {number} code @param {number} minutes @param {string} [node] which Node it ran on */
+export function resultFiles(job, code, minutes, node = '') {
   /** @type {Record<string, string>} */
   const files = {};
   /** @type {string[]} */
@@ -97,7 +113,7 @@ export function resultFiles(job, code, minutes) {
     listed.push(out);
   }
   const why = code === 124 ? `stopped at its ${job.minutes}-minute limit` : `exit ${code}`;
-  const reply = [`\`${job.cmd}\`: ${why} after ${minutes} min in the cloud.`, left.length ? `Not found, or over 5 MB: ${left.map((f) => `\`${f}\``).join(', ')}.` : '', `The output's end:\n\n\`\`\`\n${tail(40)}\n\`\`\``].filter(Boolean).join('\n\n');
+  const reply = [`\`${job.cmd}\`: ${why} after ${minutes} min in the cloud.`, node, left.length ? `Not found, or over 5 MB: ${left.map((f) => `\`${f}\``).join(', ')}.` : '', `The output's end:\n\n\`\`\`\n${tail(40)}\n\`\`\``].filter(Boolean).join('\n\n');
   files['.citadel/result.json'] = blob(JSON.stringify({ job: job.branch, code, reply, card: null, files: listed }));
   return files;
 }
@@ -105,8 +121,19 @@ export function resultFiles(job, code, minutes) {
 /** The job's own process: run the command, beat while it runs, push the result. @param {VmJob} job */
 async function child(job) {
   const began = Date.now();
+  /** @type {string | null} */
+  let bin = null;
+  let node = job.node ? `Node ${process.version}.` : '';
+  try {
+    bin = homeNode(job);
+    if (bin) node = `Node ${job.node}, as at home (the cloud machine came with ${process.version}).`;
+  } catch (err) {
+    // It runs anyway: many suites that ask for a newer Node pass on an older one (TripPresenter's did).
+    node = `⚠ Node ${process.version}, not home's ${job.node}: getting that failed (${err instanceof Error ? err.message : String(err)}), so a failure here may be the version's.`;
+  }
+  if (node) appendFileSync(LOG, `citadel-cloud: ${node}\n`);
   const out = openSync(LOG, 'a');
-  const p = spawn('bash', ['-c', job.cmd], { stdio: ['ignore', out, out], detached: true });
+  const p = spawn('bash', ['-c', job.cmd], { stdio: ['ignore', out, out], detached: true, env: bin ? { ...process.env, PATH: `${bin}:${process.env.PATH}` } : process.env });
   const minutes = () => Math.round((Date.now() - began) / 60_000);
   let timedOut = false;
   /** @type {Promise<number>} */
@@ -155,7 +182,7 @@ async function child(job) {
   // The result is pushed before `code` is written: DONE means it went (or its push failed, said in `push-error`).
   for (let i = 0; i < 3; i++) {
     try {
-      push(commitOf(resultFiles(job, final, minutes()), `${SKIP} result`), job.branch);
+      push(commitOf(resultFiles(job, final, minutes(), node), `${SKIP} result`), job.branch);
       writeFileSync(join(DIR, 'pushed'), '');
       break;
     } catch (err) {

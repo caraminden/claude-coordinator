@@ -607,8 +607,8 @@ export class Schedules {
     // A paused schedule's new cron is checked too, or the typo only shows at resume.
     if (patch.cron !== undefined) this.next(s.cron, now);
     const next = s.paused ? null : patch.cron !== undefined || (old.paused && !s.paused) ? this.next(s.cron, now) : old.next_run_at;
-    // A press is for the slot now due: moved to another time, it is the maker's again.
-    const pressedBy = next !== null && next <= now ? old.pressed_by : null;
+    // A press is for the slot now due: moved to another time, it is the maker's again and waits for a card as before.
+    const due = next !== null && next <= now;
     this.db
       .prepare(
         'UPDATE schedules SET name = ?, cron = ?, brief = ?, type = ?, model = ?, effort = ?, min_minions = ?, gate_scope = ?, once = ?, template = ?, notes = ?, category = ?, trigger_kind = ?, trigger_count = ?, trigger_gap_hours = ?, machines = ?, media = ?, over_card = ?, paused = ?, next_run_at = ?, pressed_by = ?, created_by = ? WHERE id = ?',
@@ -631,10 +631,10 @@ export class Schedules {
         s.trigger_count == null ? null : s.trigger_gap_hours,
         s.machines,
         s.media,
-        s.over_card,
+        s.over_card === 2 && !due ? 0 : s.over_card,
         s.paused,
         next,
-        pressedBy,
+        due ? old.pressed_by : null,
         s.created_by,
         id,
       );
@@ -792,7 +792,7 @@ export class Schedules {
           next = s.once ? now + gap * ones++ : nextRun(s.cron, now);
         } catch {}
         // The slot a press was for has passed, but a one-off's only slot still comes.
-        this.db.prepare('UPDATE schedules SET next_run_at = ?, pressed_by = CASE WHEN once = 1 THEN pressed_by END WHERE id = ?').run(next, s.id);
+        this.db.prepare('UPDATE schedules SET next_run_at = ?, pressed_by = CASE WHEN once = 1 THEN pressed_by END, over_card = CASE WHEN once = 0 AND over_card = 2 THEN 0 ELSE over_card END WHERE id = ?').run(next, s.id);
         return { id: s.id, name: s.name, due: s.next_run_at!, next, once: !!s.once };
       });
   }

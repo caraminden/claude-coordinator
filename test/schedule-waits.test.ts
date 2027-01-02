@@ -224,6 +224,24 @@ test("Run anyway waits for that minion's turn to end, then starts on the presser
   assert.equal(store.schedules.runs(s.id)[0].started_by, null);
 });
 
+test('a Run anyway whose slot a pause or a new time moved is over: the later slot waits for the answer again, and can be pressed again', async () => {
+  const moved: Record<string, (w: ReturnType<typeof setup>) => unknown> = {
+    'the scheme was paused and resumed': (w) => w.store.schedules.passPause(w.project.id, 60_000, w.now().next_run_at! + 1),
+    'it got a new time': (w) => w.store.schedules.update(w.s.id, { cron: '0 8 * * 1' }, w.now().next_run_at! + 1),
+  };
+  for (const [how, move] of Object.entries(moved)) {
+    const w = setup();
+    postCard(w.app, (await w.slot())!, q('Which?'));
+    await w.slot();
+    w.store.schedules.runAnyway(w.s.id, w.josh.id);
+    await move(w);
+    assert.deepEqual([w.now().pressed_by, waiting(w.store, w.now())!.starting], [null, false], how);
+    assert.equal(await w.slot(), null, how);
+    w.store.schedules.runAnyway(w.s.id, w.josh.id);
+    assert.equal((await w.slot())!.person_id, w.josh.id, how);
+  }
+});
+
 test('a new run that dies before its card leaves the old one open', async () => {
   const { store, josh, app, s, slot, now, open } = setup();
   const one = (await slot())!;

@@ -251,11 +251,12 @@ export interface AccountTokens {
 
 /**
  * Tokens per Claude account of a payer (#3254), main turns and Grunts: since its weekly window opened, and the 7 days
- * before. A meter last read before its reset belongs to the week that closed. `usage` is runner.usageOf's.
+ * before. A meter last read before its reset belongs to the week that closed. `usage` is runner.usageOf's, which lists
+ * accounts only when there are several: `only` is the number of the one there is.
  */
-export async function accountTokens(store: Store, payer: number | null, usage: (Meter & { accounts?: { n: number; label: string; same?: string; usage: Meter | null }[] }) | null | undefined, now = Date.now()): Promise<AccountTokens[]> {
+export async function accountTokens(store: Store, payer: number | null, usage: (Meter & { accounts?: { n: number; label: string; same?: string; usage: Meter | null }[] }) | null | undefined, only: number, now = Date.now()): Promise<AccountTokens[]> {
   const week = 7 * 86400_000;
-  const list: { n: number; label: string; same?: string; usage?: Meter | null }[] = usage?.accounts ?? [{ n: 1, label: 'The Claude account', usage }];
+  const list: { n: number; label: string; same?: string; usage?: Meter | null }[] = usage?.accounts ?? [{ n: only, label: 'The Claude account', usage }];
   // Folders signed in to one Claude organization share an allowance (`same`), so they count as one account.
   const own = list.filter((a) => !a.same);
   const spans = own.map((a) => {
@@ -263,7 +264,7 @@ export async function accountTokens(store: Store, payer: number | null, usage: (
     // A reading whose next week has closed too (an idle account) says nothing about either window.
     const resets = weekly?.resetsAt && weekly.resetsAt > now - week ? weekly.resetsAt : null;
     const since = resets === null ? now - week : resets > now ? resets - week : resets;
-    const accounts = list.filter((b) => b === a || b.same === a.label).map((b) => b.n);
+    const accounts = list.filter((b) => b === a || own.find((o) => o.label === b.same) === a).map((b) => b.n);
     const meter = weekly && resets !== null && weekly.utilization >= MIN_UTILIZATION ? weekly.utilization : null;
     return { label: a.label, accounts, since, meter, closed: resets !== null && resets <= now };
   });

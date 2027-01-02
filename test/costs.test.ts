@@ -397,7 +397,7 @@ test("tokens per account: a turn's and its Grunts' together, each once, by the a
     { n: 2, label: 'two', usage: meter(0.9, -3) }, // read last before its reset 3 days ago
     { n: 3, label: 'three', same: 'two', usage: null },
   ];
-  const got = await accountTokens(store, null, { weekly: null, accounts }, now);
+  const got = await accountTokens(store, null, { weekly: null, accounts }, 1, now);
   const sum = (s: { output: number; cacheRead: number; rest: number }) => s.output + s.cacheRead + s.rest;
   assert.deepEqual(
     got.map((a) => [a.label, sum(a.now.turns), sum(a.now.grunts), a.now.grunts.unknown, a.now.meter, sum(a.before.turns), sum(a.before.grunts), a.before.meter]),
@@ -412,7 +412,24 @@ test("tokens per account: a turn's and its Grunts' together, each once, by the a
   assert.match(text, /- two: 90\.0M since \S+, no weekly meter to set it against yet\. .*The 7 days before: 0\./);
   // A single account's usage has no list, and one never read has no meter.
   assert.deepEqual(
-    (await accountTokens(store, 7, null, now)).map((a) => [sum(a.now.turns), a.now.meter]),
+    (await accountTokens(store, 7, null, 1, now)).map((a) => [sum(a.now.turns), a.now.meter]),
     [[640e6, null]],
+  );
+  // The one account left can be number 2, after account 1 was unlinked.
+  await turn(1, 2, 3e6, [1e6], { payer: 8 });
+  assert.deepEqual(
+    (await accountTokens(store, 8, meter(0.5, 3), 2, now)).map((a) => [sum(a.now.turns), sum(a.now.grunts), a.now.meter]),
+    [[30e6, 10e6, 0.5]],
+  );
+  // Two accounts on one email (two organizations) share a label: a third folder twinned with it counts once.
+  const alike = [
+    { n: 1, label: 'x', usage: null },
+    { n: 2, label: 'x', usage: null },
+    { n: 3, label: 'y', same: 'x', usage: null },
+  ];
+  const counted = await accountTokens(store, null, { weekly: null, accounts: alike }, 1, now + day);
+  assert.equal(
+    counted.reduce((a, c) => a + sum(c.now.turns), 0),
+    160e6,
   );
 });

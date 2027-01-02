@@ -45,7 +45,7 @@ function tokenLines(accounts: AccountTokens[]): string[] {
     return m.length ? ` (${m.join(' and ')} with no token count left out, so this is low)` : '';
   };
   return [
-    "Tokens by Claude account, turns and their Grunts together. The meter also counts app chats, reviews and anything run outside Citadel, which these tokens don't, so a real full week is a bit more:",
+    "Tokens by Claude account, turns and their Grunts together. The meter also counts app chats, reviews and anything run outside Citadel, which these tokens don't, so a real full week is more by an unmeasured amount. Under 10% on the meter, the full week is a rough guess:",
     ...accounts.flatMap(({ label, now, before }) => [
       `- ${label}: ${n(all(now))} since ${pacificDay(now.since)}${week(now) || ', no weekly meter to set it against yet'}${missing(now)}. ${n(sum(now, 'output'))} output, ${n(sum(now, 'cacheRead'))} cache reads, ${n(sum(now, 'rest'))} the rest; turns ${n(total(now.turns))}, Grunts ${n(total(now.grunts))}. The 7 days before: ${n(all(before))}${week(before)}${missing(before)}.`,
     ]),

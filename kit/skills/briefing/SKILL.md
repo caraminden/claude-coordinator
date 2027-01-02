@@ -92,7 +92,9 @@ goes on working out what was meant. Eight parts, in this order, cut that down.
    files (README.md's Layout table, a design-system page), say which ships second and rebases, naming the
    file: `handoff-overlap` (below) finds the pairs that don't.
 6. **Ruled out or tried**: decisions already made (quoted, dated), what was tried and failed and
-   why, what is out of scope. Write "Nothing yet" when that's true, so the minion doesn't go looking.
+   why, what is out of scope. Each ruling says whose it is: a person's stays quoted and dated; one you
+   made yourself about something a person will see or keep is your recommendation to put to them, with
+   what it gives up, never "ruled out". Write "Nothing yet" when that's true, so the minion doesn't go looking.
    Run `search_decisions` for each screen or behaviour the brief changes, and quote the hits here or write "searched, none".
    On a feature, design, art or research brief, say what existing software was looked at, on a line of its own in your own words: `Existing software: looked at
    Blender, MPFB; using Blender` (or why each doesn't fit), or `Existing software: none applies, <why>`. When the job could
@@ -242,7 +244,8 @@ constraints that matter most first and again at the end.
 ## The check on new minions
 
 create_ticket, and a person's Start on a handoff, warn when the brief (with any handoff file it
-names) has no quoted words from a person, no "Done when", no "Already shipped on this" or no "Leave alone", or, for a
+names) has no quoted words from a person, no "Done when", no "Already shipped on this" or no "Leave alone", or says the
+writer ruled something out ("ruled out by the Taskmaster", "I ruled it out"; part 6), or, for a
 feature or design, no sign past decisions were searched (part 6: a quoted, dated decision or "searched, none"), or, for a
 feature, design, art or research minion, no `Existing software:` line (part 6; a bare label or "none" with no reason
 doesn't count). The minion is still created: add the

@@ -1,5 +1,6 @@
 // The check on a new minion's brief (#1108, citadel:briefing): it warns, never refuses, when the brief
 // an agent wrote has no quoted words from a person, no "Done when", no "Already shipped on this" or no "Leave alone",
+// states its writer's own ruling as settled,
 // or, for a feature or design, shows no search of past decisions, or, for those, art and research, no look at existing software.
 import { readFile, realpath, stat } from 'node:fs/promises';
 
@@ -52,6 +53,15 @@ function searchedDecisions(text: string): boolean {
   });
 }
 
+/** "ruled out by the Taskmaster", "I ruled that out", "ruled out (Taskmaster…", "my ruling": the writer's own ruling, stated as settled. */
+const OWN_RULING =
+  /\brul(?:ed|es|ing)(?:\s+(?:it|this|that|them))?(?:\s+(?:out|off))?\b[^.;]{0,30}?\bby (?:the |a )?(?:taskmaster|coordinator|writer|me)\b|\b(?:taskmaster|coordinator|I)(?:'ve| have| has)?\s+(?:already )?rul(?:ed|es|e)\b[^.;]{0,40}?\bout\b|\bmy ruling\b|\bruled out\s*\((?:by )?(?:the )?(?:taskmaster|me)\b/i;
+
+/** Whether a line says the writer ruled something out (#3258). Quoting the phrase doesn't, nor does a line that carries a person's dated quote. */
+function ownRuling(text: string): boolean {
+  return text.split('\n').some((line) => OWN_RULING.test(line.replace(QUOTED, '')) && !(QUOTE.test(line) && DATE.test(line)));
+}
+
 /** The labelled line (or heading) that says existing software was looked at (#3200, citadel:briefing part 6). */
 const SOFTWARE = /^\s*(?:(?:[-*]|\d+\.)\s+)?(#+\s*)?\**existing software\**\s*(?::\**(.*))?$/i;
 
@@ -84,13 +94,14 @@ export function briefWarning(text: string, type?: string): string | null {
     !DONE_WHEN.test(text) && 'no "Done when" (the end state a person can see or check)',
     !SHIPPED.test(text) && 'no "Already shipped on this" (what git and the minions list show today, with the main sha it was checked on, and the date, or "nothing found")',
     !LEAVE_ALONE.test(text) && 'no "Leave alone" (what the minion must not touch)',
+    ownRuling(text) && "no person behind a ruling it states as settled (the writer's own: about something a person will see or keep, write it as your recommendation to put to them, with what it gives up)",
     // Features and designs only: a bug or chore rarely reopens a decision, and most of their briefs would warn.
     (type === 'feature' || type === 'design') && !searchedDecisions(text) && 'no sign past decisions were searched (run search_decisions; quote the hits with who and the date, or write "searched, none")',
     // The kinds that can grow a tool of their own (#3200; Cara, 2026-12-31: "Build it").
     ['feature', 'design', 'art', 'research'].includes(type ?? '') && !lookedForSoftware(text) && 'no look at existing software (add a line "Existing software: looked at X, Y; using X" or why each doesn\'t fit, or "Existing software: none applies, <why>")',
   ].filter(Boolean);
   if (!missing.length) return null;
-  return `Brief check (citadel:briefing): it has ${missing.join(' and ')}. The minion was still created: send the missing part with message_ticket now, or ignore this if there is none to give.`;
+  return `Brief check (citadel:briefing): it has ${missing.join(' and ')}. The minion was still created: send the missing part or the fix with message_ticket now, or ignore this if there is none to give.`;
 }
 
 /** A brief's own line that stops a ship for a person's go. */

@@ -52,6 +52,27 @@ test('a feature or design brief with no sign that past decisions were searched i
   for (const line of not) assert.match(briefWarning(`${complete}\n\n${line}`, 'feature')!, /past decisions/, line);
 });
 
+test("a ruling of the writer's own stated as settled is warned about (#3258)", () => {
+  const warns = [
+    // TWIReader #179's line, which its choices page then stated as settled.
+    'Drawing it into the film is ruled out by the Taskmaster: the app can do it for finished films too.',
+    'A per-person toggle: ruled out by me.',
+    'I ruled out drawing it into the film.',
+    'Ruled out (Taskmaster): a second export.',
+    'My ruling: no second export.',
+  ];
+  for (const line of warns) assert.match(briefWarning(`${complete}\n\n${line}`) ?? '', /ruling it states as settled.*still created/, line);
+  const passes = [
+    'Ruled out: a per-person toggle (Cara, 2026-11-18: "no toggle at all").',
+    'A second matcher: ruled out (Taskmaster\'s brief, 2026-11-29: "Extend that list").',
+    'Their page said "ruled out by the Taskmaster" and named no cost.',
+    'My recommendation, put it to them: draw it over the film; exports would lack it.',
+    'Out of scope and ruled out: a second export. Already diagnosed by the Taskmaster.',
+    '## Ruled out or tried\n\nNothing yet.',
+  ];
+  for (const line of passes) assert.equal(briefWarning(`${complete}\n\n${line}`), null, line);
+});
+
 // A cut-down TWIReader #136: an art brief that names tools of its own and says nothing about software that exists.
 const goblins = `${unsearched}
 

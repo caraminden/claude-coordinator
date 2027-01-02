@@ -33,7 +33,8 @@ A choice a click settles is a question card. A choice that is visual or has seve
 compare side by side, a handful of separate picks, more than four options or questions in all, as
 the Citadel-wide card rule (Asking and picking) sets) is a choices page, a review page with pick bars:
 make those often, people decide fast from them (Cara 2026-11-16, "we should DEFINITELY do a lot of
-when appropriate"). A bug, a status, a one-off list of numbers or anything five lines can say is a reply.
+when appropriate"). A recommendation from your brief that no person has ruled on (`citadel:briefing`
+part 6) goes on the page as an option with its cost, never as a plain statement. A bug, a status, a one-off list of numbers or anything five lines can say is a reply.
 
 Be ambitious inside the page: give each take its own character, finish it with real polish, and
 include the details that make it feel real (hover and focus states, motion, empty and error states).

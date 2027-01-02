@@ -161,6 +161,84 @@ test('a press names the unanswered cards its brief takes in, and not a card with
   assert.deepEqual((await w.runs.runNow(job.id, w.josh, NOW + 1)).took, []);
 });
 
+test("a missed slot's Run now goes on the presser's login, uses up the slot, and the next one is the maker's again", async () => {
+  const w = setup();
+  const cara = w.store.findUser('name', 'Cara')!;
+  const s = w.schedule();
+  const missed = s.next_run_at! + 1000;
+  w.store.schedules.passPause(w.project.id, 60_000, missed); // the scheme was resumed: the catch-up offers this one
+  w.store.schedules.runSoon(s.id, w.josh.id, missed);
+  await w.runs.runDue(missed + 1000);
+  const t = w.store.getTicket(w.sends[0].id)!;
+  assert.deepEqual([t.person_id, w.assigned, w.store.schedules.runs(s.id)[0].started_by], [w.josh.id, ['Josh'], 'Josh']);
+  assert.match(w.sends[0].text, /Josh started this run by hand/);
+  const next = w.store.schedules.get(s.id)!.next_run_at!;
+  assert.ok(next > missed + 1000, 'the slot is used up');
+  w.store.updateTicket(t.id, { status: 'idle' });
+  await w.runs.runDue(next);
+  assert.deepEqual([w.store.getTicket(w.sends[1].id)!.person_id, w.store.schedules.runs(s.id)[0].started_by], [cara.id, null]);
+});
+
+test("a one-off's missed slot, pressed, is its one run", async () => {
+  const w = setup();
+  const s = w.schedule({ once: 1 });
+  w.store.schedules.runSoon(s.id, w.josh.id, NOW);
+  await w.runs.runDue(NOW);
+  const after = w.store.schedules.get(s.id)!;
+  assert.deepEqual([w.store.getTicket(w.sends[0].id)!.person_id, after.paused, after.next_run_at], [w.josh.id, 1, null]);
+});
+
+test("a kill between a press's minion and its mark: the restart finishes that start, still the presser's", async () => {
+  const w = setup();
+  const s = w.schedule();
+  w.store.schedules.runSoon(s.id, w.josh.id, NOW);
+  const cut = w.store.createTicket({ project_id: w.project.id, title: s.name, permission_mode: 'default', created_by: 'Citadel' });
+  await w.runs.runDue(Date.now());
+  assert.deepEqual([w.sends.map((x) => x.id), w.store.getTicket(cut.id)!.person_id, w.store.schedules.runs(s.id)[0].started_by], [[cut.id], w.josh.id, 'Josh']);
+
+  const closed = w.schedule({ name: 'Closed since' });
+  w.store.schedules.runSoon(closed.id, w.josh.id, NOW);
+  w.store.updateTicket(w.store.createTicket({ project_id: w.project.id, title: closed.name, permission_mode: 'default', created_by: 'Citadel' }).id, { status: 'closed' });
+  await w.runs.runDue(Date.now());
+  assert.deepEqual([w.sends.length, w.store.schedules.runs(closed.id)[0].started_by], [1, 'Josh']);
+});
+
+test("a press that started nothing is not carried to a later slot, which is the maker's", async () => {
+  const moved: Record<string, (w: ReturnType<typeof setup>, id: number) => unknown> = {
+    'its gate skipped it': (w) => w.runs.runDue(NOW),
+    'the scheme was paused and resumed': (w) => w.store.schedules.passPause(w.project.id, 60_000, NOW + 1000),
+    'it got a new time': (w, id) => w.store.schedules.update(id, { cron: '0 5 * * *' }, NOW + 1000),
+    'it was paused and resumed': (w, id) => (w.store.schedules.update(id, { paused: true }, NOW + 1000), w.store.schedules.update(id, { paused: false }, NOW + 2000)),
+  };
+  for (const [how, move] of Object.entries(moved)) {
+    const w = setup();
+    const s = w.schedule({ min_minions: 1 });
+    w.store.schedules.runSoon(s.id, w.josh.id, NOW);
+    await move(w, s.id);
+    assert.equal(w.sends.length, 0, how);
+    w.store.db.prepare('UPDATE schedules SET min_minions = NULL WHERE id = ?').run(s.id);
+    await w.runs.runDue(w.store.schedules.get(s.id)!.next_run_at!);
+    assert.deepEqual([w.store.getTicket(w.sends[0].id)!.person_id, w.store.schedules.runs(s.id)[0].started_by], [w.store.findUser('name', 'Cara')!.id, null], how);
+  }
+});
+
+test('a press survives an edit, and a Run now still starting when it came', async () => {
+  const w = setup();
+  const s = w.schedule();
+  const open = w.hold();
+  const byHand = w.runs.runNow(s.id, w.store.findUser('name', 'Cara')!, NOW);
+  w.store.schedules.runSoon(s.id, w.josh.id, NOW);
+  w.store.schedules.update(s.id, { brief: 'Look again.' }, NOW + 500);
+  open();
+  await byHand;
+  w.store.updateTicket(w.sends[0].id, { status: 'idle' });
+  await w.runs.runDue(NOW + 1000);
+  assert.deepEqual(
+    w.sends.map((x) => w.store.getTicket(x.id)!.person_id),
+    [w.store.findUser('name', 'Cara')!.id, w.josh.id],
+  );
+});
+
 test('over HTTP: the run is in the history with who started it, and a second press is told why not', async () => {
   const srv = await bootServer({ root: scratch.dir });
   scratch.track(srv.proc);
@@ -171,4 +249,21 @@ test('over HTTP: the run is in the history with who started it, and a second pre
   assert.deepEqual(presses.map((r) => r.status).sort(), [200, 409], JSON.stringify(presses.map((r) => r.data)));
   const now = (await srv.call(`/api/projects/${p.id}/schedules`)).data.schedules.find((x: { id: number }) => x.id === s.id);
   assert.deepEqual([now.runs.length, now.runs[0].started_by, now.runs[0].number, !!now.paused], [1, 'Cara', presses.find((r) => r.status === 200)!.data.number, true]);
+});
+
+test("over HTTP: a member's press on a missed slot, and over a card, is saved as theirs, not the maker's", async () => {
+  const srv = await bootServer({ root: scratch.dir });
+  scratch.track(srv.proc);
+  const { data: p } = await srv.call('/api/projects', { name: 'Genesis Tree' });
+  const { data: made } = await srv.call('/api/people', { name: 'Josh' });
+  const invited = await fetch(`${srv.base}/api/invite/${made.token}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'a-long-password' }) });
+  const josh = srv.as({ cookie: invited.headers.get('set-cookie')!.split(';')[0] });
+  await srv.call(`/api/projects/${p.id}/members`, { person: made.person.id });
+  for (const body of [undefined, { anyway: true }]) {
+    const { data: s } = await srv.call(`/api/projects/${p.id}/schedules`, { name: `Clip triage ${!!body}`, cron: '0 3 * * *', brief: 'Look at the flags.' });
+    assert.equal((await josh(`/api/schedules/${s.id}/run`, body, 'POST')).status, 200);
+    const now = (await srv.call(`/api/projects/${p.id}/schedules`)).data.schedules.find((x: { id: number }) => x.id === s.id);
+    // The server's own look may have started it already: then the history says whose it is.
+    assert.ok(now.pressed_by === made.person.id || now.runs[0]?.started_by === 'Josh', JSON.stringify([now.pressed_by, now.runs]));
+  }
 });

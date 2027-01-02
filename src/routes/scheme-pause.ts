@@ -25,17 +25,20 @@ export const schemePauseRoutes: Route[] = [
     },
   },
   {
-    // Run a schedule's missed slot now, from the catch-up: the scheduler takes it within half a minute, with its usual checks.
+    // Run a schedule's missed slot now, from the catch-up: the scheduler takes it within half a minute, with its usual checks,
+    // on the presser's own login (#3255).
     // `anyway` (#2842): over an unanswered card of an earlier run, which the new run takes in.
     method: 'POST',
     path: '/api/schedules/:schedule/run',
     who: ['person'],
-    async handler({ req, res, app, schedule }) {
+    async handler({ req, res, app, session, schedule }) {
       const { anyway } = req.headers['content-type'] ? await readJson(req) : {}; // the catch-up's Run now sends no body
       if (schemePause(app.store, schedule.project_id)) throw new HttpError(409, 'This scheme is paused: resume it first');
       if (schedule.paused) throw new HttpError(409, 'This schedule is paused: resume it first');
-      if (anyway === true) app.store.schedules.runAnyway(schedule.id);
-      else app.store.schedules.runSoon(schedule.id);
+      const by = app.store.findUser('name', session.name);
+      if (!by) throw new HttpError(403, 'Sign in again to run a schedule');
+      if (anyway === true) app.store.schedules.runAnyway(schedule.id, by.id);
+      else app.store.schedules.runSoon(schedule.id, by.id);
       tellWaiting(app, schedule.id);
       app.broadcast({ type: 'schedules', projectId: schedule.project_id });
       return json(res, 200, { running: schedule.id });

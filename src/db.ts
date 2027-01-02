@@ -447,6 +447,7 @@ export const SCHEMA_HISTORY = [
   [161, 'contraption_users.hidden_at: an app someone took off their own rail (#3247)'],
   [162, 'schedule_runs.started_by: who pressed Run now, null for a run the calendar or a trigger started (#3246)'],
   [163, "turn_grunts input_tokens, output_tokens, cache_read_tokens, cache_write_tokens: each Grunt's tokens, null when unknown (#3254)"],
+  [164, "schedules.pressed_by: who pressed for the run now due, a missed slot's Run now or Run anyway (#3255)"],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 

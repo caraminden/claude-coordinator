@@ -19,7 +19,9 @@ const q = (question: string) => ({ questions: [{ question, multiSelect: false, o
 
 function setup(schedule: { template?: string | null; over_card?: 0 | 1; trigger_kind?: 'minions'; trigger_count?: number; min_minions?: number } = { over_card: 0 }) {
   const store = new Store(':memory:');
-  const project = store.createProject('Peek Auras', null);
+  const cara = store.createUser({ name: 'Cara', login: 'cara' });
+  const josh = store.createUser({ name: 'Josh', login: 'josh' });
+  const project = store.createProject('Peek Auras', null, cara.id);
   const sends: { id: number; text: string }[] = [];
   const mail: { id: number; text: string }[] = [];
   const told: number[] = [];
@@ -60,7 +62,7 @@ function setup(schedule: { template?: string | null; over_card?: 0 | 1; trigger_
   };
   const now = () => store.schedules.get(s.id)!;
   const open = (id: number) => store.openCardsOf(id).length;
-  return { store, project, app, runs, sends, mail, told, s, slot, now, open };
+  return { store, project, cara, josh, app, runs, sends, mail, told, s, slot, now, open };
 }
 
 test('a due slot waits while the last run has an open card, and runs once it is answered', async () => {
@@ -103,7 +105,7 @@ test("a standard audit waits by default, a person's own schedule doesn't, and on
   const first = (await own.slot())!;
   postCard(own.app, first, q('Which?'));
   assert.ok(await own.slot(), 'the switch is on: it runs over the open card');
-  own.store.schedules.runAnyway(own.s.id);
+  own.store.schedules.runAnyway(own.s.id, own.josh.id);
   assert.equal(overCard(own.now()), 1, 'Run anyway leaves its switch on');
   const audit = own.store.schedules.update(own.s.id, { template: 'code-health' });
   assert.equal(overCard(audit), 0);
@@ -111,17 +113,17 @@ test("a standard audit waits by default, a person's own schedule doesn't, and on
 });
 
 test('Run anyway works on a standard audit nobody has switched', async () => {
-  const { store, app, s, slot, now } = setup({ template: 'code-health' });
+  const { store, josh, app, s, slot, now } = setup({ template: 'code-health' });
   postCard(app, (await slot())!, q('Which?'));
   assert.equal(await slot(), null);
   assert.equal(now().over_card, null, 'the row every standard audit starts with');
-  store.schedules.runAnyway(s.id);
+  store.schedules.runAnyway(s.id, josh.id);
   assert.ok(await slot());
   assert.equal(overCard(now()), 0, 'one run, and it waits again');
 });
 
 test('an activity trigger waits the same way, with no history row', async () => {
-  const { store, project, app, runs, sends, slot, now } = setup({ over_card: 0, trigger_kind: 'minions', trigger_count: 1, min_minions: 5 });
+  const { store, josh, project, app, runs, sends, slot, now } = setup({ over_card: 0, trigger_kind: 'minions', trigger_count: 1, min_minions: 5 });
   const work = () => store.createTicket({ project_id: project.id, title: 'work', permission_mode: 'bypassPermissions', created_by: 'Cara' });
   for (let i = 0; i < 5; i++) work();
   const first = (await slot())!;
@@ -133,7 +135,7 @@ test('an activity trigger waits the same way, with no history row', async () => 
   assert.equal(sends.length, 1, 'nothing started');
   assert.ok(waiting(store, now()));
   assert.equal(store.schedules.runs(now().id).length, rows);
-  store.schedules.runAnyway(now().id);
+  store.schedules.runAnyway(now().id, josh.id);
   await runs.runDue(Date.now() + 1000);
   assert.equal(sends.length, 2, 'Run anyway starts it, though the calendar would want 5 minions');
 });
@@ -147,7 +149,7 @@ test('a paused scheme holds the slot first: nothing says it waits for an answer'
 });
 
 test('Run anyway over two old cards: its brief names both, and its own card closes both', async () => {
-  const { store, app, sends, mail, s, slot, now, open } = setup({ over_card: 1 });
+  const { store, josh, app, sends, mail, s, slot, now, open } = setup({ over_card: 1 });
   const one = (await slot())!;
   const two = (await slot())!; // the first had no card yet, so this one took nothing in
   postCard(app, one, q('Fix the slow query in the list?'));
@@ -157,7 +159,7 @@ test('Run anyway over two old cards: its brief names both, and its own card clos
   store.schedules.update(s.id, { over_card: 0 });
   assert.equal(await slot(), null);
   assert.match(waiting(store, now())!.text, new RegExp(`#${one.number} and #${two.number};`));
-  store.schedules.runAnyway(s.id);
+  store.schedules.runAnyway(s.id, josh.id);
   assert.equal(waiting(store, now())!.starting, true);
   const three = (await slot())!;
   assert.equal(now().over_card, 0, 'it counts for one slot');
@@ -194,14 +196,15 @@ test('a plan card is replaced too, and one a person is answering right now is le
   assert.deepEqual([data.status, data.into], ['superseded', two.number]);
 });
 
-test('Run anyway while that minion is mid-turn waits for the turn to end, then starts', async () => {
-  const { store, app, runs, sends, s, slot, now } = setup();
+test("Run anyway waits for that minion's turn to end, then starts on the presser's login; the next slot is the maker's again", async () => {
+  const { store, cara, josh, app, runs, sends, s, slot, now } = setup();
   const one = (await slot())!;
+  assert.equal(one.person_id, cara.id);
   postCard(app, one, q('Which?'));
   await slot();
   store.updateTicket(one.id, { status: 'running' });
   const at = now().next_run_at! - 1000;
-  store.schedules.runAnyway(s.id, at);
+  store.schedules.runAnyway(s.id, josh.id, at);
   await runs.runDue(at + 1000);
   assert.equal(sends.length, 1);
   assert.equal(now().last_error, null);
@@ -209,14 +212,24 @@ test('Run anyway while that minion is mid-turn waits for the turn to end, then s
   store.updateTicket(one.id, { status: 'idle' });
   await runs.runDue(at + 2000);
   assert.equal(sends.length, 2);
+  const two = store.getTicket(sends[1].id)!;
+  assert.equal(two.person_id, josh.id, 'who pressed pays, not who made the schedule');
+  assert.match(sends[1].text, /Josh started this run by hand/);
+  assert.equal(store.schedules.runs(s.id)[0].started_by, 'Josh');
+  assert.ok(now().next_run_at! > at + 2000, 'the slot is used up');
+
+  store.updateTicket(two.id, { status: 'closed' });
+  store.updateTicket(one.id, { status: 'closed' });
+  assert.equal((await slot())!.person_id, cara.id);
+  assert.equal(store.schedules.runs(s.id)[0].started_by, null);
 });
 
 test('a new run that dies before its card leaves the old one open', async () => {
-  const { store, app, s, slot, now, open } = setup();
+  const { store, josh, app, s, slot, now, open } = setup();
   const one = (await slot())!;
   postCard(app, one, q('Which?'));
   await slot();
-  store.schedules.runAnyway(s.id);
+  store.schedules.runAnyway(s.id, josh.id);
   const two = (await slot())!;
   store.updateTicket(two.id, { status: 'error' });
   assert.equal(open(one.id), 1);

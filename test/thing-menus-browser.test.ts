@@ -305,6 +305,16 @@ test('a read minion is marked unread: kept over a reload, on your other tabs, an
   await shows(list, false, 'read once opened');
   await until('the read to be saved', async () => (await saved()) > 0);
   await shows(page, false, 'read on the other tab too');
+
+  // Opened and left at once, on a device whose clock is behind the one that marked it: opening it reads it all the same.
+  await list.eval(`location.hash = '#/p/${scheme}'`);
+  await rightClick(list, row);
+  await pick(list, 'Mark unread');
+  await until('the third mark to be saved', async () => (await saved()) < 0);
+  await list.eval(`{ const now = Date.now; Date.now = () => now() - 300_000; } document.querySelector(${JSON.stringify(row)}).click()`);
+  await shows(list, false, 'read once opened again');
+  await list.eval(`location.hash = '#/p/${scheme}/t/${minion.number}'`);
+  await until('that read to be saved', async () => (await saved()) > 0);
   store.db.close();
 });
 

@@ -54,7 +54,7 @@ function setup(held?: ScheduledRunDeps['held']) {
     gate = new Promise((ok) => (open = ok));
     return () => open();
   };
-  return { store, project, josh, assigned, runs, sends, schedule, hold };
+  return { store, d, project, josh, assigned, runs, sends, schedule, hold };
 }
 
 test("Run now starts a run on the presser's login, says who in the history, and leaves the next time", async () => {
@@ -239,23 +239,48 @@ test('a press survives an edit, and a Run now still starting when it came', asyn
   );
 });
 
-test("a Run anyway kept through a pause or a new time, then used up by someone's Run now, leaves the next slot the maker's", async () => {
+test("a Run anyway whose slot a pause or a new time moved leaves the later slot the maker's, a Run now in between or not", async () => {
   const moved: Record<string, (w: ReturnType<typeof setup>, id: number) => unknown> = {
     'the scheme was paused and resumed': (w) => w.store.schedules.passPause(w.project.id, 60_000, NOW + 1000),
     'it got a new time': (w, id) => w.store.schedules.update(id, { cron: '0 5 * * *' }, NOW + 1000),
   };
   for (const [how, move] of Object.entries(moved)) {
-    const w = setup();
-    const cara = w.store.findUser('name', 'Cara')!;
-    const s = w.schedule({ over_card: 0 });
-    w.store.schedules.runAnyway(s.id, w.josh.id, NOW);
-    await move(w, s.id);
-    assert.equal(w.store.schedules.get(s.id)!.pressed_by, w.josh.id, `${how}: the press still counts`);
-    await w.runs.runNow(s.id, cara, NOW + 2000);
-    w.store.updateTicket(w.sends[0].id, { status: 'idle' });
-    await w.runs.runDue(w.store.schedules.get(s.id)!.next_run_at!);
-    assert.deepEqual([w.store.getTicket(w.sends[1].id)!.person_id, w.store.schedules.runs(s.id)[0].started_by], [cara.id, null], how);
+    for (const between of [false, true]) {
+      const w = setup();
+      const cara = w.store.findUser('name', 'Cara')!;
+      const s = w.schedule({ over_card: 0 });
+      w.store.schedules.runAnyway(s.id, w.josh.id, NOW);
+      await move(w, s.id);
+      if (between) {
+        await w.runs.runNow(s.id, cara, NOW + 2000);
+        w.store.updateTicket(w.sends[0].id, { status: 'idle' });
+      }
+      await w.runs.runDue(w.store.schedules.get(s.id)!.next_run_at!);
+      assert.deepEqual([w.store.getTicket(w.sends.at(-1)!.id)!.person_id, w.store.schedules.runs(s.id)[0].started_by], [cara.id, null], `${how}, ${between}`);
+    }
   }
+});
+
+test("a one-off's press outlives the scheme's pause: its only slot still comes", async () => {
+  const w = setup();
+  const s = w.schedule({ once: 1 });
+  w.store.schedules.runSoon(s.id, w.josh.id, NOW);
+  w.store.schedules.passPause(w.project.id, 60_000, NOW + 1000);
+  await w.runs.runDue(NOW + 1000);
+  assert.equal(w.store.getTicket(w.sends[0].id)!.person_id, w.josh.id);
+});
+
+test("a missed slot's Run now waits while the last run's minion works, across a restart, and is still the presser's", async () => {
+  const w = setup();
+  const s = w.schedule();
+  await w.runs.runNow(s.id, w.store.findUser('name', 'Cara')!, NOW);
+  w.store.schedules.runSoon(s.id, w.josh.id, NOW + 1000);
+  await w.runs.runDue(NOW + 2000);
+  const held = w.store.schedules.get(s.id)!;
+  assert.deepEqual([w.sends.length, held.last_error, held.pressed_by], [1, null, w.josh.id]);
+  w.store.updateTicket(w.sends[0].id, { status: 'idle' });
+  await new ScheduledRuns(w.d).runDue(NOW + 3000);
+  assert.equal(w.store.getTicket(w.sends[1].id)!.person_id, w.josh.id);
 });
 
 test('over HTTP: the run is in the history with who started it, and a second press is told why not', async () => {

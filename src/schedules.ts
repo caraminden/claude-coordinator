@@ -607,8 +607,8 @@ export class Schedules {
     // A paused schedule's new cron is checked too, or the typo only shows at resume.
     if (patch.cron !== undefined) this.next(s.cron, now);
     const next = s.paused ? null : patch.cron !== undefined || (old.paused && !s.paused) ? this.next(s.cron, now) : old.next_run_at;
-    // A press is for the slot now due, so one moved to another time isn't the presser's; a Run anyway still counts for its next slot (over_card 2).
-    const pressedBy = (next !== null && next <= now) || s.over_card === 2 ? old.pressed_by : null;
+    // A press is for the slot now due: moved to another time, it is the maker's again.
+    const pressedBy = next !== null && next <= now ? old.pressed_by : null;
     this.db
       .prepare(
         'UPDATE schedules SET name = ?, cron = ?, brief = ?, type = ?, model = ?, effort = ?, min_minions = ?, gate_scope = ?, once = ?, template = ?, notes = ?, category = ?, trigger_kind = ?, trigger_count = ?, trigger_gap_hours = ?, machines = ?, media = ?, over_card = ?, paused = ?, next_run_at = ?, pressed_by = ?, created_by = ? WHERE id = ?',
@@ -769,9 +769,7 @@ export class Schedules {
         // Never earlier than it was: a triggered run's error keeps the slot that run took.
         this.db.prepare('UPDATE schedules SET last_error = ?, next_run_at = ? WHERE id = ?').run(outcome.error, next == null ? null : Math.max(next, s.next_run_at ?? 0), id);
       }
-      // A Run now leaves a press for a slot due before the calendar's next one, which still starts its own run; any other press is used up.
-      const stillDue = 'ticketId' in outcome && outcome.byHand && s.next_run_at !== null && next !== null && s.next_run_at < next;
-      if (!stillDue) this.db.prepare('UPDATE schedules SET pressed_by = NULL WHERE id = ?').run(id);
+      if (!('ticketId' in outcome && outcome.byHand)) this.db.prepare('UPDATE schedules SET pressed_by = NULL WHERE id = ?').run(id);
       if (s.over_card === 2) this.db.prepare('UPDATE schedules SET over_card = 0 WHERE id = ?').run(id); // a Run anyway counts for this slot alone
       this.db.exec('COMMIT');
     } catch (err) {
@@ -793,8 +791,8 @@ export class Schedules {
         try {
           next = s.once ? now + gap * ones++ : nextRun(s.cron, now);
         } catch {}
-        // The slot a press was for has passed, unless it still counts: a one-off's only slot, or a Run anyway.
-        this.db.prepare('UPDATE schedules SET next_run_at = ?, pressed_by = CASE WHEN once = 1 OR over_card = 2 THEN pressed_by END WHERE id = ?').run(next, s.id);
+        // The slot a press was for has passed, but a one-off's only slot still comes.
+        this.db.prepare('UPDATE schedules SET next_run_at = ?, pressed_by = CASE WHEN once = 1 THEN pressed_by END WHERE id = ?').run(next, s.id);
         return { id: s.id, name: s.name, due: s.next_run_at!, next, once: !!s.once };
       });
   }
@@ -1055,9 +1053,9 @@ export class ScheduledRuns {
     if (cut) return void (await this.begin(s, project, cut, last, { minions: store.schedules.minionsSince(s, by), ships: await store.schedules.shipsSince(s) }, now, { presser }));
     // Two runs at once would step on each other (and double the cost), so a slot is skipped while the last run works (see working). Not state 'limited': a run that gave up keeps it for good.
     // A trigger just waits for the next hourly check, quietly: no slot of the calendar's was missed.
-    // A Run anyway (#2842) stays due until that minion is free: its button sits in the chat people are likely talking in.
+    // A slot someone pressed for stays due until that minion is free (#2842, #3255): Run anyway sits in the chat people are likely talking in.
     const pressed = s.held_at !== null && s.over_card === 2;
-    if (last && this.working(last.id)) return triggered || pressed ? undefined : store.schedules.ran(s.id, { error: `#${last.number}, the run before, was still working, so this slot was skipped` }, now);
+    if (last && this.working(last.id)) return triggered || pressed || presser ? undefined : store.schedules.ran(s.id, { error: `#${last.number}, the run before, was still working, so this slot was skipped` }, now);
     // The activity gate (#745): a quiet stretch costs nothing, no minion and no note, and the window keeps growing. It
     // gates calendar slots; a trigger's own count was just met, or was when Run anyway was pressed over its held run (#2842).
     const minions = store.schedules.minionsSince(s, by);

@@ -50,7 +50,7 @@ Prefer a narrow matcher and the end of a turn over every call.
 
 | Check | Where | What it does |
 | --- | --- | --- |
-| Brief lint | `src/brief-lint.ts`, on create_ticket | Warns when a brief has no person's quoted words, no "Done when", no "Already shipped on this" or no "Leave alone", or a feature or design brief with no sign past decisions were searched, or a feature, design, art or research brief with no `Existing software:` line |
+| Brief lint | `src/brief-lint.ts`, on create_ticket | Warns when a brief has no person's quoted words, no "Done when", no "Already shipped on this" or no "Leave alone", or says its writer ruled something out, or a feature or design brief with no sign past decisions were searched, or a feature, design, art or research brief with no `Existing software:` line |
 | Proof check | `src/brief-lint.ts` (`proofWarnings`), on create_ticket | Warns, on a proof brief, when it names an open minion it doesn't start after, a machine lacks what its Done when needs, or another open minion names the same machine |
 | Handoff check | `src/brief-lint.ts` (`handoffSetWarning`), on posting a card with two or more handoffs | Warns when a Done when names a button, route, tool or flag with no `rg -n` line or "new: built here" mark |
 | Shared files | `src/card-questions.ts` (`sharedFiles`), on posting a card with two or more handoffs | Adds what `handoff-overlap` prints: each repo file (rules files aside) two of them name with no order between them; a lone pick-one question is skipped |

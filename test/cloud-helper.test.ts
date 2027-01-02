@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, test } from 'node:test';
 import { AT_HOME, cloud, collect, due, type Facts, HAND_MINUTES, helper, io, ON_ITS_OWN, type Job, MAX_MINUTES, parse, pickPlace, ranNothing, bashScript, SLOWER, sessionText, slower, stop } from '../src/cloud-helper.ts';
-import { testCount } from '../src/cloud-run-vm.mjs';
+import { rootNote, testCount } from '../src/cloud-run-vm.mjs';
 import type { StepAsk } from '../src/cloud-pick.ts';
 import { stepPick } from '../src/sched-outside.ts';
 import { until } from './wait.ts';
@@ -158,11 +158,11 @@ test('a command runs on the minion commit in the cloud: progress lines, its outp
   const go = join(root, 'go-progress');
   const j = job(`cat marker.txt; while [ ! -e ${go} ]; do sleep 0.1; done; echo made > out.txt; echo all done`, { files: ['out.txt', 'nope.txt'] });
   const ran = cloud(j);
-  await until('a progress line', () => said.some((l) => /^citadel-cloud: \d+ min: the minion commit/.test(l)));
+  await until('a progress line', () => said.some((l) => /^citadel-cloud: \d+ min into the step: the minion commit/.test(l)));
   writeFileSync(go, '');
   assert.equal(await ran, 0);
-  assert.ok(!said.some((l) => /min:\s*$/.test(l)), `a beat before any output reads "N min", not "N min:": ${said.join('\n')}`);
-  const reply = said.find((l) => l.includes('after 0 min in the cloud')) ?? '';
+  assert.ok(!said.some((l) => /step:\s*$/.test(l)), `a beat before any output has no bare colon: ${said.join('\n')}`);
+  const reply = said.find((l) => l.includes('the step itself took under a minute')) ?? '';
   assert.match(reply, /exit 0/);
   assert.match(reply, /the minion commit[\s\S]*all done/, 'ran on the unpushed commit');
   assert.match(reply, /Not found, or over 5 MB: `nope\.txt`/);
@@ -174,7 +174,7 @@ test('a command runs on the minion commit in the cloud: progress lines, its outp
 
 test('a command that fails in the cloud exits with its own code, as at home, and says so in the reply', async () => {
   assert.equal(await cloud(job('echo broke; exit 3')), 3);
-  assert.match(said.join('\n'), /exit 3 after/);
+  assert.match(said.join('\n'), /exit 3; the step itself took/);
   assert.equal(cloudBranches(), '');
 });
 
@@ -219,7 +219,7 @@ test('a session that never runs the job (no progress) is caught at the quiet lim
 
 test('Stop ends the helper and the cloud job: the deleted source branch makes the runner kill it and push nothing', async () => {
   const done = cloud(job('echo started; sleep 60'));
-  await until('a progress line', () => said.some((l) => /^citadel-cloud: \d+ min: /.test(l)));
+  await until('a progress line', () => said.some((l) => /^citadel-cloud: \d+ min into the step: /.test(l)));
   stop();
   assert.equal(await done, 143);
   const vm = readFileSync(join(root, 'vm-dir'), 'utf8');
@@ -260,6 +260,11 @@ function release(v: string) {
   writeFileSync(join(dist, v, name, 'bin/node'), `#!/bin/sh\necho ${v}\n`, { mode: 0o755 });
   execFileSync('tar', ['-cJf', join(dist, v, `${name}.tar.xz`), '-C', join(dist, v), name]);
 }
+
+test('a step that failed as root says so, with the prefix that brings permission checks back; a pass, a time limit and a normal user say nothing', () => {
+  assert.match(rootNote(1, 0), /It ran as root.*setpriv --bounding-set -dac_override,-dac_read_search/);
+  assert.deepEqual([rootNote(0, 0), rootNote(124, 0), rootNote(1, 1000)], ['', '', '']);
+});
 
 test("a step runs on home's Node when the cloud machine has another major, and says which (Peek asks for 26, a session has 22)", async (t) => {
   process.env.CITADEL_RUN_NODE_DIST = `file://${dist}`;
@@ -863,7 +868,7 @@ test('a step whose test summaries count 0 tests fails at home and in the cloud, 
 // Peek #1255, #1288: the runner's clone had no `main`, so `git merge-base HEAD main` and `git diff main...` failed there.
 test("in the cloud the minion commit's history and main are both there: merge-base HEAD main works", async () => {
   assert.equal(await cloud(job('git merge-base HEAD main && git rev-parse main && git diff --stat main... && echo based')), 0, said.join('\n'));
-  const reply = said.find((l) => l.includes('in the cloud.')) ?? '';
+  const reply = said.find((l) => l.includes('the step itself took')) ?? '';
   assert.match(reply, new RegExp(`${git(origin, 'rev-parse', 'main')}[\\s\\S]*based`));
   const vm = readFileSync(join(root, 'vm-dir'), 'utf8');
   await until('the VM saw DONE and ended', () => existsSync(join(vm, 'said')) && /DONE/.test(readFileSync(join(vm, 'said'), 'utf8')));

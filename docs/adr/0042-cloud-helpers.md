@@ -92,5 +92,14 @@ citadel-job; and the skills that run long steps never named it.
   worktree's (every minion's folder) whole repository. Both are where the minion's own turn already runs, so a start
   answers Yes; the answer is kept in the person's Claude config. A wider Yes (the home folder, every worktree) or any
   question it doesn't know gets no key: the start ends with its words, and the step runs at home.
+- **A step runs on home's Node** (#3257). A session's machine came with Node 22 and Peek Auras' tests need 26. Where git
+  tracks a `package.json`, the runner puts the version the step would have had at home first in its PATH (about 3 s from
+  nodejs.org) and the output's first line names it. Home's version, not the repo's `engines`: that line can sit in any
+  subfolder and is a range to interpret, and a step should mean the same in both places. If it can't be fetched the step
+  runs on the machine's Node with a warning: TripPresenter's `engines` asks for a newer Node than 22, and only a permission test (next bullet) failed there.
+- **A step runs as root** (#3257), so a test that a read-only folder refuses a write fails there (TripPresenter). A normal
+  user has no cargo or bun (they live under `/root`) and no `apt`; root without the two capabilities that skip file
+  permissions keeps both toolchains but `apt-get` fails. Installs matter to more steps than permission tests, so it stays root,
+  and a step that fails as root says so with the `setpriv` prefix that brings the checks back.
 - **Before this, no row.** Runs before 2026-12-04 are booked only when they ran in a cloud session (cloud-history); the
   rest are only in their chats' live lines (`events` notes with `helper: true`). They stay as they are.

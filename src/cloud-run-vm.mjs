@@ -93,6 +93,15 @@ function homeNode(job) {
   return join(at, 'bin');
 }
 
+/**
+ * A cloud session's steps run as root, which writes a read-only folder and reads any file, so a test of refused access fails
+ * there and passes at home (TripPresenter #176). Said when a step fails; why it stays root: ADR 0042. @param {number} code @param {number} [uid]
+ */
+export function rootNote(code, uid = process.getuid?.()) {
+  if (uid !== 0 || code === 0 || code === 124) return '';
+  return 'It ran as root, which no file permission stops: a test that expects a read-only folder or file to refuse it fails here. To check those, put `setpriv --bounding-set -dac_override,-dac_read_search --inh-caps -dac_override,-dac_read_search` before the command (apt-get fails under it).';
+}
+
 /** The result the helper reads: a reply with the exit code and the output's end, the whole output, and the files asked for. @param {VmJob} job @param {number} code @param {number} minutes @param {string} [node] which Node it ran on */
 export function resultFiles(job, code, minutes, node = '') {
   /** @type {Record<string, string>} */
@@ -113,7 +122,7 @@ export function resultFiles(job, code, minutes, node = '') {
     listed.push(out);
   }
   const why = code === 124 ? `stopped at its ${job.minutes}-minute limit` : `exit ${code}`;
-  const reply = [`\`${job.cmd}\`: ${why} after ${minutes} min in the cloud.`, node, left.length ? `Not found, or over 5 MB: ${left.map((f) => `\`${f}\``).join(', ')}.` : '', `The output's end:\n\n\`\`\`\n${tail(40)}\n\`\`\``].filter(Boolean).join('\n\n');
+  const reply = [`\`${job.cmd}\`: ${why}; the step itself took ${minutes ? `${minutes} min` : 'under a minute'}.`, node, rootNote(code), left.length ? `Not found, or over 5 MB: ${left.map((f) => `\`${f}\``).join(', ')}.` : '', `The output's end:\n\n\`\`\`\n${tail(40)}\n\`\`\``].filter(Boolean).join('\n\n');
   files['.citadel/result.json'] = blob(JSON.stringify({ job: job.branch, code, reply, card: null, files: listed }));
   return files;
 }
@@ -159,7 +168,7 @@ async function child(job) {
     if (gone()) return stop();
     try {
       const last = tail(3).split('\n').at(-1)?.slice(0, 300) ?? '';
-      push(commitOf({}, `${SKIP} ${minutes()} min${last ? `: ${last}` : ''}`), job.beat);
+      push(commitOf({}, `${SKIP} ${minutes()} min into the step${last ? `: ${last}` : ''}`), job.beat);
     } catch (err) {
       writeFileSync(join(DIR, 'beat-error'), String(err));
       return;

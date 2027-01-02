@@ -71,7 +71,7 @@ function push(text, reply) {
   mkdirSync(join(d, '.citadel/out'), { recursive: true });
   writeFileSync(join(d, '.citadel/out/report.md'), '# Report ' + reply);
   // beat: a helper's runner, which pushes a progress commit to <branch>-beat before its result, and the command's exit code in it.
-  if (mode === 'beat') { g('commit', '-q', '--allow-empty', '-m', '[skip ci] 3 min: tests 40/120'); g('push', '-q', 'origin', 'HEAD:refs/heads/' + branch + '-beat'); }
+  if (mode === 'beat') { g('commit', '-q', '--allow-empty', '-m', '[skip ci] 3 min into the step: tests 40/120'); g('push', '-q', 'origin', 'HEAD:refs/heads/' + branch + '-beat'); }
   writeFileSync(join(d, '.citadel/result.json'), JSON.stringify({ job: branch, reply, ...(mode === 'beat' ? { code: 3 } : {}), card: reply === 'first' ? { questions: [{ question: 'Which?', options: [{ label: 'A', recommended: true }, { label: 'B' }] }] } : null, files: ['.citadel/out/report.md', '../../etc/passwd'] }));
   // stray: as session_01CCievTuZm4rpBfvJoJd4WY did on 2026-11-26, the result goes only to the session's own working branch.
   g('add', '-A'); g('commit', '-q', '-m', reply); g('push', '-q', 'origin', 'HEAD:refs/heads/' + (mode === 'stray' ? 'claude/work-' + branch.split('/')[1] : branch));

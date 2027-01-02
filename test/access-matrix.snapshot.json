@@ -934,10 +934,10 @@
   "person": "403 Only a turn can run host checks",
   "member": "403 Only a turn can run host checks",
   "outsider": "403 Only a turn can run host checks",
-  "tmA": "400 what must be db, journal, status, units or judge_replay",
-  "tmB": "400 what must be db, journal, status, units or judge_replay",
-  "m1": "400 what must be db, journal, status, units or judge_replay",
-  "m2": "400 what must be db, journal, status, units or judge_replay"
+  "tmA": "400 what must be db, journal, status, units, judge_replay or shot",
+  "tmB": "400 what must be db, journal, status, units, judge_replay or shot",
+  "m1": "400 what must be db, journal, status, units, judge_replay or shot",
+  "m2": "400 what must be db, journal, status, units, judge_replay or shot"
  },
  "GET /api/host-load": {
   "anon": "401 Not logged in",

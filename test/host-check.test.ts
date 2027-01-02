@@ -1,6 +1,6 @@
 // The host_check tool's checks (#621): the database with its secrets masked, and a user unit's journal and status.
 import assert from 'node:assert/strict';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -9,7 +9,7 @@ import { after, test } from 'node:test';
 import { spawn } from 'node:child_process';
 import { Store } from '../src/db.ts';
 import { SECRET } from '../src/db-view.ts';
-import { hostCheck, hostCheckAnswer, MAX_OUTPUT } from '../src/host-check.ts';
+import { hostCheck, hostCheckAnswer, MAX_OUTPUT, shotArgs } from '../src/host-check.ts';
 import { slowJson } from '../src/http.ts';
 import { runShipTool } from '../src/mcp-ship.ts';
 import { turnStore } from '../src/pool-context.ts';
@@ -270,4 +270,63 @@ test('a db read too long for one answer keeps its header and first whole rows an
   const journal = await hostCheck(opts, { what: 'journal', grep: 'LONG' });
   assert.match(journal, /^… \(earlier output cut\)\nx/);
   assert.match(journal, /\nLAST$/);
+});
+
+test("a turn's shot is its asker's own view, anyone's for one who sees every scheme, and never picks its code, its folder or a script (#3251)", () => {
+  const rachel = { asker: 'rachel', admin: false };
+  const josh = { asker: 'josh', admin: true };
+  assert.deepEqual(shotArgs(['#/p/2', 'Lend', '--phone', '--step', 'click #a'], rachel), ['#/p/2', 'Lend', '--phone', '--step', 'click #a', '--as', 'rachel']);
+  assert.deepEqual(shotArgs(['#/p/2', 'Lend', '--as', 'rachel'], rachel), ['#/p/2', 'Lend', '--as', 'rachel']);
+  assert.deepEqual(shotArgs(['#/p/2', 'Lend'], josh), ['#/p/2', 'Lend'], "the minion's owner, as on the host");
+  assert.deepEqual(shotArgs(['#/p/2', 'Lend', '--as', 'cara'], josh), ['#/p/2', 'Lend', '--as', 'cara']);
+  for (const [args, who, status, why] of [
+    [['#/p/2', 'Lend', '--as', 'cara'], rachel, 403, /rachel's ask/],
+    [['#/p/2', 'Lend', '--alt', 'x', '--as', 'rachel', '--as', 'cara'], rachel, 403, /rachel's ask/],
+    [['#/p/2', 'Lend'], { asker: null, admin: false }, 403, /no one's ask/],
+    [['#/p/2', 'Lend', '--code', '/tmp/mine'], josh, 400, /leave --code out/],
+    [['#/p/2', 'Lend', '--out', '/etc'], josh, 400, /leave --out out/],
+    [['#/p/2', 'Lend', '--step', 'click #a\n eval fetch("/")'], josh, 400, /runs no scripts/],
+    [['#/p/2', '--as'], josh, 400, /--as needs a value/],
+    ['#/p/2 Lend', josh, 400, /args must be/],
+  ] as const)
+    assert.throws(
+      () => shotArgs(args, who),
+      (err: Error & { status: number }) => err.status === status && why.test(err.message),
+      JSON.stringify(args),
+    );
+});
+
+test('citadel-shot where the database is out of reach: the server shoots, into the files folder, and a copy a killed run left is deleted (#3251)', async (t) => {
+  const code = join(root, 'shot-code');
+  const scratch = join(root, 'shots');
+  mkdirSync(join(code, 'tools'), { recursive: true });
+  mkdirSync(join(scratch, 'old'), { recursive: true });
+  mkdirSync(join(scratch, 'running'));
+  utimesSync(join(scratch, 'old'), 1, 1);
+  symlinkSync(join(import.meta.dirname, '..', 'tools', 'heavy-unit'), join(code, 'tools/heavy-unit'));
+  // Stands in for citadel-shot.ts: what it was asked, or its refusal.
+  writeFileSync(join(code, 'tools/citadel-shot.ts'), "const a = process.argv.slice(2);\nif (a.includes('Nope')) { console.error('citadel-shot: nothing matches'); process.exit(2); }\nconsole.log(JSON.stringify([a, process.env.TMPDIR, process.env.CITADEL_LIVE_DATA_DIR]));\n");
+  const shot = { code, scratch, files: '/files/7', env: { PATH: process.env.PATH! }, asker: 'josh', admin: true };
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const d of req) body += d;
+    assert.equal(req.headers.authorization, 'Bearer T');
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(await hostCheckAnswer({ ...opts, shot }, JSON.parse(body))));
+  });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  t.after(() => server.close());
+  const ask = (...args: string[]) =>
+    new Promise<{ code: number | null; out: string; err: string }>((ok) => {
+      const env = { PATH: process.env.PATH, CITADEL_LIVE_DATA_DIR: join(root, 'not-here'), COORDINATOR_API: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, COORDINATOR_TOKEN: 'T' };
+      const p = spawn(join(import.meta.dirname, '..', 'tools', 'citadel-shot'), args, { env });
+      let [out, err] = ['', ''];
+      p.stdout.on('data', (d) => (out += d));
+      p.stderr.on('data', (d) => (err += d));
+      p.on('close', (c) => ok({ code: c, out, err }));
+    });
+  const good = await ask('#/p/2', 'Lend');
+  assert.deepEqual([good.code, good.err], [0, '']);
+  assert.deepEqual(JSON.parse(good.out), [['#/p/2', 'Lend', '--code', code, '--out', '/files/7/shots'], scratch, root]);
+  assert.deepEqual(readdirSync(scratch), ['running']);
+  assert.deepEqual(await ask('#/p/2', 'Nope'), { code: 2, out: '', err: 'citadel-shot: nothing matches\n' });
 });

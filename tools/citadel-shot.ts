@@ -16,6 +16,8 @@
 // preview's is, and served by server.ts in preview mode (no turns, no pushes) on a free loopback port. Its sign-in is a
 // cookie signed with a secret made for this run, kept in memory; both go with the copy, which is deleted at the end.
 // So nothing writes to the live database and no one's session token is used, printed or saved.
+// A turn that can't see the live data has the server run this (src/host-check.ts shot): as the person whose ask it is,
+// unless they see every scheme.
 // An app's page (/apps/<name>/) is refused: its contraption's key opens only on the live server.
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -160,11 +162,11 @@ const FIND = `(targets) => {
   window.__citadelShot = found.map((els) => els[0] || null);
   return found.map((els) => els.length);
 }`;
-const MEASURE = `(() => {
+const MEASURE = (scroll: boolean) => `(() => {
   const els = window.__citadelShot;
   const first = els.find(Boolean);
   const r0 = first.getBoundingClientRect();
-  if (r0.bottom < 0 || r0.top > innerHeight || r0.right < 0 || r0.left > innerWidth) first.scrollIntoView({ block: 'center', inline: 'center' });
+  if (${scroll} && (r0.bottom < 0 || r0.top > innerHeight || r0.right < 0 || r0.left > innerWidth)) first.scrollIntoView({ block: 'center', inline: 'center' });
   return { w: innerWidth, h: innerHeight, rects: els.map((el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; }) };
 })()`;
 
@@ -264,17 +266,24 @@ async function main() {
       const landed = (await page.evaluate('location.hash')) as string;
       if (landed !== o.route && /^#\/(home|p\/\d+)$/.test(landed)) throw new Error(`Citadel has no page at ${o.route}: it opened ${landed} instead. Find the route in the page's own links (an href in its nav)`);
       for (const s of o.steps) await page.do(s);
-      const counts = (await page.evaluate(`(${FIND})(${JSON.stringify(o.targets)})`)) as number[];
-      const missing = o.targets.filter((_, i) => !counts[i]);
-      if (missing.length) {
+      const find = async () => {
+        const counts = (await page.evaluate(`(${FIND})(${JSON.stringify(o.targets)})`)) as number[];
+        const missing = o.targets.filter((_, i) => !counts[i]);
+        if (!missing.length) return counts;
         const file = await page.shot(`missing-${Date.now().toString(36)}`);
         throw new Error(`nothing on ${o.route} matches ${missing.map((t) => JSON.stringify(t)).join(', ')} (as ${copy.who}); the page as it was: ${file}`);
-      }
+      };
+      const counts = await find();
       for (const [i, n] of counts.entries()) if (n > 1) console.log(`note: ${n} things match ${JSON.stringify(o.targets[i])}; marked the first (a selector picks another)`);
-      await page.evaluate(MEASURE);
+      await page.evaluate(MEASURE(true));
       const file = await page.shot(`marked-${Date.now().toString(36)}`);
-      // Measured after the shot settled, so the boxes are where the picture has them.
-      const { w, h, rects } = (await page.evaluate(MEASURE)) as { w: number; h: number; rects: Rect[] };
+      // Found and measured again after the shot settled, without scrolling, so the boxes are where the picture has them: a
+      // page that redrew meanwhile left the first find's elements out of it, which measure as nothing at its corner (#3251).
+      await find().catch((e) => {
+        rmSync(file, { force: true });
+        throw e;
+      });
+      const { w, h, rects } = (await page.evaluate(MEASURE(false))) as { w: number; h: number; rects: Rect[] };
       const size = pngSize(readFileSync(file));
       const off = offScreen(rects, { w, h });
       if (off.length) {

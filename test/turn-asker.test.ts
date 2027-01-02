@@ -192,6 +192,8 @@ test('admin-only routes refuse a Taskmaster turn asked for by someone outside th
     if (who === Rachel) assert.equal((await as('POST', '/api/taskmaster', { scheme: 'Delve', saw: 'hi', checked: 'my own logs and repro', wanted: 'help', by: 'today', need: 'ask' })).status, 404);
     // A judge replay reads the database too (#2074).
     assert.equal((await as('POST', '/api/host-check', { what: 'judge_replay', judge: 'container-relief' })).status, 403, `judge_replay for ${name}`);
+    // A screenshot is of her own view alone (#3251).
+    assert.equal((await as('POST', '/api/host-check', { what: 'shot', args: ['#/p/1', 'Lend', '--as', Cara.login] })).status, 403, `a shot as Cara for ${name}`);
     // Service status isn't anyone's chat: any turn reads it.
     assert.equal((await as('POST', '/api/host-check', { what: 'units', unit: 'citadel-*' })).status, 200, `units for ${name}`);
   }

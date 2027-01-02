@@ -1,8 +1,43 @@
-#!/usr/bin/env bash
-# citadel-shot (#2449): a marked screenshot of a Citadel page, for a step a person is asked to do there; usage in citadel-shot.ts.
-# On a turn's PATH it sits in the pin's bin/ and runs the live checkout's copy, whose code it shoots; in the repo, the one beside it.
-here=$(dirname "$(readlink -f "$0")")
-script=$here/citadel-shot.ts
-[ -f "$script" ] || script=${CITADEL_LIVE_CHECKOUT:-$HOME/claude-coordinator}/tools/citadel-shot.ts
-[ -f "$script" ] || { echo "citadel-shot: no $script: Citadel's checkout is older than the command" >&2; exit 2; }
-exec node "$script" "$@"
+#!/usr/bin/env node
+// citadel-shot (#2449): a marked screenshot of a Citadel page, for a step a person is asked to do there; usage in citadel-shot.ts.
+// Where this turn can read Citadel's database it runs citadel-shot.ts here: in the repo the one beside it, on a turn's PATH
+// (the pin's bin/) the live checkout's, whose code it shoots. Where it can't (a container, a lent machine), the server takes the
+// shot (#3251, src/host-check.ts) and the picture lands in the turn's files folder.
+import { accessSync, constants, existsSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+
+const { COORDINATOR_API: api, COORDINATOR_TOKEN: token, CITADEL_LIVE_CHECKOUT, CITADEL_LIVE_DATA_DIR } = process.env;
+const args = process.argv.slice(2);
+const beside = join(dirname(realpathSync(process.argv[1])), 'citadel-shot.ts');
+const script = existsSync(beside) ? beside : join(CITADEL_LIVE_CHECKOUT || join(homedir(), 'claude-coordinator'), 'tools', 'citadel-shot.ts');
+const db = join(CITADEL_LIVE_DATA_DIR || join(homedir(), '.local/share/claude-coordinator'), 'coordinator.db');
+const fail = (message) => {
+  console.error(`citadel-shot: ${message}`);
+  process.exit(2);
+};
+const readable = (file) => {
+  try {
+    accessSync(file, constants.R_OK);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const help = args[0] === '-h' || args[0] === '--help';
+if (readable(script) && (help || readable(db) || !api || !token)) process.execve(process.execPath, [process.execPath, script, ...args]); // in this process, so a kill still reaches it and its copy goes
+if (!api || !token) fail(`no ${script}, and no Citadel server here: run it from a minion's or Taskmaster's turn`);
+fetch(`${api.replace(/\/$/, '')}/api/host-check`, {
+  method: 'POST',
+  headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+  body: JSON.stringify({ what: 'shot', args }),
+  signal: AbortSignal.timeout(5 * 60_000),
+})
+  .then(async (res) => {
+    const answer = await res.json().catch(() => ({}));
+    if (!res.ok) fail(answer.error ?? `the server said ${res.status}`);
+    if (typeof answer.output !== 'string') fail('the answer was cut off, as by a restart of the server: run it again');
+    (answer.failed ? console.error : console.log)(answer.output);
+    process.exitCode = answer.failed ? 2 : 0;
+  })
+  .catch((err) => fail(`could not reach the server: ${err.message}`));

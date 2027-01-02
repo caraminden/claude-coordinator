@@ -13,7 +13,7 @@ import { addRunnerWaiter } from '../runners-back.ts';
 import { runnerLabel, schemeLabels } from '../ci-runner.ts';
 import type { Ticket } from '../db.ts';
 import { moveEffort } from '../effort-retros.ts';
-import { hostCheckAnswer } from '../host-check.ts';
+import { hostCheckAnswer, type ShotPlace } from '../host-check.ts';
 import { readOff } from '../off-thread-reads.ts';
 import { landArgs } from '../land.ts';
 import { checkHandoff, keepWords, lookLand, startHandoff, startLand } from '../ship-handoff.ts';
@@ -29,7 +29,7 @@ import { MAX_SENT_REFS } from '../mcp-media.ts';
 import { placedNow } from '../machine-turn.ts';
 import type { TurnState } from '../runner.ts';
 import { turnKey } from '../turn-keys.ts';
-import { tripwireConfig } from '../turn-launch.ts';
+import { tripwireConfig, turnEnv } from '../turn-launch.ts';
 import { previewPath } from '../previews.ts';
 import { repoSlug } from '../prlinks.ts';
 import { HttpError, isRecord, json, oneOf, ownWrites, publicOrigin, readJson, slowJson, str, ticketView, type App, type Route, type TicketView, untilSaved } from '../http.ts';
@@ -40,6 +40,16 @@ import { pacificTime, parseWakeTime, relayAfter, type Relay, relayDests } from '
 import { gitOut } from '../git.ts';
 import { thrown } from '../thrown.ts';
 import { bearer, unparkTicket } from './tickets.ts';
+
+/** Where a turn's screenshot of Citadel runs, and as whom it may shoot (#3251). */
+const shotPlace = (app: App, caller: Ticket): ShotPlace => ({
+  code: join(import.meta.dirname, '..', '..'),
+  scratch: join(app.dataDir, 'shots'),
+  files: app.sharedDir(caller),
+  env: { ...turnEnv(process.env), COORDINATOR_TICKET: String(caller.id) },
+  asker: app.store.getUser(app.store.turnAsker(caller.id) ?? 0)?.login ?? null,
+  admin: adminAskRefusal(app.store, caller.id) === null,
+});
 
 /** The setting holding the last deploy report that failed (server.ts shows it in the ship line). */
 export const DEPLOY_FAILURE = 'deploy-failure';
@@ -230,8 +240,10 @@ export const ticketCallRoutes: Route[] = [
       const { systemctl, journalctl } = app.services.opts;
       const own = body?.what === 'judge_replay' && caller!.kind === 'ticket' && caller!.cwd ? caller! : null;
       const worktree = own ? { cwd: own.cwd!, env: app.runner.hostEnv(own, bearer(req)) } : null;
+      // A turn's screenshot of Citadel (#3251): its asker's own view, or anyone's when they see every scheme.
+      const shot = body?.what === 'shot' ? shotPlace(app, caller!) : null;
       // A slow judge's replay outlasts the MCP server's fetch unless the answer beats (#2100).
-      return slowJson(res, hostCheckAnswer({ db: join(app.dataDir, 'coordinator.db'), systemctl, journalctl, worktree }, body));
+      return slowJson(res, hostCheckAnswer({ db: join(app.dataDir, 'coordinator.db'), systemctl, journalctl, worktree, shot }, body));
     },
   },
   {

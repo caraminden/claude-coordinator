@@ -120,10 +120,13 @@ if (args[0] === '-p') {
   }
   // The trust screen as 2.1.358 draws it (words set apart by cursor moves). Shortly after it shows it is drawn again with the
   // cursor back where it started, so a key sent before that is one too early. The older layout, Yes first, has no redraw here.
-  const names = mode === 'trust-no-first' ? ['No,\\x1b[8Gexit', 'Yes,\\x1b[9GI\\x1b[11Gtrust\\x1b[17Gthis\\x1b[22Gfolder'] : ['Yes,\\x1b[9GI\\x1b[11Gtrust\\x1b[17Gthis\\x1b[22Gfolder', 'No,\\x1b[8Gexit'];
+  // A git worktree (every minion's folder) is asked about its repository instead (#3257); home is a wider Yes nobody here gives.
+  const what = mode === 'trust-repository' ? 'repository' : mode === 'trust-home' ? 'repository\\x1b[33Gand\\x1b[37Gmy\\x1b[40Ghome\\x1b[45Gfolder' : 'folder';
+  const names = ['No,\\x1b[8Gexit', 'Yes,\\x1b[9GI\\x1b[11Gtrust\\x1b[17Gthis\\x1b[22G' + what];
+  if (mode === 'trust-yes-first') names.reverse();
   let at = 0;
   let settled = mode === 'trust-yes-first';
-  const draw = () => process.stdout.write('\\x1b[2GTrust\\x1b[8Gthis\\x1b[13Gfolder?\\n' + names.map((n, i) => (i === at ? '\\x1b[2G\\u276f\\x1b[4G' : '\\x1b[4G') + n + '\\n').join('') + 'enter\\x1b[8Gto\\x1b[11Gconfirm\\n');
+  const draw = () => process.stdout.write('\\x1b[2GTrust\\x1b[8Gthis\\x1b[13G' + what + '?\\n' + names.map((n, i) => (i === at ? '\\x1b[2G\\u276f\\x1b[4G' : '\\x1b[4G') + n + '\\n').join('') + 'enter\\x1b[8Gto\\x1b[11Gconfirm\\n');
   const enter = () => {
     if (names[at].startsWith('No')) { process.stdout.write("Claude Code didn't start because this folder isn't trusted.\\n"); process.exit(1); }
     process.stdin.removeAllListeners('data');
@@ -198,12 +201,25 @@ test('a start presses through the first-run screen, reads the result off its bra
   assert.equal(git(work, 'for-each-ref', 'refs/citadel-cloud'), '');
 });
 
-for (const mode of ['trust-no-first', 'trust-yes-first'])
-  test(`a start answers the trust screen Yes, the cursor starting on ${mode === 'trust-no-first' ? 'No' : 'Yes'}`, async () => {
+for (const [mode, how] of [
+  ['trust-no-first', 'the cursor starting on No'],
+  ['trust-yes-first', 'the cursor starting on Yes'],
+  ['trust-repository', "a worktree's, which asks about its repository"],
+])
+  test(`a start answers the trust screen Yes, ${how}`, async () => {
     const branch = `cloud/t7-${mode}`;
     const evs = await drive({ branch, text: `Push your result to ${branch}.`, startMs: 15_000 }, { FAKE_MODE: mode });
     assert.match(texts(evs).at(-1)!, /^first/);
   });
+
+test('a question with No picked that it does not know is never answered, and the start ends at once with its words', async () => {
+  const branch = 'cloud/t7-home';
+  const evs = await drive({ branch, text: `Push your result to ${branch}.`, startMs: 30_000 }, { FAKE_MODE: 'trust-home' });
+  const end = evs.at(-1) as { is_error: boolean; result: string };
+  assert.equal(end.is_error, true);
+  assert.match(end.result, /didn't start: Claude Code asked something nobody here answers: .*Trust this repository and my home folder\?/s);
+  assert.doesNotMatch(JSON.stringify(evs), /isn't trusted|may have started/, 'no key pressed, no watching for a session that never was');
+});
 
 test('a follow-up goes to the same session with -p and reads its next push', async () => {
   const branch = 'cloud/t7-b';
@@ -302,6 +318,12 @@ test('the result from outside is checked before anything is done with it', () =>
   assert.equal(keyFor('  1. Yes, I trust this folder\n\u276f 2. No, exit'), '\x1b[A', 'on No, Yes above');
   assert.equal(keyFor('\u276f No, exit  Yes, I trust this folder  \x1b[2J No, exit \u276f Yes, I trust this folder'), '\r', 'the latest drawing counts');
   assert.equal(keyFor('Yes, I trust this folder  enter to confirm'), null, 'no cursor read: never a blind Enter');
+  assert.equal(keyFor('Trust this repository?\n\u276f No, exit\n  Yes, I trust this repository\nenter to confirm'), '\x1b[B', "a worktree's screen");
+  assert.equal(keyFor('  No, exit\n\u276f Yes, I trust this repository\nenter to confirm'), '\r');
+  assert.equal(keyFor('\u276f Yes, I trust this folder and its repository\n  No, exit'), '\r');
+  assert.equal(keyFor('\u276f No, exit\n  Yes, I trust this repository and my home folder\nenter to confirm'), null, "a wider Yes is a person's");
+  assert.equal(keyFor('  No, exit\n\u276f Yes, I trust this repository and my home folder\nenter to confirm'), null);
+  assert.equal(keyFor('\u276f No, not now\n  Yes, trust every listed worktree\nenter to confirm'), null, 'never Enter on a No');
   assert.equal(keyFor('Press  Enter to continue'), '\r');
   assert.equal(keyFor('working'), null);
 });

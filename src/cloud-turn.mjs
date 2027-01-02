@@ -64,22 +64,35 @@ export function sessionIn(screen) {
   return { session: m[1], url: m[0].startsWith('http') ? m[0] : null };
 }
 
+/** The Yes a start may give: this folder, or the repository a git worktree belongs to. A wider one (home, every worktree) is a person's. */
+const TRUST = 'Yes,Itrustthis(?:folder(?:anditsrepository)?|repository)(?!and)';
+/** The option a screen's cursor is on, as last drawn: a Yes this knows, another Yes, or a No. @param {string} flat a screen with no spaces */
+const cursorOn = (flat) => [...flat.matchAll(new RegExp(`\\u276f(?:\\d\\.)?(${TRUST}|Yes,proceed|Yes,|No,)`, 'gi'))].at(-1)?.[1];
+/** @param {string} screen */
+const flatten = (screen) => plain(screen).slice(-3000).replace(/\s+/g, '');
+
 /**
  * What to press on a first-run screen. The trust prompt is answered by where its cursor is, read off the latest drawing: an
  * arrow alone towards Yes, and Enter only once the cursor shows on Yes (#3050: the layouts differ, and a key order picked
- * No). The other screens take Enter. @param {string} screen
+ * No). A git worktree is asked about its repository instead of its folder (#3257: unknown, that screen got Enter on No).
+ * The other screens take Enter, except with the cursor on a No or an unknown Yes. @param {string} screen
  */
 export function keyFor(screen) {
-  const flat = plain(screen).slice(-3000).replace(/\s+/g, '');
-  const cursor = [...flat.matchAll(/\u276f(?:\d\.)?(Yes,Itrust|No,exit)/gi)].at(-1)?.[1];
-  if (/Itrustthisfolder/i.test(flat)) {
-    if (!cursor) return null;
-    if (cursor.startsWith('Yes')) return '\r';
-    return flat.lastIndexOf('Itrustthisfolder') > flat.lastIndexOf('No,exit') ? '\x1b[B' : '\x1b[A';
+  const flat = flatten(screen);
+  const on = cursorOn(flat);
+  const yes = [...flat.matchAll(new RegExp(TRUST, 'gi'))].at(-1);
+  if (yes) {
+    if (!on || /^Yes,$/i.test(on)) return null;
+    if (/^Yes,I/i.test(on)) return '\r';
+    return yes.index > flat.lastIndexOf('No,') ? '\x1b[B' : '\x1b[A';
   }
+  if (on && !/^Yes,proceed/i.test(on)) return null;
   if (/Choosethetextstyle|Syntaxtheme|Pressenter|Entertoconfirm|Yes,proceed|Securitynotes|Entertocontinue/i.test(flat)) return '\r';
   return null;
 }
+
+/** Whether a whole question stands on the screen that keyFor leaves alone: nobody is there to answer it. @param {string} screen */
+const unanswered = (screen) => !!cursorOn(flatten(screen)) && /Entertoconfirm/i.test(flatten(screen)) && !keyFor(screen);
 
 /**
  * A result as the session wrote it, checked: it comes from outside, so anything not of its shape is refused.
@@ -467,8 +480,18 @@ export async function cloudTurn(job) {
   before.delete(job.branch);
   const sized = [...(job.model ? ['--model', job.model] : []), ...(job.effort ? ['--effort', job.effort] : [])];
   if (!session) {
-    const { found, screen, exited } = await underPty(job, '--cloud', job.text, job.cwd, job.startMs, (s) => sessionIn(s) ?? (asksUpload(s) ? { upload: true } : null), { CLOUD_MODEL: job.model ?? '', CLOUD_EFFORT: job.effort ?? '', CLOUD_DENY: 'AskUserQuestion' });
+    // A question is unknown once it has stood for 3 s, so one still being drawn isn't taken for one.
+    let askedAt = 0;
+    /** @param {string} scr */
+    const done = (scr) => {
+      const known = sessionIn(scr) ?? (asksUpload(scr) ? { upload: true } : null);
+      if (known || !unanswered(scr)) askedAt = 0;
+      else askedAt ||= Date.now();
+      return known ?? (askedAt && Date.now() - askedAt > 3000 ? { asked: true } : null);
+    };
+    const { found, screen, exited } = await underPty(job, '--cloud', job.text, job.cwd, job.startMs, done, { CLOUD_MODEL: job.model ?? '', CLOUD_EFFORT: job.effort ?? '', CLOUD_DENY: 'AskUserQuestion' });
     if (found && 'upload' in found) return end(`The cloud session didn't start: Claude Code asked to upload this checkout, as its history isn't one GitHub has for origin. Nothing was uploaded.`, true);
+    if (found && 'asked' in found) return end(`The cloud session didn't start: Claude Code asked something nobody here answers: ${lastWords(screen)}`, true);
     if (!found && exited) return end(`The cloud session didn't start. Claude Code's last words: ${lastWords(screen) || 'none, it drew nothing'}`, true);
     if (!found) unseen = ` Claude Code's screen when its id should have shown: ${lastWords(screen) || 'empty'}`;
     // Still running with no id shown: it may well have started, so its branch is watched rather than the job run again here.

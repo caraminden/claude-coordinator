@@ -1118,9 +1118,9 @@ export class Runner {
     return this.queue.size(ticketId);
   }
 
-  /** Whether the minion's next turn still carries event `eventId`: queued or held mail, waits included, all in its one queue (the outbox, #1385; #1378). */
+  /** Whether the minion's next turn still carries event `eventId`: queued or held mail, waits included, all in its one queue (the outbox, #1385; #1378), or will after Resume: a pause's shelf (#3269). */
   holds(ticketId: number, eventId: number): boolean {
-    return this.peekQueue(ticketId).some((m) => m.id === eventId);
+    return [...this.peekQueue(ticketId), ...(this.queue.get(ticketId).paused ?? [])].some((m) => m.id === eventId);
   }
 
   /** view() for a list's rows, reading what they share once (src/turn-view.ts). */

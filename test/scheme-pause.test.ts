@@ -12,10 +12,13 @@ import type { App } from '../src/http.ts';
 import { deliverAnswer } from '../src/routes/ticket-cards.ts';
 import { startHoldKey } from '../src/minion-budget.ts';
 import { pacificStamp } from '../src/pacific.ts';
+import { Outbox } from '../src/outbox.ts';
 import { Runner } from '../src/runner.ts';
 import { ScheduledRuns } from '../src/schedules.ts';
 import { endPauses, kitSyncSchemes, ONE_OFF_GAP_MS, pauseEnd, pauseScheme, resumeScheme, schemePause, setPauseEnd } from '../src/scheme-pause.ts';
 import type { CatchUp } from '../public/types/pause.d.ts';
+import { TimedWakes } from '../src/wake.ts';
+import { FakeClock } from './fake-clock.ts';
 import { bootServer, fakeClaude, jsonLines, lines, tempRoot, testPins, until, withoutTurnNote } from './helpers.ts';
 import { json } from './typed.ts';
 testPins();
@@ -453,4 +456,47 @@ test("another scheme's card to a person leaves their list while that scheme is p
   assert.equal(directCards(store, home.id, 'Cara').length, 1);
   pauseScheme(store, runner, project.id, 'Alex');
   assert.equal(directCards(store, home.id, 'Cara').length, 0);
+});
+
+test('a wake that comes due during a pause is handed over once, and arrives once after Resume (#3269)', async () => {
+  const { store, runner, project, ticket, queue, idle } = scheme();
+  const worker = ticket('Worker');
+  const clock = new FakeClock();
+  const outbox = new Outbox(store, runner, { author: APP_NAME, now: clock.now });
+  runner.onTurnStart = (t, ids) => outbox.turnStarted(t, ids);
+  await outbox.boot();
+  try {
+    const wake = new TimedWakes(store, outbox).add(worker.id, clock.now() + HOUR, 'look at the build', 'Cara');
+    const copies = () => store.listEvents(worker.id).filter((e) => e.kind === 'user_message' && e.data.includes('look at the build')).length;
+    const row = () => {
+      const { state, attempts } = store.getDelivery(wake.id)!;
+      return { state, attempts };
+    };
+    const recheck = async () => {
+      clock.advance(7 * HOUR); // past the recheck and the longest retry wait
+      await outbox.poke({ type: 'tick' });
+    };
+    pauseScheme(store, runner, project.id, 'Alex');
+    for (let i = 0; i < 4; i++) {
+      await recheck();
+      assert.deepEqual([copies(), queue(worker.id).paused?.length, row()], [1, 1, { state: 'sending', attempts: 0 }], `after check ${i + 1}`);
+    }
+
+    // A person's own turn leaves the wake on the shelf, so it doesn't count as its delivery.
+    const before = promptCount();
+    runner.send(worker.id, 'Alex', 'how is it going?', [], { typed: true });
+    await until('the answer', async () => promptCount() === before + 1);
+    await idle(worker.id);
+    await recheck();
+    assert.deepEqual([copies(), row()], [1, { state: 'sending', attempts: 0 }], 'after a turn that did not carry it');
+
+    resumeScheme(store, runner, project.id, 'Cara', null);
+    await until('the wake to run', async () => promptCount() === before + 2);
+    assert.match(lastPrompt(), /look at the build/);
+    await idle(worker.id);
+    await recheck();
+    assert.deepEqual([copies(), promptCount(), row()], [1, before + 2, { state: 'sent', attempts: 0 }]);
+  } finally {
+    outbox.stop();
+  }
 });

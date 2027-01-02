@@ -67,7 +67,7 @@ const KEPT: Record<string, Record<string, number>> = {
     'test/claude-link.test.ts': 1,
     'test/claude-pace.test.ts': 1,
     'test/close-self.test.ts': 1,
-    'test/cloud-helper.test.ts': 6, // the sixth is a fake Node release that only says its version: none of the helpers makes a tarball
+    'test/cloud-helper.test.ts': 6, // two are git hooks that refuse a push (pre-push, pre-receive), not a fake Claude; one is a fake Node release in a tarball, which only says its version
     'test/cloud-runner.test.ts': 1,
     'test/cloud-turn.test.ts': 1,
     'test/codex-lock.test.ts': 1,

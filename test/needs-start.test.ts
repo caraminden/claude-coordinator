@@ -184,7 +184,7 @@ test("the runner says a PC's folder is there only for a minion set to run on it,
   assert.match(runner.sealedAt(m.id, t.id, josh.id)!, /set Runs on to it/, 'not marked');
   runner.runsOn.set(t.id, { machine: m.id, name: m.name }, 'Josh');
   assert.equal(runner.sealedAt(m.id, t.id, josh.id), null);
-  assert.ok(runner.sealedAt(m.id, t.id, cara.id), "another person's turn");
+  assert.match(runner.sealedAt(m.id, t.id, cara.id)!, /its owner has to ask/, "another person's turn: it is set to run there already");
   runner.queue.put(t.id, { author: 'Cara', text: 'hi', images: [], asker: cara.id });
-  assert.match(runner.sealedAt(m.id, t.id, josh.id)!, /owner asked for/, "on the owner's login, but someone else's ask: no folders there either");
+  assert.match(runner.sealedAt(m.id, t.id, josh.id)!, /its owner has to ask/, "on the owner's login, but someone else's ask: no folders there either");
 });

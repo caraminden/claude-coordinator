@@ -2590,13 +2590,14 @@ export class Runner {
   /** Why its next turn on that machine, run for `person`, would see none of the machine's own folders (launchTurn's `reach`, asked ahead), or null. */
   sealedAt(machineId: number, ticketId: number, person: number | null): string | null {
     const mark = this.runsOn.get(ticketId);
-    const batch = this.queue.msgs(ticketId);
+    const { msgs, held } = this.waiting(ticketId);
     const resumed = !!this.queue.owed(ticketId);
     // Nothing waiting: its person's own next ask. A turn someone else asked for doesn't reach, whoever's login it runs on.
-    const { asker } = batch.length || resumed ? turnAsk({ batch, resumed, keepalive: false, before: this.store.turnAsker(ticketId), person, relay: undefined, personOf: (author, from) => this.personOf?.(author, from) ?? null, isAdmin: (id) => this.store.isAdmin(this.store.getUser(id)) }) : { asker: person };
+    const { asker } =
+      msgs.length || resumed ? turnAsk({ batch: [...msgs, ...held], resumed, keepalive: false, before: this.store.turnAsker(ticketId), person, relay: undefined, personOf: (author, from) => this.personOf?.(author, from) ?? null, isAdmin: (id) => this.store.isAdmin(this.store.getUser(id)) }) : { asker: person };
     // Its `once` is a turn at perigee, never one there.
-    const marked = hostReach(mark && { machine: mark.machine }, this.store.getMachine(machineId) ?? null, person);
-    return marked && asker === person ? null : noFolders(this.pools?.nameOf(machineId) ?? `machine ${machineId}`, marked);
+    const reach = hostReach(mark && { machine: mark.machine }, this.store.getMachine(machineId) ?? null, person);
+    return reach && asker === person ? null : noFolders(this.pools?.nameOf(machineId) ?? `machine ${machineId}`, mark?.machine === machineId);
   }
 
   /** A cloud follow-up runs on the account its session was started on (#2153): another can't resume it. */

@@ -25,7 +25,7 @@ export function hostReach(mark: Pick<Mark, 'machine' | 'once'> | null, machine: 
 /** A need for one of a PC's own folders (`/host/<name>`, or a path in it): only a turn with hostReach sees one. */
 export const hostPath = (need: string) => /^\/host(\/|$)/.test(need);
 /** Why a turn on `machine` gets none of its folders, with the way out: its minion isn't set to run there, or is and the ask isn't the owner's. */
-export const noFolders = (machine: string, marked: boolean) => (marked ? `only turns ${machine}'s owner asked for see its folders` : `only minions set to run on ${machine} see its folders, so set Runs on to it (runs_on)`);
+export const noFolders = (machine: string, marked: boolean) => (marked ? `only ${machine}'s owner's own asks see its folders, so its owner has to ask for this turn, with nobody else's message in it` : `only minions set to run on ${machine} see its folders, so set Runs on to it (runs_on)`);
 
 /** A program as the PC's agent lists it (public/machine-agent.mjs programs), for the Machines row. */
 export interface HostProgram {

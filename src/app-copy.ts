@@ -5,9 +5,12 @@
 //     mounted only in its person's container, and the server deletes it when the turn ends, fails or is killed (dropTurnDir),
 //     or at the next start after a crash. A turn that ends mid-copy stops the child, and what it copied goes.
 //   - The turn's tripwire lets it write there (TripwireConfig.copies) and nowhere else in the live data dir.
+//   - A turn on another computer (only ever its owner's own turn there: MachinePools.refuses) can't see this one's turn
+//     folder, so the tool, which runs there, fetches the finished copy into the same path (sendAppCopy, fetchCopy in
+//     src/mcp-apps.ts); that computer's worker deletes it with the turn's folder.
 //   - Everyone's rows come along, so each copy leaves a line in the chat naming who asked.
-import { execFile } from 'node:child_process';
-import { mkdir, readdir, rename } from 'node:fs/promises';
+import { execFile, spawn } from 'node:child_process';
+import { access, mkdir, readdir, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { MAX_BYTES } from './app-snapshots.ts';
 import { removeTree } from './build-output.ts';
@@ -22,6 +25,8 @@ export interface CopyAsk {
   to: string;
   /** The other files too, not only the databases. */
   files: boolean;
+  /** Only these folders and files, relative to `from`, whatever is in them. */
+  paths?: string[];
   /** The most it may take, in bytes. */
   cap: number;
   /** The disk space it must leave free, in bytes. */
@@ -72,14 +77,19 @@ export async function sweepAppCopies(dataDir: string, before = Date.now()): Prom
   for (const n of await readdir(root).catch(() => [] as string[])) if (Number(n.split('-')[1]) < before) await removeTree(join(root, n));
 }
 
+const isPaths = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.every((p) => typeof p === 'string' && p.trim() !== '' && !p.includes('\0'));
+
 /** One copy at a time: two could each find room on the disk and together take what must stay free. */
 let copying = false;
 
 export async function copyAppData({ req, res, app, params, caller }: Ctx) {
   const { store, runner } = app;
   const ticket = caller!;
-  const { files } = ((await readJson(req)) ?? {}) as { files?: unknown };
+  const { files, paths } = ((await readJson(req)) ?? {}) as { files?: unknown; paths?: unknown };
   if (files !== undefined && typeof files !== 'boolean') throw new HttpError(400, 'files must be true or false');
+  if (paths !== undefined && !isPaths(paths)) throw new HttpError(400, 'paths must be a list of folders and files in the app\'s data folder, like ["clips", "cast.json"]');
+  // The list is part of one argument to the child, which Linux caps at 128 KB.
+  if (paths && Buffer.byteLength(JSON.stringify(paths)) > 50_000) throw new HttpError(400, 'paths is too long a list: name the folders instead');
   const refused = copyRefusal(store, ticket, params.app);
   if (refused) throw new HttpError(403, refused);
   const c = store.getContraption(params.app)!;
@@ -96,7 +106,7 @@ export async function copyAppData({ req, res, app, params, caller }: Ctx) {
   let copied: CopyResult & { dir: string };
   try {
     await mkdir(root, { recursive: true, mode: 0o700 });
-    const r = await runCopy({ from: app.services.dataDir(c), to: part, files: files === true, cap: MAX_BYTES, spare: SPARE, signal: ended.signal });
+    const r = await runCopy({ from: app.services.dataDir(c), to: part, files: files === true, paths, cap: MAX_BYTES, spare: SPARE, signal: ended.signal });
     const dir = join(turn, COPIES, c.name);
     if (runner.turnFolder(ticket.id) !== turn) throw new Error('the turn ended');
     // Never recursive: once the turn's folder is gone (renamed aside, dropTurnDir), nothing here may make it again.
@@ -105,7 +115,7 @@ export async function copyAppData({ req, res, app, params, caller }: Ctx) {
     });
     await removeTree(dir);
     await rename(part, dir);
-    runner.emit(ticket.id, 'note', { text: `${asker.name}'s turn took a private copy of the live data of ${c.title} (everyone's rows) to try something on; it is deleted when the turn ends.` });
+    runner.emit(ticket.id, 'note', { text: `${asker.name}'s turn took a private copy of ${paths ? 'part of ' : ''}the live data of ${c.title} (everyone's rows) to try something on; it is deleted when the turn ends.` });
     copied = { ...r, dir };
   } catch (err) {
     if (ended.signal.aborted || runner.turnFolder(ticket.id) !== turn) throw new HttpError(409, 'The turn that asked has ended, so its copy was removed');
@@ -117,4 +127,34 @@ export async function copyAppData({ req, res, app, params, caller }: Ctx) {
   }
   // Only now: a turn that asks again on this answer must not meet its own copy still under way.
   json(res, 200, copied);
+}
+
+/** The copy this turn just had made, as a tar: for the tool of a turn on another computer, which puts it at the same path there. */
+export async function sendAppCopy({ res, app, params, caller }: Ctx) {
+  const { store, runner } = app;
+  const ticket = caller!;
+  const refused = copyRefusal(store, ticket, params.app);
+  if (refused) throw new HttpError(403, refused);
+  const turn = runner.turnFolder(ticket.id);
+  const dir = turn && join(turn, COPIES, store.getContraption(params.app)!.name);
+  if (
+    !dir ||
+    !(await access(dir).then(
+      () => true,
+      () => false,
+    ))
+  )
+    throw new HttpError(404, 'This turn has no copy of that data');
+  const tar = spawn('tar', ['-C', dir, '-cf', '-', '.'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  // Nothing more goes there once the turn has ended: its folder there is being deleted.
+  const watch = setInterval(() => runner.turnFolder(ticket.id) !== turn && res.destroy(), 250);
+  res.on('close', () => {
+    clearInterval(watch);
+    tar.kill();
+  });
+  res.writeHead(200, { 'Content-Type': 'application/x-tar' });
+  // Cut off, not ended, when tar fails: half a copy must not look whole.
+  tar.stdout.pipe(res, { end: false });
+  tar.on('error', () => res.destroy());
+  tar.on('close', (code) => (code === 0 ? res.end() : res.destroy()));
 }

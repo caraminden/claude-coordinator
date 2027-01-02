@@ -9,6 +9,7 @@ import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { exists, removeTree, whyStuck } from './build-output.ts';
 import { execResult } from './exec.ts';
+import { human } from './mcp-text.ts';
 
 /** How many snapshots an app keeps, newest first. */
 export const KEEP = 3;
@@ -43,7 +44,6 @@ export async function sizeOf(dir: string): Promise<number> {
   return n;
 }
 
-export const human = (bytes: number) => (bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.max(0.1, bytes / 1024 ** 2).toFixed(1)} MB`);
 const when = (ms: number) => new Date(ms).toISOString().replace(/\.\d+Z$/, 'Z');
 
 /** An app's snapshots, newest first. A `.part` folder (a copy cut short) isn't one, and is left for a person. */

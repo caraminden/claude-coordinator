@@ -15,6 +15,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, closeSync, existsSync, openSync, readdirSync, readSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, copyFileSync, chmodSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { createServer, request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { isAbsolute, join, normalize, resolve } from 'node:path';
@@ -758,7 +759,8 @@ export class Worker {
     this.save();
     const pid = this.pid(t);
     if (pid && !existsSync(join(t.local, 'exit.json'))) await this.exec(this.cfg.podman, [...this.inBox(boxOf(this.cfg, t.launch)), 'sh', '-c', `kill -KILL -${pid} 2>/dev/null || kill -KILL ${pid}`]);
-    rmSync(t.local, { recursive: true, force: true });
+    // A copy of an app's data may still be arriving in it (src/mcp-apps.ts fetchCopy) for the moment the app takes to cut it off.
+    await rm(t.local, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
     // The last marked turn here gone, its container goes with it: nothing it left running keeps the owner's folders, and
     // the next one mounts the folders as they are listed then (T8).
     const box = boxOf(this.cfg, t.launch);

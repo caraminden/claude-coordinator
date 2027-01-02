@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, before, test } from 'node:test';
@@ -11,6 +13,8 @@ import { copyRefusal, runCopy, sweepAppCopies } from '../src/app-copy.ts';
 import { askerKey, Store } from '../src/db.ts';
 import { copyText, type CopyResult } from '../src/mcp-text.ts';
 import { GLOBAL_OWNER } from '../src/properties.ts';
+import { fetchCopy } from '../src/mcp-apps.ts';
+import { turnStore } from '../src/pool-context.ts';
 import { agentEnv, mcpOnce } from './mcp-agent.ts';
 import { bootServer, jsonLines, tempRoot, until, type Booted } from './helpers.ts';
 import { pickRoot } from './shm-root.ts';
@@ -52,7 +56,7 @@ for (let i = 0; i < 1500; i++) copyFileSync(join(data, 'sub', 'cache.sqlite'), j
 
 let n = 0;
 const scratch = () => join(root, `copy-${++n}`);
-const copy = (over: { files?: boolean; cap?: number; spare?: number; signal?: AbortSignal; from?: string; to?: string } = {}) => runCopy({ from: data, to: scratch(), files: false, cap: 10 * 1024 ** 3, spare: 0, ...over });
+const copy = (over: { files?: boolean; paths?: string[]; cap?: number; spare?: number; signal?: AbortSignal; from?: string; to?: string } = {}) => runCopy({ from: data, to: scratch(), files: false, cap: 10 * 1024 ** 3, spare: 0, ...over });
 const tree = (dir: string) => (readdirSync(dir, { recursive: true }) as string[]).filter((f) => statSync(join(dir, f)).isFile()).sort();
 
 test('the databases are copied whole, rows still in the WAL included, and nothing else unless asked', async () => {
@@ -150,6 +154,60 @@ test('a database is copied whatever its name; secret files and folders, and a fi
     ['api-token.txt', 'secret-santa/list.txt', 'secrets', 'shut.txt'].filter((f) => !shut.includes(f)),
   );
   assert.equal(r.files, 1 + shut.length);
+});
+
+// An app with more than one wants: two databases, clips, a cache, secrets in places a list could name.
+const parts = join(root, 'parts');
+for (const d of ['cache/chapters/1.00', 'cache/pages', 'clips', 'secrets', 'backups', 'keep/backups', 'mix']) mkdirSync(join(parts, d), { recursive: true });
+for (const f of ['app.db', 'clips/index.db', 'mix/token-ledger.db', 'backups/old.db']) copyFileSync(join(data, 'sub', 'cache.sqlite'), join(parts, f));
+for (const f of ['cast.json', 'cache/chapters/1.00/text.json', 'clips/a.mp3', 'secrets/x.txt', 'keep/backups/b.txt', 'mix/api-token.txt', 'mix/plain.txt', '.env', 'app.db-wal']) writeFileSync(join(parts, f), f === 'app.db-wal' ? '' : 'x');
+writeFileSync(join(parts, 'cache', 'pages', 'big.bin'), Buffer.alloc(3 * 1024 ** 2));
+writeFileSync(join(parts, 'clips', 'b.mp3'), Buffer.alloc(1024 ** 2));
+symlinkSync(join(root, 'outside.txt'), join(parts, 'clips', 'link.txt'));
+symlinkSync(join(parts, 'cache'), join(parts, 'short'));
+
+test('with paths, only the folders and files named come, databases too, and only they count toward the limit', async () => {
+  const to = scratch();
+  const r = await copy({ from: parts, to, paths: ['cache/chapters', './clips/', 'clips/a.mp3', 'cast.json'], cap: 2 * 1024 ** 2 });
+  assert.deepEqual(tree(to), ['cache/chapters/1.00/text.json', 'cast.json', 'clips/a.mp3', 'clips/b.mp3', 'clips/index.db']);
+  assert.deepEqual([r.databases.map((d) => d.name), r.files, r.left_out], [['clips/index.db'], 4, ['clips/link.txt']]);
+  assert.equal(r.bytes, 1024 ** 2 + 3 + statSync(join(parts, 'clips', 'index.db')).size);
+  assert.match(copyText('parts', { ...r, dir: to }), /clips\/index\.db \(0\.1 MB\), and 4 other files \(1\.0 MB in all\)\./);
+  // A folder named like a full copy takes it: its database, never its key files.
+  const mixed = scratch();
+  assert.deepEqual((await copy({ from: parts, to: mixed, paths: ['mix', 'keep'] })).left_out, ['mix/api-token.txt']);
+  assert.deepEqual(tree(mixed), ['keep/backups/b.txt', 'mix/plain.txt', 'mix/token-ledger.db']);
+});
+
+test('a path that is missing, absolute, leads out or is always left out is named with why, and nothing is copied', async () => {
+  for (const [path, why] of [
+    ['clips/none.mp3', /clips\/none\.mp3 isn't in the app's data folder/],
+    ['cast.json/x', /cast\.json\/x isn't in the app's data folder/],
+    [join(parts, 'clips'), /\/clips is a full path/],
+    ['../outside.txt', /\.\.\/outside\.txt leads out/],
+    ['clips/../../outside.txt', /leads out/],
+    ['.', /whole data folder/],
+    ['secrets', /secrets is always left out/],
+    ['secrets/x.txt', /secrets\/x\.txt is always left out \(secrets\/ is\)/],
+    ['backups/old.db', /backups\/old\.db is always left out \(backups\/ is\)/],
+    ['.env', /\.env is always left out/],
+    ['mix/api-token.txt', /api-token\.txt is always left out/],
+    ['clips/link.txt', /link\.txt is a link/],
+    ['short/chapters', /goes through short, which is a link/],
+    ['app.db-wal', /app\.db-wal is part of a database: name app\.db/],
+  ] as const) {
+    const to = scratch();
+    await assert.rejects(copy({ from: parts, to, paths: ['cast.json', path] }), why);
+    assert.equal(existsSync(to), false, path);
+  }
+  await assert.rejects(copy({ from: parts, paths: ['nope', '.env'] }), /nope isn't .*; \.env is always/, 'all the bad ones at once');
+});
+
+test('over the limit, the refusal names the biggest folders and points at paths', async () => {
+  await assert.rejects(copy({ from: parts, files: true, cap: 1024 ** 2 }), /^Error: That is 4\.\d MB, over the 1\.0 MB a copy may take\. The biggest in it: cache\/ \(3\.0 MB\), clips\/ \(1\.0 MB\), .*Ask again with paths/);
+  // One folder named and still too big: what is in it.
+  await assert.rejects(copy({ from: parts, paths: ['cache'], cap: 1024 ** 2 }), /The biggest in it: cache\/pages\/ \(3\.0 MB\), cache\/chapters\/ \(/);
+  await assert.rejects(copy({ from: parts, paths: ['cache/pages'], cap: 1024 ** 2 }), /The biggest in it: cache\/pages\/big\.bin \(3\.0 MB\)\./);
 });
 
 test('a copy stopped half way leaves nothing', async () => {
@@ -327,6 +385,54 @@ test('the tool itself answers with the folder and what it holds', async () => {
   assert.match(r.content[0].text, /It left out .*backups/);
   await srv.call(`/api/tickets/${mine.id}/stop`, {});
   await idle(mine.id);
+});
+
+test('the tool copies just the paths it is given, and says which one is wrong', async () => {
+  await turn(mine, { apps: [], hold: true });
+  const { token } = jsonLines(join(root, 'turns.jsonl')).at(-1)!;
+  const ask = (args: object) => mcpOnce(agentEnv(srv.base, token, mine, 'thread', { COORDINATOR_HOME_CONTRAPTIONS: 'trips', TMPDIR: root }), 'tools/call', { name: 'copy_app_data', arguments: { app: 'trips', ...args } }, tmp.track);
+  assert.match((await ask({ paths: ['sub/photo.txt'] })).content[0].text, /\/app-copy\/trips: no databases, and 1 other file \(/);
+  assert.match((await ask({ paths: ['sub/nope'] })).content[0].text, /No copy was made\. sub\/nope isn't in the app's data folder/);
+  for (const paths of ['sub', [], [1], [' ']]) assert.match((await ask({ paths })).content[0].text, /paths must be a list/);
+  assert.match((await ask({ paths: ['x'.repeat(60_000)] })).content[0].text, /too long a list/);
+  assert.match(JSON.stringify((await srv.call(`/api/tickets/${mine.id}/events`)).data), /a private copy of part of the live data of Trips/);
+  await srv.call(`/api/tickets/${mine.id}/stop`, {});
+  await idle(mine.id);
+});
+
+test('on a turn on another computer the copy is brought to the same path there, whole or not at all', async () => {
+  const [made] = await turn(mine, { apps: ['trips'], hold: true });
+  const { token } = jsonLines(join(root, 'turns.jsonl')).at(-1)!;
+  // The other computer: the turn's folder as its worker keeps it, with no copy in it.
+  const there = join(root, 'there');
+  mkdirSync(there);
+  const dir = join(there, 'app-copy', 'trips');
+  const bring = (over: { dir?: string; bytes?: number; api?: string } = {}) => turnStore.run({ env: { COORDINATOR_API: over.api ?? srv.base, COORDINATOR_TOKEN: token }, cwd: root }, () => fetchCopy('trips', { dir: over.dir ?? dir, bytes: over.bytes ?? made.data.bytes }, 0));
+  await bring();
+  await bring();
+  assert.deepEqual(
+    tree(there),
+    tree(join(made.data.dir, '..')).map((f) => join('app-copy', f)),
+  );
+  assert.equal(rows(join(dir, 'trips.db')), 2);
+  assert.deepEqual(readdirSync(join(there, 'app-copy')), ['trips']);
+
+  await assert.rejects(bring({ bytes: 2 ** 60 }), /did not reach this computer.*must leave/);
+  // Cut off half way: the copy it had stays, and no part of the new one.
+  const cut = createServer((_req, res) => {
+    res.writeHead(200);
+    res.write(Buffer.alloc(512), () => res.destroy());
+  }).listen(0, '127.0.0.1');
+  await once(cut, 'listening');
+  await assert.rejects(bring({ api: `http://127.0.0.1:${(cut.address() as AddressInfo).port}` }), /did not reach this computer.*cut off/);
+  cut.close();
+  assert.deepEqual(readdirSync(join(there, 'app-copy')), ['trips']);
+  // A turn that ended meanwhile: its folder is gone there and isn't made again, and the server sends nothing more.
+  await assert.rejects(bring({ dir: join(root, 'ended', 'app-copy', 'trips') }), /did not reach/);
+  assert.equal(existsSync(join(root, 'ended')), false);
+  await srv.call(`/api/tickets/${mine.id}/stop`, {});
+  await idle(mine.id);
+  await assert.rejects(bring(), /did not reach this computer/);
 });
 
 test("another scheme's minion is refused", async () => {

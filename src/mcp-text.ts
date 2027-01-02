@@ -465,14 +465,19 @@ export function scheduleLine(s: ScheduleInfo): string {
   return `[${s.id}] ${s.name}${s.category ? ` (${s.category})` : ''}: ${s.when} (\`${s.cron}\`), type ${s.type}, ${runsAs}${gate}${trigger}${kind}${tools}${!!s.over_card === !!s.template ? `; ${s.over_card ? "runs even while an earlier run's card waits" : "waits while an earlier run's card is unanswered"}` : ''}${s.once ? '; runs once' : ''}; ${next}; ${last}${s.waits ? `; ${s.waits.text}` : s.last_skip ? `; ${s.last_skip}` : ''}${s.last_error ? `; last slot didn't start: ${s.last_error}` : ''}`;
 }
 
+/** A size in MB or GB, as people read it. */
+export const human = (bytes: number) => (bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.max(0.1, bytes / 1024 ** 2).toFixed(1)} MB`);
+
 /** What copy_app_data (src/app-copy.ts) hands back. */
 export interface CopyResult {
   databases: { name: string; bytes: number }[];
   files: number;
   left_out: string[];
+  /** All it copied, as the live files' sizes. */
+  bytes: number;
 }
 export function copyText(app: string, r: CopyResult & { dir: string }): string {
-  const list = r.databases.map((d) => `${d.name} (${Math.max(0.1, d.bytes / 1024 ** 2).toFixed(1)} MB)`).join(', ');
+  const list = r.databases.map((d) => `${d.name} (${human(d.bytes)})`).join(', ');
   const out = r.left_out.slice(0, 20).join(', ') + (r.left_out.length > 20 ? ` and ${r.left_out.length - 20} more` : '');
-  return `A private copy of ${app}'s live data is in ${r.dir}: ${list || 'no databases'}${r.files ? `, and ${r.files} other file${r.files > 1 ? 's' : ''}` : ''}.${out ? ` It left out ${out}.` : ''} Run your check on it (for the app's own code, DATA_DIR=${r.dir}), not on the live folder. It is deleted when this turn ends, so anything to keep goes in your reply; it holds everyone's rows, so print counts and checks, never the rows, and copy none of it elsewhere.`;
+  return `A private copy of ${app}'s live data is in ${r.dir}: ${list || 'no databases'}${r.files ? `, and ${r.files} other file${r.files > 1 ? 's' : ''}` : ''} (${human(r.bytes)} in all).${out ? ` It left out ${out}.` : ''} Run your check on it (for the app's own code, DATA_DIR=${r.dir}), not on the live folder. It is deleted when this turn ends, so anything to keep goes in your reply; it holds everyone's rows, so print counts and checks, never the rows, and copy none of it elsewhere.`;
 }

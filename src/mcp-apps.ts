@@ -1,10 +1,16 @@
 // The MCP tools for apps and contraptions (make_app, deploys, releases, app reads and turns): definitions and handlers. mcp.ts keeps the tool lists and their order.
+import { spawn } from 'node:child_process';
+import { mkdir, rename, rm, statfs } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { APP_NAME } from './appname.ts';
 import { pacificStamp } from './pacific.ts';
 import type { AuditTurn } from './mcp-types.ts';
-import { copyText, readText, NO_ICON, deployText, serviceText, contraptionText, contraptionPath, RISKS, type DeployInfo, type ServiceInfo, type ContraptionInfo, type CopyResult } from './mcp-text.ts';
+import { copyText, human, readText, NO_ICON, deployText, serviceText, contraptionText, contraptionPath, RISKS, type DeployInfo, type ServiceInfo, type ContraptionInfo, type CopyResult } from './mcp-text.ts';
 import { C, call, NOT_HERE } from './mcp-call.ts';
+import { thrown } from './thrown.ts';
 
 const CONTRAPTION_FIELDS = {
   title: { type: 'string', description: 'What people see, at most 60 characters.' },
@@ -252,16 +258,55 @@ export const CONTRAPTION_REQUEST = {
 /** A private copy of an app's live data for this turn (src/app-copy.ts): a home scheme's minions. */
 export const COPY_APP_DATA = () => ({
   name: 'copy_app_data',
-  description: `Get a private, throwaway copy of the live data of one of this scheme's apps (${C().HOME_CONTRAPTIONS.join(', ')}), to try a migration or a check on: its SQLite databases, each consistent while the app keeps running. It returns the folder, yours to change; the live data isn't touched, and the copy is deleted when this turn ends. Asking again replaces it with a fresh copy. Works in a container turn. It holds everyone's rows, so print counts and checks, never rows, and copy none of it elsewhere. Only on a turn a member of this scheme asked for.`,
+  description: `Get a private, throwaway copy of the live data of one of this scheme's apps (${C().HOME_CONTRAPTIONS.join(', ')}), to try a migration or a check on: its SQLite databases, each consistent while the app keeps running, or with paths just the folders and files you name (the way to take part of a big app's data: a copy is at most 10 GB). It returns the folder, yours to change; the live data isn't touched, and the copy is deleted when this turn ends. Asking again replaces it with a fresh copy. Works in a container turn and on a turn on another computer, where it is sent over, so a big one takes as long as that connection needs. It holds everyone's rows, so print counts and checks, never rows, and copy none of it elsewhere. Only on a turn a member of this scheme asked for.`,
   inputSchema: {
     type: 'object',
     properties: {
       app: { type: 'string', description: "The contraption's name.", ...(C().HOME_CONTRAPTIONS.length ? { enum: C().HOME_CONTRAPTIONS } : {}) },
       files: { type: 'boolean', description: 'true: its other files too, except .env and key files, links and backups/' },
+      paths: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Only these folders and files (databases too), relative to the app\'s data folder, like ["clips", "cache/chapters", "cast.json"]; files isn\'t needed with it. No wildcards. The size limit counts only them. .env and key files, links and backups/ stay out.',
+      },
     },
     required: ['app'],
   },
 });
+
+/** Disk a copy leaves free on a person's own computer. */
+const SPARE_THERE = 10 * 1024 ** 3;
+
+/** On a turn on another computer: bring the copy the server made into the same path here, in the turn's folder, which goes when the turn ends. */
+export async function fetchCopy(app: string, { dir, bytes }: { dir: string; bytes: number }, spare = SPARE_THERE): Promise<void> {
+  const part = `${dir}.part-${process.pid}-${Date.now()}`;
+  const failed = (why: string) => new Error(`The copy was made on the server but did not reach this computer, so there is nothing to read here: ${why}`);
+  // Never recursive: with the turn's folder gone, nothing here may make it again.
+  await mkdir(dirname(dir), { mode: 0o700 }).catch((err) => {
+    if (err.code !== 'EEXIST') throw failed(err.message);
+  });
+  try {
+    const disk = await statfs(dirname(dir));
+    const free = disk.bavail * disk.bsize;
+    if (free - bytes < spare) throw new Error(`it has ${human(free)} free, and a ${human(bytes)} copy must leave ${human(spare)}. Name less in paths`);
+    await mkdir(part, { mode: 0o700 });
+    const res = await fetch(`${C().API}/api/app-copy/${encodeURIComponent(app)}`, { headers: { Authorization: `Bearer ${C().TOKEN}` } });
+    if (!res.ok || !res.body) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${res.status}`);
+    const tar = spawn('tar', ['-C', part, '-xf', '-'], { stdio: ['pipe', 'ignore', 'pipe'] });
+    let said = '';
+    tar.stderr.on('data', (d) => (said = (said + d).slice(-500)));
+    const done = new Promise<void>((ok, fail) => tar.on('error', fail).on('close', (code) => (code === 0 ? ok() : fail(new Error(said.trim() || `tar stopped (${code})`)))));
+    // tar's own word on a full disk says more than the broken pipe it causes; the connection's fault says more than tar's.
+    const [sent, unpacked] = await Promise.allSettled([pipeline(Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]), tar.stdin), done]);
+    if (sent.status === 'rejected' && sent.reason.code !== 'EPIPE') throw new Error('the connection was cut off. Ask again');
+    if (unpacked.status === 'rejected') throw unpacked.reason;
+    await rm(dir, { recursive: true, force: true });
+    await rename(part, dir);
+  } catch (err) {
+    await rm(part, { recursive: true, force: true });
+    throw failed(thrown(err).message ?? String(err));
+  }
+}
 
 /** The scheme's contraption turn audit (#844), for its Taskmaster: what each app's model calls were sent and answered. */
 export const CONTRAPTION_TURNS = () => ({
@@ -359,7 +404,9 @@ export async function runAppsTool(name: string, args: Record<string, unknown>): 
     }
     case 'copy_app_data': {
       if (typeof args.app !== 'string' || !args.app) throw new Error('app is required, like mandate');
-      return copyText(args.app, await call<CopyResult & { dir: string }>('POST', `/api/app-copy/${encodeURIComponent(args.app)}`, { files: args.files }));
+      const r = await call<CopyResult & { dir: string }>('POST', `/api/app-copy/${encodeURIComponent(args.app)}`, { files: args.files, paths: args.paths });
+      if (C().MACHINE_TURN) await fetchCopy(args.app, r);
+      return copyText(args.app, r);
     }
     case 'make_release_key': {
       const { href } = await call('POST', `/api/tickets/${C().TICKET}/release-key`, { contraption: args.contraption });

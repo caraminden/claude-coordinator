@@ -1222,13 +1222,19 @@ fails or is killed. A background job that outlives the turn loses it.
   `*.key`, `id_ed25519`, or holding secret, token, password or credential, in a folder so named too), `secrets/` and the like, links, and
   `backups/`; nor a file that can't be read. The answer lists what was left out. Elsewhere a database is copied whatever its name,
   with any secret stored inside it.
+- `paths: ["clips", "cache/chapters", "cast.json"]` copies just those folders and files, relative to `DATA_DIR`,
+  databases in them included; `files` isn't needed with it, and there are no wildcards. Size, disk room and the 10 GB
+  limit count only what is named, so use it once your data is big. What a full copy leaves out stays out, and a path that is
+  missing, absolute, a link, outside the folder or always left out is refused, saying which and why.
+- On a turn on another computer (always the computer of the person the turn runs for) the copy is sent over to the same path
+  there, which takes as long as the connection needs and leaves 10 GB free there; it goes when the turn ends, as here.
 - The live data is only read. A database in WAL mode that your app has closed may gain SQLite's own empty `-wal` and
   `-shm` files beside it. A host turn has always been able to reach the live folder by its path: run the check on the copy.
 - While it lasts, the copy can also be read by that person's other container turns, whose container is the same one.
 - It holds everyone's rows: print counts and checks, never rows. Each copy leaves a line in the chat
   naming who asked.
 - Refused: a minion outside the home scheme, a turn not asked for by one of its members, a Taskmaster,
-  a copy over 10 GB, or one that would leave under 10 GB of disk free. It takes at most
+  a copy over 10 GB (the answer names the biggest folders), or one that would leave under 10 GB of disk free. It takes at most
   4 minutes, and one copy runs at a time across Citadel.
 
 **Data snapshots** (#1137; Josh, 2026-11-19, picked "Build it"). A deploy whose commit changes a

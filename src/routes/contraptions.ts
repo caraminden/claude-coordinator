@@ -19,7 +19,7 @@ import { listMedia, mcpMessage, mediaAllow, mediaDir, mediaFile, mediaTools, MED
 import { CONTRAPTION_NAME, RESERVED } from '../contraptions.ts';
 import { secretName } from '../secrets.ts';
 import { ServiceError } from '../app-services.ts';
-import { copyAppData } from '../app-copy.ts';
+import { copyAppData, sendAppCopy } from '../app-copy.ts';
 import { contraptionRead } from '../contraption-read.ts';
 import { contraptionRequest, openForPerson, personRequest, requestCallback } from '../app-requests.ts';
 import { mandateItem, SCHEME_CALLER } from '../mandate-items.ts';
@@ -433,6 +433,7 @@ export const contraptionRoutes: Route[] = [
   { method: 'POST', path: '/api/tickets/:ticket/requests/:id/:action', who: ['person'], refuse: "Only people answer a request's card", handler: personRequest },
   // copy_app_data (#1884): a minion of an app's home scheme gets a private copy of its live data in its turn's own folder.
   { method: 'POST', path: '/api/app-copy/:app', who: ['minion'], refuse: "Only a minion's turn gets a copy of an app's data", handler: copyAppData },
+  { method: 'GET', path: '/api/app-copy/:app', who: ['minion'], refuse: "Only a minion's turn gets a copy of an app's data", handler: sendAppCopy },
   // Semantic memory's model for the app's own data (#488): texts in, unit vectors out. The box's CPU does it,
   // so nothing leaves it; the app stores and searches the vectors itself, and keeps them with `model`.
   fromContraption('POST', '/api/contraptions/embed', async ({ req, res, app }) => {

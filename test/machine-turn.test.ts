@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { execFileSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { createServer } from 'node:http';
 import { after, test, type TestContext } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { bootServer, lines, ok, stopProcs, tempRoot, until, type Booted } from './helpers.ts';
 import { machineFakes } from './machine-fakes.ts';
 import { askCheckpoint, awayTimes, machineAsks, MachineTurn, machineLink, placeTurn, placedAt, sameClaude, syncTurns, type NotHome, workerInfo, type MachineLaunch } from '../src/machine-turn.ts';
@@ -461,6 +463,22 @@ test("a turn's end is told only once its last checkpoint is home; out of reach i
     assert.ok(r.error);
     assert.equal(r.offline ?? false, offline);
   }
+});
+
+test("a turn's folder goes there though a copy of an app's data is still arriving in it (#3264)", async () => {
+  const { w, t, local } = await seededWorker(() => ({ ok: true }));
+  const part = join(local, 'part');
+  mkdirSync(part);
+  // As tar writes: by paths from its own folder, which it can't make again.
+  const tar = spawn(process.execPath, ['-e', "const fs = require('fs'); for (let i = 0; ; i++) { try { fs.mkdirSync('d' + (i % 50)); } catch {} try { fs.writeFileSync('d' + (i % 50) + '/' + i, 'x'); } catch {} }"], { cwd: part, stdio: 'ignore' });
+  tmp.track(tar);
+  const gone = once(tar, 'exit');
+  await until('the copy to be arriving', () => readdirSync(part).length === 50);
+  const dropped = w.drop(t);
+  void sleep(300).then(() => tar.kill('SIGKILL'));
+  await dropped;
+  await gone;
+  assert.equal(existsSync(local), false);
 });
 
 test("two of a scheme's turns starting at once on one computer have their files brought one after the other", async () => {

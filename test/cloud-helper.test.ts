@@ -296,6 +296,17 @@ test("home's Node is asked for only where the repo has a package.json", () => {
   assert.ok(kept.node(join(repo, 'docs')), 'a step started in another subfolder counts it too');
 });
 
+test("a Stop while home's Node is still downloading never starts the step", () => {
+  // The source branch is already gone when the download ends, as the helper's Stop leaves it.
+  const dir = join(root, 'stopped-download');
+  const arg = Buffer.from(JSON.stringify({ ref: 'cloud/src-t7-gone', branch: 'cloud/t7-gone', beat: 'cloud/t7-gone-beat', cmd: `touch ${join(root, 'step-started')}`, minutes: 5, files: [], node: 'v98.0.0' })).toString('base64');
+  mkdirSync(dir, { recursive: true });
+  execFileSync(process.execPath, [join(import.meta.dirname, '../src/cloud-run-vm.mjs'), '--child', arg], { cwd: work, env: { ...env, CITADEL_RUN_DIR: dir, CITADEL_RUN_NODE_DIST: `file://${dist}` }, timeout: 20_000 });
+  assert.equal(readFileSync(join(dir, 'code'), 'utf8'), 'stopped');
+  assert.ok(!existsSync(join(root, 'step-started')), 'the command never ran');
+  assert.equal(cloudBranches(), '');
+});
+
 test('parse: the two kinds, and a bad call is a usage error', () => {
   const r = parse(['run', '--minutes', '40', '--files', 'a,b', '--', 'npm', 'test']);
   assert.equal(typeof r, 'object');

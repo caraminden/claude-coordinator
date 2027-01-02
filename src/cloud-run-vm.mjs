@@ -87,7 +87,7 @@ function homeNode(job) {
   const at = join(DIR, 'node');
   mkdirSync(at, { recursive: true });
   const url = `${process.env.CITADEL_RUN_NODE_DIST || 'https://nodejs.org/dist'}/${job.node}/node-${job.node}-linux-${process.arch}.tar.xz`;
-  const r = spawnSync('bash', ['-c', 'set -o pipefail; curl -fsS --retry 2 --max-time 60 "$0" | tar -xJ -C "$1" --strip-components=1', url, at], { encoding: 'utf8', timeout: 200_000 });
+  const r = spawnSync('bash', ['-c', 'set -o pipefail; curl -fsS --retry 1 --max-time 30 "$0" | tar -xJ -C "$1" --strip-components=1', url, at], { encoding: 'utf8', timeout: 90_000 });
   const got = r.status === 0 ? spawnSync(join(at, 'bin/node'), ['-v'], { encoding: 'utf8' }).stdout?.trim() : '';
   if (got !== job.node) throw new Error((r.stderr || r.error?.message || 'it does not start here').trim().slice(-200));
   return join(at, 'bin');
@@ -140,6 +140,9 @@ async function child(job) {
     node = `⚠ Node ${process.version}, not home's ${job.node}: getting that failed (${err instanceof Error ? err.message : String(err)}), so a failure here may be the version's.`;
   }
   if (node) appendFileSync(LOG, `citadel-cloud: ${node}\n`);
+  const gone = () => spawnSync('git', ['ls-remote', '--exit-code', 'origin', `refs/heads/${job.ref}`], { stdio: 'ignore' }).status === 2;
+  // A Stop while Node was downloading: the step must not start at all.
+  if (gone()) return writeFileSync(CODE, 'stopped');
   const out = openSync(LOG, 'a');
   const began = Date.now();
   const p = spawn('bash', ['-c', job.cmd], { stdio: ['ignore', out, out], detached: true, env: bin ? { ...process.env, PATH: `${bin}:${process.env.PATH}` } : process.env });
@@ -154,7 +157,6 @@ async function child(job) {
     } catch {}
   }, job.minutes * 60_000);
   let stopped = false;
-  const gone = () => spawnSync('git', ['ls-remote', '--exit-code', 'origin', `refs/heads/${job.ref}`], { stdio: 'ignore' }).status === 2;
   const stop = () => {
     stopped = true;
     // Idempotent: a beat left by a Stop whose recheck failed on the network still goes (#2230).

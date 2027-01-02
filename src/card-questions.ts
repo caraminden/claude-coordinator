@@ -143,7 +143,12 @@ export async function cleanQuestions(app: App, ticket: Ticket | TicketView, raw:
 const OVERLAP = join(import.meta.dirname, '..', 'tools', 'handoff-overlap');
 
 /** What tools/handoff-overlap prints for a card's handoffs, run in the scheme's repo; null when they share no file unordered, or the check fails or takes over 10 s. */
-function sharedFiles(starts: CardStart[], repo: string | null): Promise<string | null> {
+function sharedFiles(questions: { multiSelect?: boolean; options: { start?: CardStart }[] }[], repo: string | null): Promise<string | null> {
+  const asked = questions.filter((q) => q.options.some((o) => o.start));
+  // Options of one pick-one question are either/or: only one of them starts.
+  // shortcut: a card that also starts work from another question compares them all; compare pair by pair if such cards come up.
+  if (asked.length === 1 && !asked[0].multiSelect) return Promise.resolve(null);
+  const starts = asked.flatMap((q) => q.options.flatMap((o) => o.start ?? []));
   const files = [...new Set(starts.map((s) => s.handoff))];
   if (!repo || files.length < 2) return Promise.resolve(null);
   const chained = starts.flatMap((s) => (s.after ? ['--after', s.handoff, s.after] : []));
@@ -160,7 +165,7 @@ function sharedFiles(starts: CardStart[], repo: string | null): Promise<string |
  * set check (src/brief-lint.ts), the files two of them share (sharedFiles), and a handoff calling an open minion's work
  * shipped (src/brief-names.ts).
  */
-export async function setWarning(app: App, projectId: number, questions: { options: { start?: CardStart }[] }[]): Promise<string | null> {
+export async function setWarning(app: App, projectId: number, questions: { multiSelect?: boolean; options: { start?: CardStart }[] }[]): Promise<string | null> {
   const starts = questions.flatMap((q) => q.options.flatMap((o) => (o.start ? [o.start] : [])));
   if (!starts.length) return null;
   const read = new Map<string, Promise<string>>();
@@ -175,7 +180,7 @@ export async function setWarning(app: App, projectId: number, questions: { optio
   const leaders = (s?: CardStart): number[] => (!s ? [] : s.start_after != null ? [s.start_after] : leaders(starts.find((x) => x.handoff === s.after)));
   const claims = await Promise.all(starts.map(async (s) => ({ text: await read.get(s.handoff)!, after: leaders(s), build: s.build })));
   const repo = app.store.getProject(projectId)?.repo_dir ?? null;
-  const shared = sharedFiles(starts, repo);
+  const shared = sharedFiles(questions, repo);
   const shipped = await shippedWarning(claims, { repo, open: openMinion(app.store, projectId), advice: (list) => `The card was still posted: add \`start_after\` ${list} to that start, or say in that section the work isn't on main yet.` });
   return [handoffSetWarning(files), await shared, shipped].filter(Boolean).join('\n') || null;
 }

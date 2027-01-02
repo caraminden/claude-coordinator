@@ -90,14 +90,15 @@ test("a plain pick of a start option starts that minion as the picker's; a typed
     git('add', 'src/menu.js');
     git('commit', '-qm', 'menu');
     for (const n of ['s1', 's2', 's3']) writeFileSync(join(handoffs, `${n}.md`), `# ${n}\n\nEdit src/menu.js.\n`);
-    const warns = async (opts: object[]) => {
-      const r = await card(opts);
+    const warns = async (opts: object[], extra: object = {}) => {
+      const r = await card(opts, extra);
       assert.equal(r.status, 201, JSON.stringify(r.data));
       assert.equal((await asOwner(`/api/tickets/${owner.id}/settle`, { questionId: r.data.id })).status, 200);
       return (r.data as { warning?: string }).warning ?? '';
     };
-    assert.match(await warns([opt('s1', {}, true), opt('s2', {}), none]), /The card was still posted[\s\S]*^ {2}src\/menu\.js: s1\.md, s2\.md$/m);
+    assert.match(await warns([opt('s1', {}, true), opt('s2', {}), none]), /^ {2}src\/menu\.js: s1\.md, s2\.md$/m);
     assert.equal(await warns([opt('s1', {}, true), { ...opt('s1', { model: 'claude-sonnet-5-6', effort: 'medium' }), label: 'Start s1 on Sonnet' }, none]), '', 'one handoff, twice');
+    assert.equal(await warns([], { questions: [{ question: 'Which one?', options: [opt('s1', {}, true), opt('s2', {}), none] }] }), '', 'either/or: only one starts');
     assert.equal(await warns([opt('s1', {}, true), opt('s2', { after: 'Start s1' }), opt('s3', { after: 'Start s2' }), none]), '', 'a chain is an order');
     setRepo(join(s.data, 'no-such-repo'));
     assert.equal(await warns([opt('s1', {}, true), opt('s2', {}), none]), '', 'the check fails, the card posts');

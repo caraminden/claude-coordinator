@@ -181,11 +181,12 @@ A handoff is a brief kept in a file so a fresh minion can begin from it.
   for the others gets a kept home; a brief deletes it only when nothing outside the set could use it.
   Then run `handoff-overlap <the set's files> [--leader <your branch or #N>]` from the repo, before the card: it
   prints each repo file two of them name (or one names while the leader's branch still changes it) with no "ships
-  second" line between them, and exits 1. Fix each line it prints: in the one that ships second, a line naming the
+  second" line between them, and exits 1. It skips rules files (`CLAUDE.md`, `AGENTS.md`, `.claude/rules/`) unless the
+  leader changes them: when two handoffs edit one, order them yourself. Fix each line it prints: in the one that ships second, a line naming the
   other handoff (or the file, when only two share it) that says it ships second and rebases on it, or move the edit
   into one handoff. "Start once #N ships" doesn't count: a leader goes on editing after its first ship. A card that
   starts two or more handoffs runs it too, without `--leader`, and its answer adds what it printed (options chained
-  with `after` count as ordered); the card posts either way, so fix the files before you end the turn. Text alone missed this three times
+  with `after` count as ordered, and a pick-one question's aren't compared); the card posts either way, so fix the files before you end the turn. Text alone missed this three times
   (the Minions on Gemini retro: three siblings and their leader all edited one file).
 - A picked mock split between pieces: before the card is posted, list each button, card and saved thing on it beside the
   one piece that builds it, and for each thing a person can add, the pieces that edit, delete and undo it, drawn on the

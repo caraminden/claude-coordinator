@@ -12,16 +12,20 @@ and date the last check compared against. Skip other tables (ideas mined, not co
 `| Upstream repo | Upstream path | Pinned commit | Path here | Licence | Copied | Checked |` rather than
 guessing at rows.
 
-Some `onboarding.md` rows have no GitHub repo, so steps 1 and 2 don't apply:
+Some `onboarding.md` rows are settled without steps 1 and 2:
 
-- **Copied from a kit template** (the source says "kit template"; a row naming several files is one
-  check per file). In a repo with `tools/land.sh`, the server already syncs `land.sh`, `guard.sh`,
-  `pre-push` and `ponytail.md`: leave those to it and report nothing. Compare the rest (all four
-  where there is no `tools/land.sh`; `settings.json` everywhere) with the pinned kit,
-  `../scheme-setup/templates/<file>` from this skill's folder. A recorded sha256 prefix that matches
-  the template means nothing moved. Otherwise diff the copy against the template, set aside what the
-  row or the file says is this repo's own, and judge the rest as in step 3: a template change the
-  copy lacks is a take. Where the table has a Checked column, write `kit pin of <date>` in it.
+- **Synced by the server.** In a repo with `tools/land.sh`, the server syncs `tools/land.sh`,
+  `tools/guard.sh`, `.githooks/pre-push` and `.claude/rules/ponytail.md` from the kit: leave rows for
+  those paths to it, whatever their source says, and edit nothing in them.
+- **Copied from a kit template** and not synced (`settings.json`; all of them where there is no
+  `tools/land.sh`). Compare with `../scheme-setup/templates/<file>` from this skill's folder (the
+  pinned kit), file by file when a row names several. If the Checked cell (the version cell, where
+  there is none) has the template's current 8-character sha256 prefix, nothing moved. Otherwise diff
+  the copy against the template, set aside what the row or the file says is this repo's own, and
+  judge the rest as in step 3: a template change the copy lacks is a take. Then write
+  `sha256 <prefix>` per file in Checked, adding that column if the table has none (alarm rows wait),
+  and ship it as in step 4. Whoever applies a take merges the change from the pinned kit's template
+  and writes that value in the version cell.
 - **No upstream at all** (a file from another branch or the shared folder): skip it, and name it in
   the report, or in your closing note when there is none.
 

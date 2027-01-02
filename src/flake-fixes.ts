@@ -199,13 +199,16 @@ export class FlakeFixes {
     return woke;
   }
 
-  /** A live minion already on the file owns it, whatever its title or the fix row's state (#1373 started beside #1349 through the held branch). */
-  private owner(project: Project, file: string, fix: FlakeFix | undefined) {
+  /**
+   * A live minion already on the file owns it, whatever its title or the fix row's state (#1373 started beside #1349 through the held branch).
+   * `minions`: the open ones a pass read once for all its files, since a read a file held the server up to 0.9 s (#3266); left out, as they are now.
+   */
+  private owner(project: Project, file: string, fix: FlakeFix | undefined, minions = this.d.store.listTickets(project.id, true)) {
     const { store } = this.d;
     const base = file.split('/').pop()!;
     const open = (t: { kind: string; status: string }) => t.kind !== 'coordinator' && t.status !== 'closed';
     const own = fix?.ticket_id == null ? undefined : store.getTicket(fix.ticket_id);
-    return own && open(own) ? own : store.listTickets(project.id, true).find((t) => open(t) && [' ', '/', ':'].some((c) => t.title.includes(c + base)));
+    return own && open(own) ? own : minions.find((t) => open(t) && [' ', '/', ':'].some((c) => t.title.includes(c + base)) && open(store.getTicket(t.id)!)); // it may have closed since
   }
 
   /**
@@ -243,8 +246,9 @@ export class FlakeFixes {
     const kept = this.d.store.getSetting<Record<string, number>>(settingKey) ?? {};
     const fronted = Object.fromEntries(Object.entries(kept).filter(([, at]) => at >= now - BROKEN_FRONT_MS));
     let dirty = Object.keys(fronted).length !== Object.keys(kept).length;
+    const minions = why.size ? this.d.store.listTickets(project.id, true) : [];
     for (const [file, [at, red]] of why) {
-      const owner = this.owner(project, file, this.d.store.flakeFix(project.id, file));
+      const owner = this.owner(project, file, this.d.store.flakeFix(project.id, file), minions);
       const key = `${owner?.id} ${file} ${at}`;
       if (!owner || key in fronted) continue;
       const did = await this.d.front(project, owner.id, `it fixes ${file}, a broken test, not a flake: ${red}`);
@@ -267,19 +271,20 @@ export class FlakeFixes {
   async escalate(project: Project, now: number): Promise<number> {
     const { store } = this.d;
     let started = 0;
+    const minions = store.listTickets(project.id, true);
     // Cloud sightings (#2187) start and reopen nothing: only sightings off the cloud count here.
     for (const file of store.flakeFiles(project.id, now - FLAKE_REPEAT_MS, true)) {
       if (started >= MAX_STARTS_PER_PASS) break; // the first pass after a deploy reads 14 days of log: the rest start on the next passes
       const fix = store.flakeFix(project.id, file);
       let id: number | null = null;
-      const owner = this.owner(project, file, fix);
-      if (fix && owner) continue;
+      if (fix && this.owner(project, file, fix, minions)) continue;
       if (!fix && store.flakeSightings(project.id, file, now - FLAKE_REPEAT_MS, true).length < FLAKE_REPEAT) continue; // no git for a file that can't start one
       // Only sightings on code holding the file's latest fix count (#2640, #1189): older ones were of the file as it was.
       const { kept, fixAt } = await countedSightings(store, project, file, now - FLAKE_WINDOW_MS, true, this.d.fixOf ?? repoFix(store));
       const sights = kept.filter((r) => r.at >= now - FLAKE_REPEAT_MS).map((r) => r.at);
       if (!fix) {
         if (sights.length < FLAKE_REPEAT) continue;
+        const owner = this.owner(project, file, fix); // read again before acting, here and below: one may have started since the pass began
         // A minion a person already started from the tab's button owns it: record the fix on that one, start no second.
         if (owner) {
           store.addFlakeFix(project.id, file, owner.id, now);
@@ -291,7 +296,7 @@ export class FlakeFixes {
         // seen, so a sighting between its proof going green and its commit reaching main was of main without the fix. Off main
         // (it never shipped) or unknown: from its proof, as before.
         const since = Math.max(fix.held_at ?? 0, await this.shipped(project, fix));
-        if (!sights.some((t) => t > since)) continue;
+        if (!sights.some((t) => t > since) || this.owner(project, file, fix)) continue;
         store.updateFlakeFix(fix.id, { state: 'open', reopened: fix.reopened + 1, clean_runs: 0, held_at: null, proof_run: null, started_at: now, ticket_id: null });
         id = fix.id;
       } else {
@@ -302,6 +307,7 @@ export class FlakeFixes {
         if (!gone) continue;
         const since = Math.max(fix.started_at, await this.shipped(project, fix));
         if (fix.ticket_id != null && sights.filter((x) => x > since).length < FLAKE_REPEAT) continue;
+        if (this.owner(project, file, fix)) continue;
         store.updateFlakeFix(fix.id, { started_at: now, ticket_id: null, clean_runs: 0, proof_run: null });
         id = fix.id;
       }

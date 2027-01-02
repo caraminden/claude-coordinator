@@ -2,6 +2,7 @@
 // owner's use, its load and disk) turned into the runner pool's PCs, the scheduler's places and the builds lane's whole-PC
 // say. It decides nothing about which job goes where: that is place() in src/pool-place.ts and src/scheduler.ts. It lists
 // what it reads, as ADR 0002's background jobs do; the server makes it and keeps the timers.
+import { readScope } from './read-scope.ts';
 import { lendsRole } from './access.ts';
 import type { CiLoad } from './ci-load.ts';
 import { ciSchemes } from './ci-runner.ts';
@@ -199,5 +200,10 @@ export function poolSight({ store, machines, removing, load, owner, disk, pool, 
     }
     return places;
   }
-  return { buildPc, poolPcs, schedPlaces };
+  // Each in one read scope, for a machine's roles are asked about once per scheme, role and place: 414 reads a look, up to 0.26 s (#3266).
+  return {
+    buildPc,
+    poolPcs: () => readScope(store.db, poolPcs),
+    schedPlaces: (perigee: PerigeeSight, outside: OutsideSight | null) => readScope(store.db, () => schedPlaces(perigee, outside)),
+  };
 }

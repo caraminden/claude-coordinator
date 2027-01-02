@@ -145,6 +145,6 @@ export function minionView(d: TurnViewDeps, ticket: Ticket, list?: ListRead) {
     default_effort: turnSettings({ ...ticket, effort: null }, project ?? { default_effort: '' }).effort,
     // What the composer's Tools menu offers a minion: the scheme's optional plugin folders (#361), and the machines, server tools and Windows pool it may name (#2351).
     optional_plugin_dirs: ticket.kind === 'coordinator' ? [] : lines(project?.optional_plugin_dirs),
-    offered_machines: ticket.kind === 'coordinator' ? [] : once(`offered:${ticket.project_id}`, () => offeredMachineNames(d.store, ticket.project_id)),
+    offered_machines: ticket.kind === 'coordinator' ? [] : once(`offered:${ticket.project_id}`, () => readScope(d.store.db, () => offeredMachineNames(d.store, ticket.project_id))),
   };
 }

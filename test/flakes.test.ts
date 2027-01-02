@@ -434,3 +434,61 @@ test('no fix row yet: an open minion titled with the basename only owns the file
   assert.deepEqual(started, []);
   assert.equal(st.flakeFix(project.id, file)!.ticket_id, other.id);
 });
+
+/** A scheme with `files` flaky files, each sighted `sightings` times today, and how often a pass lists its minions. */
+function flakyScheme(files: number, sightings: number, start: (st: Store, project: number, title: string) => number) {
+  const st = new Store(':memory:');
+  const project = st.createProject('Many', null);
+  const now = Date.now();
+  const names = Array.from({ length: files }, (_, i) => `test/many-${i}.test.ts`);
+  for (let i = 0; i < sightings; i++)
+    st.addFlakeEvents(
+      project.id,
+      null,
+      null,
+      now - (i + 1) * 3_600_000,
+      names.map((file) => ({ file, source: 'in CI', detail: '' })),
+    );
+  const lists = { n: 0 };
+  const list = st.listTickets;
+  st.listTickets = function (...a) {
+    lists.n++;
+    return list.apply(this, a);
+  };
+  const fx = new FlakeFixes({
+    store: st,
+    sharedDir: () => null,
+    runs: async () => [],
+    jobs: async () => [],
+    fixOf: async () => null,
+    now: () => now,
+    start: async (_p, b) => ({ id: start(st, project.id, b.title) }),
+  });
+  return { st, project, names, lists, fx };
+}
+
+test('a pass lists the open minions once, not once per flaky file (#3266)', async () => {
+  const minion = (st: Store, project_id: number, title: string) => st.createTicket({ project_id, title, permission_mode: 'x', created_by: 'T' }).id;
+  const w = flakyScheme(30, 3, minion);
+  for (const file of w.names) w.st.addFlakeFix(w.project.id, file, minion(w.st, w.project.id, `Flaky test: ${file}`), Date.now());
+  w.lists.n = 0;
+  assert.equal(await w.fx.escalate(w.project, Date.now()), 0, 'every file has its minion');
+  assert.ok(w.lists.n <= 1, `${w.lists.n} lists for 30 files`);
+  const few = flakyScheme(30, 1, minion);
+  await few.fx.escalate(few.project, Date.now());
+  assert.ok(few.lists.n <= 1, `${few.lists.n} lists for 30 files seen once`);
+});
+
+test('a minion opened for a file while the pass runs owns it: no second starts (#3266)', async () => {
+  const titles: string[] = [];
+  const w = flakyScheme(2, 3, (st, project_id, title) => {
+    titles.push(title);
+    const id = st.createTicket({ project_id, title, permission_mode: 'x', created_by: 'T' }).id;
+    // A person presses the other file's button while this one starts.
+    if (titles.length === 1) st.createTicket({ project_id, title: title.includes('many-0') ? 'Flaky test: test/many-1.test.ts' : 'Flaky test: test/many-0.test.ts', permission_mode: 'x', created_by: 'T' });
+    return id;
+  });
+  await w.fx.escalate(w.project, Date.now());
+  assert.equal(titles.length, 1);
+  for (const file of w.names) assert.ok(w.st.flakeFix(w.project.id, file)?.ticket_id, `${file} is recorded on its minion`);
+});

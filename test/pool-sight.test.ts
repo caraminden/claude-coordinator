@@ -264,3 +264,26 @@ test('perigee is always the first place; the cloud and GitHub steps are places o
     ],
   );
 });
+
+test("one look at the places reads each machine's roles once, however many schemes there are (#3266)", () => {
+  const w = world();
+  const projects = [w.peek, ...Array.from({ length: 6 }, (_, i) => w.store.createProject(`S${i}`, null, w.cara.id).id)];
+  for (const id of [w.desk, w.vm]) for (const role of ['ci', 'turns', 'builds', 'gpu', 'screen'] as const) w.store.setMachineRole(id, role, { on: true, projects });
+  const reads = new Map<number, number>();
+  const read = w.store.machineRolesRead;
+  w.store.machineRolesRead = function (id) {
+    reads.set(id, (reads.get(id) ?? 0) + 1);
+    return read.call(this, id);
+  };
+  const seen = w.places();
+  assert.deepEqual(seen.find((p) => p.id === `m${w.desk}`)?.takes.turn?.schemes, projects, 'every scheme it is lent to is listed');
+  assert.deepEqual(
+    [...reads].sort((a, b) => a[0] - b[0]),
+    [
+      [w.desk, 1],
+      [w.vm, 1],
+    ],
+  );
+  w.store.setMachineRole(w.desk, 'turns', { on: false });
+  assert.equal(w.places().find((p) => p.id === `m${w.desk}`)?.takes.turn, undefined, 'the next look sees a role switched off since');
+});

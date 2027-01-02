@@ -54,3 +54,31 @@ test('views() gives each row what view() does, reading the scheme, the waits, th
   // Once for the list, not once (or twice) per row: 60 rows.
   assert.ok(calls.getProject <= 1 && calls.getUser <= 4 && calls.forTarget === 0 && calls.forTargets === 1 && calls.waits <= 2, JSON.stringify(calls));
 });
+
+test("a changed minion sent to open pages reads each machine's roles once (#3266)", () => {
+  const store = new Store(join(root, 'one.db'));
+  const project = store.createProject('Citadel', null);
+  const cara = store.createUser({ name: 'Cara', login: 'cara' });
+  const machines = ['desk', 'laptop', 'vm'].map((name) => store.createMachine(name, `hash-${name}`, 'Cara', cara.id).id);
+  for (const id of machines) store.setMachineRole(id, 'tools', { on: true, projects: [project.id] });
+  const t = store.createTicket({ project_id: project.id, title: 'M', permission_mode: 'default', created_by: 'Cara' });
+  const sent: { ticket?: { offered_machines?: string[] } }[] = [];
+  const runner = new Runner(
+    store,
+    (m) => void sent.push(m as (typeof sent)[number]),
+    () => ({}),
+    'true',
+  );
+  const reads: number[] = [];
+  const read = store.machineRolesRead;
+  store.machineRolesRead = function (id) {
+    reads.push(id);
+    return read.call(this, id);
+  };
+  runner.broadcastTicket(t.id);
+  assert.ok(
+    ['desk', 'laptop', 'vm'].every((m) => sent[0].ticket?.offered_machines?.includes(m)),
+    'the composer still offers each one',
+  );
+  assert.deepEqual(reads.sort(), machines);
+});

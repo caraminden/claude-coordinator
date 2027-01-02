@@ -364,6 +364,14 @@ test("Citadel's map: a change to runner.ts or db.ts runs the slow pinning tests 
   assert.ok(narrow('src/plan-cards.ts').includes('test/list-reads.test.ts'));
 });
 
+// Effort retro "chain from #3242": #3125 and #3247 each added a route and met test/settings-registry only on CI.
+test('a changed route makes the narrow pick run every test that reads the whole route table', () => {
+  const readers = tracked.filter((t) => /^test\/[^/]+\.test\.(ts|js)$/.test(t) && /routes\/all\.ts'/.test(readFileSync(join(repo, t), 'utf8')));
+  assert.ok(readers.includes('test/settings-registry.test.ts'), 'the scan finds the one known reader');
+  const picked = affected(map, ['src/routes/x.ts'], tracked, repo, true).run.map((r) => r.test);
+  for (const t of readers) assert.ok(picked.includes(t), `src/routes/** picks ${t}: add it to that rule and to @pinned in tools/affected-map.txt`);
+});
+
 // #2532: lessons 1988, 1958, 1967, 1798 and 2057 said a new route met test/access-matrix only at smoke or CI. Their runs named
 // files by hand (citadel-test then skips the map); --affected does pick it, for a route file not yet added to git too.
 test('a new route file, untracked, makes the narrow pick run test/access-matrix.test.ts', () => {

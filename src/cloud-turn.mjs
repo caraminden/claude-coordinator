@@ -246,7 +246,7 @@ async function underPty(job, flag, value, cwd, ms, done, more = {}) {
 }
 
 /** Claude Code's question whether to upload the checkout, asked when its history isn't one GitHub has for origin (#3257). @param {string} screen */
-const asksUpload = (screen) => /Uploadthisrepository/i.test(plain(screen).replace(/\s+/g, ''));
+const asksUpload = (screen) => /UploadthisrepositorytoAnthropic\?[^]*No,don.tstart/i.test(plain(screen).replace(/\s+/g, ''));
 /** A screen's last words, to say why a start went nowhere: others read them, so without the login's address. @param {string} screen */
 const lastWords = (screen) =>
   spaced(screen)
@@ -469,7 +469,7 @@ export async function cloudTurn(job) {
   if (!session) {
     const { found, screen, exited } = await underPty(job, '--cloud', job.text, job.cwd, job.startMs, (s) => sessionIn(s) ?? (asksUpload(s) ? { upload: true } : null), { CLOUD_MODEL: job.model ?? '', CLOUD_EFFORT: job.effort ?? '', CLOUD_DENY: 'AskUserQuestion' });
     if (found && 'upload' in found) return end(`The cloud session didn't start: Claude Code asked to upload this checkout, as its history isn't one GitHub has for origin. Nothing was uploaded.`, true);
-    if (!found && exited) return end(`The cloud session didn't start. Claude Code's last words: ${lastWords(screen)}`, true);
+    if (!found && exited) return end(`The cloud session didn't start. Claude Code's last words: ${lastWords(screen) || 'none, it drew nothing'}`, true);
     if (!found) unseen = ` Claude Code's screen when its id should have shown: ${lastWords(screen) || 'empty'}`;
     // Still running with no id shown: it may well have started, so its branch is watched rather than the job run again here.
     cost = job.cost ?? 0; // it may have started, so it is counted

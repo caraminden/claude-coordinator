@@ -103,6 +103,9 @@ if (args[0] === '-p') {
     process.stdin.on('data', () => appendFileSync(${JSON.stringify(log)}, '"a key on the upload screen"\\n'));
     return;
   }
+  if (mode === 'mute') process.exit(1);
+  // The task's own words can be on the start screen: these are about an upload, and ask nothing.
+  if (mode === 'words') process.stdout.write('Why can we not upload this repository?\\n');
   if (mode === 'hold') { process.stdout.write('Welcome, someone@example.com\\n' + 'x'.repeat(500) + '\\nsomeone@example.com:\\x1b[22Gplan\\x1b[27Glimit\\x1b[33Greached\\n'); setInterval(() => {}, 1000); return; }
   if (mode === 'swallow') {
     // A key that lands while it is busy is lost, and nothing is drawn again.
@@ -341,6 +344,14 @@ test('a start never agrees to upload the checkout: it ends at once, saying why, 
   assert.equal(end.is_error, true);
   assert.match(end.result, /didn't start: .*upload this checkout/);
   assert.ok(!readFileSync(log, 'utf8').includes('a key on the upload screen'));
+});
+
+test('a task that only talks of uploading the repository starts as any other, and a start that dies with nothing drawn says so', async () => {
+  const branch = 'cloud/t7-words';
+  const evs = await drive({ branch, text: `Push to ${branch}.`, startMs: 20_000 }, { FAKE_MODE: 'words' });
+  assert.match(texts(evs).at(-1)!, /^first/);
+  const mute = await drive({ branch: 'cloud/t7-mute', text: 'x', startMs: 20_000 }, { FAKE_MODE: 'mute' });
+  assert.match((mute.at(-1) as { result: string }).result, /didn't start\. Claude Code's last words: none, it drew nothing/);
 });
 
 test('a start whose id never showed says what was on its screen when it gives up', async () => {

@@ -226,7 +226,10 @@ export async function cloud(job: Job, on: (state: string, detail?: string) => vo
       git('push', '-q', '--no-verify', 'origin', `HEAD:refs/heads/${ref}`);
     } catch (err) {
       const e = err as Error & { stderr?: string };
-      return home(`couldn't push your commit for the session: ${(e.stderr?.trim() || e.message).split('\n').slice(-4).join('\n')}`);
+      // The server's own words (a GitHub rule's are a few lines), not git's frame around them or a hook's whole log.
+      const said = (e.stderr ?? '').split('\n').map((l) => l.replace(/^remote:/, '').trim());
+      const words = said.filter((l) => l && !/^To |^error: failed to push/.test(l)).slice(-6);
+      return home(`couldn't push your commit for the session: ${words.join('\n') || e.message}`);
     }
   }
   mkdirSync(job.out, { recursive: true });
@@ -733,7 +736,7 @@ export async function helper(job: Job): Promise<number> {
     line.at('home');
     ran = 'home';
     from = 'cloud';
-    return heavy('home', job, line.set);
+    return heavy('home', job, (state, detail = '') => line.set(state, [left, detail].filter(Boolean).join('\n')));
   })();
   await line.done();
   // A step on its own: collect rewrites the same line, and sends its record.
@@ -749,18 +752,20 @@ export async function helper(job: Job): Promise<number> {
 /** What a step is in its books row: the command as the history names it, or "a brief". */
 const what = (job: Job) => (job.kind === 'run' ? whatOf(job.cmd) : 'a brief');
 
-/** Why the last step to leave the cloud did, for its record (`StepRan.why`): one line, cut, no login a URL carried. */
+/** The words without a login a URL in them carries. */
+const noLogin = (s: string) => s.replace(/\/\/[^/\s@]+@/g, '//');
+/** Why the last step to leave the cloud did, for its record (`StepRan.why`): one line, cut. */
 let left: string | null = null;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: a terminal's leftovers are what it strips
 const oneLine = (why: string) =>
-  why
+  noLogin(why)
     .replace(/[\x00-\x20]+/g, ' ')
-    .replace(/\/\/[^/\s@]+@/g, '//')
     .trim()
     .slice(0, 400);
 
 /** The cloud can't take this step: say why, and that it runs at home. */
-function home(why: string): number {
+function home(reason: string): number {
+  const why = noLogin(reason);
   left = oneLine(why);
   io.log(`citadel-cloud: not in the cloud: ${why}\ncitadel-cloud: exit ${AT_HOME}: run this step at home now (citadel-heavy, or a Grunt for a brief).`);
   return AT_HOME;

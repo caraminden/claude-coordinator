@@ -108,6 +108,7 @@ const heavyDir = join(root, 'heavy');
 const said: string[] = [];
 /** The chat line's posts: [text, the event it rewrites]. */
 const lines: [string, number | null][] = [];
+let lastDetail = '';
 const kept = { ...io };
 beforeEach(() => {
   said.length = 0;
@@ -125,7 +126,7 @@ beforeEach(() => {
     isPublic: () => false,
     heavy: fakeHeavy,
     heavyDir: () => heavyDir,
-    line: async (text: string, _: string, event: number | null) => (lines.push([text, event]), event ?? 41),
+    line: async (text: string, detail: string, event: number | null) => ((lastDetail = detail), lines.push([text, event]), event ?? 41),
     // The home step's "N min" rewrite stays at its real 2 minutes: turned down, it added a line to the exact lists below
     // whenever the fake citadel-heavy took longer than it to boot (#2654). The one test of it turns it down itself.
   });
@@ -534,14 +535,23 @@ test("a step's record says why it isn't in the cloud: what git said of a refused
   const why: (string | null | undefined)[] = [];
   io.step = async (_key, n) => (n.state === 'ended' && why.push(n.ran?.why), true);
   const refuse = join(origin, 'hooks/pre-receive');
-  writeFileSync(refuse, '#!/bin/sh\necho "this repo is read-only today" >&2\nexit 1\n', { mode: 0o755 });
+  writeFileSync(refuse, '#!/bin/sh\nprintf "error: GH013: this repo is read-only today\\n\\n- Ask its owner.\\n\\n" >&2\nexit 1\n', { mode: 0o755 });
   try {
     assert.equal(await helper(job('echo hi')), 0);
   } finally {
     rmSync(refuse);
   }
   assert.match(why[0] ?? '', /^couldn't push your commit for the session: .*this repo is read-only today/);
-  assert.ok(!/\n|Command failed/.test(why[0] ?? ''), why[0] ?? '');
+  assert.ok(!/\n|Command failed|failed to push|remote:/.test(why[0] ?? ''), why[0] ?? '');
+  assert.match(lastDetail, /read-only today/, 'the finished line in the chat keeps it');
+  git(work, 'remote', 'set-url', 'origin', 'https://me:SECRET@gitlab.invalid/a/b.git');
+  try {
+    assert.equal(await helper(job('echo hi')), 0);
+  } finally {
+    git(work, 'remote', 'set-url', 'origin', origin);
+  }
+  assert.match(why.pop() ?? '', /origin is https:\/\/gitlab\.invalid\/a\/b\.git, not GitHub/);
+  assert.ok(!`${said.join()}${lastDetail}`.includes('SECRET'), 'no login a URL carried reaches the chat');
   process.env.FAKE_MODE = 'quiet';
   io.quietMs = 1500;
   assert.equal(await helper(job('echo hi')), 0);
